@@ -45,3 +45,10 @@ done_tests() {
   printf '%s: %d cases, %d failed\n' "$(basename "$0" .sh)" "$CASES" "$FAILS"
   [ "$FAILS" -eq 0 ]
 }
+
+# toml_ok <file>: the file parses as TOML (Python 3.11+ tomllib); prints "skip" and passes where Python is older
+toml_ok() {
+  if python3 -c 'import tomllib' 2>/dev/null; then
+    python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$1"
+  else echo "skip (no tomllib): TOML parse of $(basename "$1")"; fi
+}

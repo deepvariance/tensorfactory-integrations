@@ -1,0 +1,5 @@
+# my settings
+approval_policy = "on-request"
+
+[tui]
+notifications = true

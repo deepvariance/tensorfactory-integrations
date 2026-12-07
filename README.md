@@ -62,7 +62,7 @@ npx @deepvariance/vscode --health   # is the server up?
 
 ## Other tools
 
-Use TensorFactory in OpenCode, Cline, Kilo Code, Zed or Goose with one command each: [docs/integrations](docs/integrations/README.md).
+Use TensorFactory in OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Interpreter, Codex CLI, Qwen Code or Crush with one command each: [docs/integrations](docs/integrations/README.md).
 
 ## Contributing
 
