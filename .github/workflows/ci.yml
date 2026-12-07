@@ -95,7 +95,7 @@ jobs:
       # POLICY: no source code is ever published. Both artifacts ship minified bundles only.
       # This is enforced, not trusted: one edit to .vscodeignore or package.json#files would
       # otherwise put the source back on npm without anyone noticing.
-      - name: npm tarball: bundle only, minified
+      - name: "npm tarball: bundle only, minified"
         run: |
           npm run build
           listing=$(npm pack --dry-run 2>&1)
@@ -108,7 +108,7 @@ jobs:
           fi
           echo "ok: bundle only, $lines lines"
 
-      - name: .vsix: bundle only, minified
+      - name: ".vsix: bundle only, minified"
         working-directory: extension
         run: |
           npm run build
