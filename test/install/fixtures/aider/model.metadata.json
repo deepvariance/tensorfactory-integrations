@@ -1,0 +1,3 @@
+{
+  "openai/other": {"max_input_tokens": 1000, "litellm_provider": "openai", "mode": "chat"}
+}

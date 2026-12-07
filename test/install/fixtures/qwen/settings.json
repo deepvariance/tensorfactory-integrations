@@ -1,0 +1,4 @@
+{
+  "ui": {"theme": "GitHub"},
+  "modelProviders": {"openai": [{"id": "gpt-5", "envKey": "OPENAI_API_KEY"}]}
+}
