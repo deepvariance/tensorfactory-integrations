@@ -1,0 +1,94 @@
+#!/bin/sh
+# Installer tests for OpenCode. Usage: sh test/install/opencode.sh
+# shellcheck source=test/install/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+# an existing config: set up, run twice, take out, byte-identical
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$CONF/opencode"; cp "$FIX/opencode/opencode.json" "$CONF/opencode/"
+tf opencode
+check "default model is the most-run chat model" jq_is "$F" .model tensorfactory/openai/gpt-oss-20b
+check "provider points at the endpoint" jq_is "$F" .provider.tensorfactory.options.baseURL "file://$HOME/api/v1"
+check "key is a file reference, not the key" jq_is "$F" .provider.tensorfactory.options.apiKey "{file:$CONF/tensorfactory/api_key}"
+check "user's own provider kept" jq_is "$F" .provider.ollama.options.baseURL http://localhost:11434/v1
+check "key file is private" [ -n "$(find "$CONF/tensorfactory/api_key" -perm 600)" ]
+check "key never printed" no_key_in_output
+before=$(snapshot "$F" "$CONF/tensorfactory/installs/opencode/manifest")
+tf opencode
+check "second run changes nothing" [ "$before" = "$(snapshot "$F" "$CONF/tensorfactory/installs/opencode/manifest")" ]
+tf opencode --uninstall
+check "uninstall: byte-identical" same "$F" "$FIX/opencode/opencode.json"
+check "uninstall: nothing of ours left" nothing_left
+
+# no config at all: the file goes away again
+new_home; F=$CONF/opencode/opencode.json
+tf opencode --model qwen/qwen3-8b
+check "--model wins" jq_is "$CONF/opencode/opencode.json" .model tensorfactory/qwen/qwen3-8b
+tf opencode --uninstall
+check "fresh: file removed again" absent "$CONF/opencode/opencode.json"
+check "fresh: nothing of ours left" nothing_left
+
+# the user edits the file after setup: only our keys go, their edit stays
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$CONF/opencode"; cp "$FIX/opencode/opencode.json" "$CONF/opencode/"
+tf opencode
+jq '.theme = "nord"' "$F" > "$HOME/x" && cat "$HOME/x" > "$F"
+tf opencode --uninstall
+check "edited: their change kept" jq_is "$F" .theme nord
+check "edited: our provider gone" jq_is "$F" '.provider.tensorfactory // "gone"' gone
+check "edited: old model back" jq_is "$F" .model anthropic/claude-sonnet-4-5
+
+# a JSONC file with comments is refused untouched
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$CONF/opencode"; printf '{\n  // mine\n  "theme": "x"\n}\n' > "$CONF/opencode/opencode.jsonc"
+cp "$CONF/opencode/opencode.jsonc" "$HOME/orig"
+if sh "$SCRIPT" opencode > "$HOME/out" 2>&1; then fail "jsonc refused" "it ran"; else ok "jsonc refused"; fi
+check "jsonc left untouched" same "$CONF/opencode/opencode.jsonc" "$HOME/orig"
+
+# the list marks which models call tools: a most-run model without tools is passed over
+new_home; F=$CONF/opencode/opencode.json
+jq '.items |= map(if .id == "openai/gpt-oss-20b" then .capabilities = {tools: false} elif .id == "qwen/qwen3-8b" then .capabilities = {tools: true} else . end)' \
+  "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "tool-capable model preferred" jq_is "$F" .model tensorfactory/qwen/qwen3-8b
+
+# an OpenAI-shaped list ({data: [...]}) works too
+new_home; F=$CONF/opencode/opencode.json
+jq '{data: [.items[] | select(.kind == "language")]}' "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "OpenAI-shaped list" jq_is "$F" .model tensorfactory/qwen/qwen3-8b
+
+# a list with no chat model is refused, nothing written
+new_home; F=$CONF/opencode/opencode.json
+echo '{"items":[{"id":"x","kind":"image"}]}' > "$HOME/api/v1/models"
+if sh "$SCRIPT" opencode > "$HOME/out" 2>&1; then fail "no chat model refused" "it ran"; else ok "no chat model refused"; fi
+check "no chat model: nothing written" absent "$F"
+check "no chat model: key not kept" nothing_left
+
+# a key file the user made stays after uninstall, and gets tightened to 600
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$CONF/tensorfactory"; printf 'own-key' > "$CONF/tensorfactory/api_key"; chmod 644 "$CONF/tensorfactory/api_key"
+unset TENSORFACTORY_API_KEY
+tf opencode --model qwen/qwen3-8b
+check "user's key tightened" [ -n "$(find "$CONF/tensorfactory/api_key" -perm 600)" ]
+tf opencode --uninstall
+check "user's key kept" grep -q own-key "$CONF/tensorfactory/api_key"
+export TENSORFACTORY_API_KEY=$KEY
+
+# a model id that would break the JSON is refused before anything is written
+new_home; F=$CONF/opencode/opencode.json
+if sh "$SCRIPT" opencode --model 'x"],"evil":true' > "$HOME/out" 2>&1; then fail "odd model id refused" "it ran"; else ok "odd model id refused"; fi
+check "odd model id: nothing written" absent "$F"
+check "odd model id: nothing left" nothing_left
+
+# a config symlinked from a dotfiles folder: written through the link, link kept, restored after
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$HOME/dotfiles" "$CONF/opencode"; cp "$FIX/opencode/opencode.json" "$HOME/dotfiles/"; ln -s "$HOME/dotfiles/opencode.json" "$F"
+tf opencode
+check "symlink kept" [ -L "$F" ]
+check "written through the link" jq_is "$HOME/dotfiles/opencode.json" .provider.tensorfactory.name TensorFactory
+tf opencode --uninstall
+check "symlink still there" [ -L "$F" ]
+check "dotfile byte-identical" same "$HOME/dotfiles/opencode.json" "$FIX/opencode/opencode.json"
+
+done_tests

@@ -60,6 +60,10 @@ npx @deepvariance/vscode --health   # is the server up?
 | `--yes` | Don't ask anything |
 | `--health` | Check the server and exit |
 
+## Other tools
+
+Use TensorFactory in OpenCode, Cline, Kilo Code, Zed or Goose with one command each: [docs/integrations](docs/integrations/README.md).
+
 ## Contributing
 
 Architecture, the gateway contract, and a change recipe per edit live in **[SPEC.md](./SPEC.md)**.
