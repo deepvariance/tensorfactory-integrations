@@ -73,4 +73,12 @@ tf zed
 read_jsonc "$F" > "$HOME/z.json"
 check "context from the model list" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].max_tokens' 131072
 
+# the final /v1/models shape: context_length on the entry, capabilities.tools; a model without tools is passed over
+new_home; F=$CONF/zed/settings.json
+cp "$FIX/api/models-final.json" "$HOME/api/v1/models"
+tf zed
+read_jsonc "$F" > "$HOME/z.json"
+check "final shape: tool-capable model picked" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].name' qwen/qwen3-8b
+check "final shape: context_length used" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].max_tokens' 40960
+
 done_tests

@@ -94,7 +94,8 @@ pick_model() {
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
   curl -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" \
     || die "couldn't read $BASE_URL/models. Check the key and your connection."
-  # Once the list says which models call tools (tools or capabilities.tools), only those qualify: agents need tools.
+  # Once the list says which models call tools (capabilities.tools, or a flat tools), only those qualify: agents need tools.
+  # The context size is context_length, or capabilities.context in older lists.
   MODEL=$(jq -r '
     def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
     def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
@@ -102,7 +103,7 @@ pick_model() {
     | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end | map(.id)) as $ok
     | ([(.most_run // [])[] | select(. as $m | $ok | index($m))] + $ok)[0] // empty' "$TMP/models.json")
   [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
-  CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (try .capabilities.context catch null)
+  CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (.context_length // (try .capabilities.context catch null))
     | numbers | floor | select(. > 0)][0] // empty' "$TMP/models.json")
 }
 # Model ids and the URL go into JSON and YAML as text, so only plain characters are allowed.
