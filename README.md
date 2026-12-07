@@ -67,6 +67,10 @@ npx @deepvariance/vscode --health   # is TensorFactory up?
 Installed the extension without the CLI? Run **TensorFactory: Set Up** from the Command Palette.
 **TensorFactory: Remove API Key** takes the key out again.
 
+## Other tools
+
+Use TensorFactory in OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Interpreter, Codex CLI, Qwen Code or Crush with one command each: [docs/integrations](docs/integrations/README.md).
+
 ## Contributing
 
 Architecture, the API contract, and a change recipe per edit live in **[SPEC.md](./SPEC.md)**.

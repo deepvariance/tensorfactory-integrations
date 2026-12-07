@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "modes": {},
+  "providers": {
+    "anthropic": { "settings": { "provider": "anthropic", "apiKey": "user-own-key", "model": "claude-sonnet" }, "updatedAt": "2026-11-01T00:00:00.000Z", "tokenSource": "manual" }
+  },
+  "lastUsedProvider": "anthropic"
+}

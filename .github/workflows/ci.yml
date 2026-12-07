@@ -30,6 +30,21 @@ jobs:
         working-directory: extension
         run: npm run build && npm test
 
+  install-script:
+    # The curl installer (install.sh): lint it, then set up and take out each tool in a temp HOME on both OSes.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck -x -s sh install.sh test/install/*.sh
+      - name: Installer tests (sh is dash on Linux, bash in sh mode on macOS)
+        run: sh test/install/run.sh
+
   package:
     runs-on: ubuntu-latest
     steps:
