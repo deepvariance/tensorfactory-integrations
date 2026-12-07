@@ -174,7 +174,7 @@ export class TensorFactoryProvider {
 
   async provideLanguageModelChatResponse(model, messages, options, progress, token) {
     const apiKey = await this.apiKey();
-    if (!apiKey) throw new Error(`No API key. Run "TensorFactory: Set Up" or \`npx @deepvariance/vscode\`. ${KEYS_HINT}`);
+    if (!apiKey) throw new Error(`No API key. Run "TensorFactory: Set Up" or \`npx @tensorfactory/vscode\`. ${KEYS_HINT}`);
 
     const controller = new AbortController();
     const cancel = token.onCancellationRequested(() => controller.abort());

@@ -63,7 +63,7 @@ jobs:
       - name: The committed .vsix matches the extension version
         run: |
           version=$(node -p "require('./extension/package.json').version")
-          expected="extension/deepvariance-vscode-$version.vsix"
+          expected="extension/tensorfactory-vscode-$version.vsix"
           test -f "$expected" || { echo "::error::$expected is missing — run 'npm run build:extension' and commit it"; exit 1; }
           echo "ok: $expected"
 
@@ -76,7 +76,7 @@ jobs:
             echo "::error::expected exactly one committed .vsix, found $count — a stale one was left behind"; ls extension/*.vsix; exit 1
           fi
           version=$(node -p "require('./extension/package.json').version")
-          committed="extension/deepvariance-vscode-$version.vsix"
+          committed="extension/tensorfactory-vscode-$version.vsix"
           if unzip -l "$committed" | grep -qE 'src/|\.map'; then
             echo "::error::the committed .vsix ships source or sourcemaps"; unzip -l "$committed"; exit 1
           fi
@@ -161,20 +161,22 @@ jobs:
             echo "publishing $name@$version"
           fi
 
+      # TF_NPM_TRUSTED_PUBLISHING, not the old package's NPM_TRUSTED_PUBLISHING: the gate stays shut
+      # for @tensorfactory/vscode until its own trusted publisher is registered.
       # A trusted publisher cannot be configured for a package that does not exist yet, so the
       # first release has to be bootstrapped by hand. Until that is done and the publisher is
       # registered on npmjs.com, publishing would 404 — so stay green and say what is missing.
       - name: Trusted publishing not configured
-        if: steps.check.outputs.published == 'false' && vars.NPM_TRUSTED_PUBLISHING != 'true'
+        if: steps.check.outputs.published == 'false' && vars.TF_NPM_TRUSTED_PUBLISHING != 'true'
         run: |
-          echo "::warning::Nothing published. Bootstrap the package once by hand, register the"
+          echo "::warning::Nothing published. Publish @tensorfactory/vscode once by hand, register the"
           echo "::warning::trusted publisher on npmjs.com (repo deepvariance/tensorfactory-integrations,"
-          echo "::warning::workflow ci.yml), then set: gh variable set NPM_TRUSTED_PUBLISHING --body true"
+          echo "::warning::workflow ci.yml), then set: gh variable set TF_NPM_TRUSTED_PUBLISHING --body true"
 
       # OIDC authenticates the run — no token. Provenance is generated because the repo is public.
       # Build explicitly: npm validates `bin` before it runs prepack.
       - name: Publish (trusted publishing / OIDC)
-        if: steps.check.outputs.published == 'false' && vars.NPM_TRUSTED_PUBLISHING == 'true'
+        if: steps.check.outputs.published == 'false' && vars.TF_NPM_TRUSTED_PUBLISHING == 'true'
         run: |
           npm run build
           npm publish --access public --provenance

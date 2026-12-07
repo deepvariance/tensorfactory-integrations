@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 /**
  * VS Code renders a model's chain of thought only through LanguageModelThinkingPart, which is
  * still a proposed API. Proposed APIs need `--enable-proposed-api <ext-id>` at launch, and
- * argv.json is how that is made permanent — VS Code's main.js reads this key and pushes the
+ * argv.json is how that is made permanent: VS Code's main.js reads this key and pushes the
  * flag into argv itself. Changing it requires a full restart, not just a window reload.
  */
 export function argvPath(home = homedir()) {
@@ -20,17 +20,25 @@ export function stripComments(text) {
     .join('\n');
 }
 
-export function withProposedApi(config, extensionId) {
+/**
+ * Adds extensionId, and drops the ids it replaces (the extension before its rename), keeping every
+ * other extension's entry. Returns the same object when nothing changes.
+ * @param {object} config parsed argv.json
+ * @param {string} extensionId the id to enable
+ * @param {string[]} replaces old ids of the same extension
+ */
+export function withProposedApi(config, extensionId, replaces = []) {
   const current = Array.isArray(config['enable-proposed-api']) ? config['enable-proposed-api'] : [];
-  if (current.includes(extensionId)) return config;
-  return { ...config, 'enable-proposed-api': [...current, extensionId] };
+  const kept = current.filter((id) => !replaces.includes(id));
+  if (kept.length === current.length && current.includes(extensionId)) return config;
+  return { ...config, 'enable-proposed-api': kept.includes(extensionId) ? kept : [...kept, extensionId] };
 }
 
 /**
- * Returns { changed } — false when the extension is already enabled, so a re-run doesn't
+ * Returns { changed }: false when the extension is already enabled, so a re-run doesn't
  * needlessly tell the user to restart.
  */
-export async function enableProposedApi({ extensionId, path = argvPath() }) {
+export async function enableProposedApi({ extensionId, replaces = [], path = argvPath() }) {
   let raw = null;
   try {
     raw = await readFile(path, 'utf8');
@@ -47,7 +55,7 @@ export async function enableProposedApi({ extensionId, path = argvPath() }) {
     }
   }
 
-  const next = withProposedApi(config, extensionId);
+  const next = withProposedApi(config, extensionId, replaces);
   if (next === config) return { changed: false, path };
 
   // The comments in argv.json are VS Code's own documentation; the data is what matters, but

@@ -232,7 +232,7 @@ async function activateWithHandoff(handoff, { agentSettingsAreOff = true, oldDef
   const messages = [];
   const executed = [];
   const updated = [];
-  const secrets = new Map([['deepvariance.apiKey', 'sk-old-gateway-key']]);
+  const secrets = new Map();
   const state = new Map();
 
   process.env.HOME = home;
@@ -315,7 +315,6 @@ test('handoff with agents:yes turns the agent window on and offers the reload it
 
   assert.ok(handoffGone, 'the plaintext key must not be left on disk');
   assert.equal(secrets.get('tensorfactory.apiKey'), 'tf-x', 'the key goes into SecretStorage');
-  assert.equal(secrets.has('deepvariance.apiKey'), false, 'the dead gateway key is removed');
   assert.equal(state.get('tensorfactory.baseUrl'), 'https://tensorfactory.example/v1');
   assert.deepEqual(updated.find((u) => u.key === 'defaultModel'), { key: 'defaultModel', value: 'chat/coder' });
   assert.deepEqual(
@@ -345,7 +344,7 @@ test('handoff with agents:no leaves the agent window alone and does not nag abou
 });
 
 test('activation resolves our models, so Agent Sessions can see them', async () => {
-  // Registering a provider does not populate VS Code's model cache — only resolving a vendor does,
+  // Registering a provider does not populate VS Code's model cache: only resolving a vendor does,
   // and the only triggers are the regular Chat picker or the provider's change event. The agent-host
   // bridge behind Agent Sessions just reads that cache, so without this fire it finds nothing and
   // offers only "Auto".
@@ -367,7 +366,7 @@ test('activation resolves our models, so Agent Sessions can see them', async () 
       globalState: { get: () => undefined, update: async () => {} },
     });
 
-    assert.equal(registered.vendor, 'deepvariance');
+    assert.equal(registered.vendor, 'tensorfactory');
     assert.ok(registered.provider._onDidChange.fired > 0, 'activate() must fire the change event or Agent Sessions only offers "Auto"');
   } finally {
     process.env.HOME = realHome;
@@ -541,7 +540,7 @@ test('when the list cannot be read, the last one that loaded keeps the picker fi
 });
 
 /** Runs activate() and hands back the registered command handlers and what the user saw. */
-async function activateForCommands({ env = {}, inputBox } = {}) {
+async function activateForCommands({ env = {}, inputBox, taken = [] } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-setup-')); // keep the real handoff safe
   const realHome = process.env.HOME;
   const realKey = process.env.TENSORFACTORY_API_KEY;
@@ -564,7 +563,15 @@ async function activateForCommands({ env = {}, inputBox } = {}) {
     },
     withProgress: async (_options, task) => task(),
   };
-  vscodeStub.commands = { registerCommand: (id, fn) => ((handlers[id] = fn), { dispose() {} }), executeCommand: async () => {} };
+  const executed = [];
+  vscodeStub.commands = {
+    registerCommand: (id, fn) => {
+      if (taken.includes(id)) throw new Error(`command '${id}' already exists`);
+      handlers[id] = fn;
+      return { dispose() {} };
+    },
+    executeCommand: async (id) => executed.push(id),
+  };
 
   const restore = () => {
     process.env.HOME = realHome;
@@ -585,7 +592,7 @@ async function activateForCommands({ env = {}, inputBox } = {}) {
     restore();
     throw error;
   }
-  return { handlers, shown, secrets, state, restore };
+  return { handlers, shown, secrets, state, executed, restore };
 }
 
 test('setup command: a key from TENSORFACTORY_API_KEY is checked, then stored', async () => {
@@ -594,7 +601,7 @@ test('setup command: a key from TENSORFACTORY_API_KEY is checked, then stored', 
     await withFetch(
       () => jsonResponse(MODEL_LIST),
       async (calls) => {
-        await run.handlers['deepvariance.setup']();
+        await run.handlers['tensorfactory.setup']();
         assert.equal(calls[0].url, 'https://tensorfactory.ai/v1/models');
         assert.equal(calls[0].init.headers.Authorization, 'Bearer tf-env-key');
       },
@@ -613,7 +620,7 @@ test('setup command: no key leaves nothing written and makes no request', async 
     await withFetch(
       () => jsonResponse(MODEL_LIST),
       async (calls) => {
-        await run.handlers['deepvariance.setup']();
+        await run.handlers['tensorfactory.setup']();
         assert.equal(calls.length, 0);
       },
     );
@@ -628,13 +635,43 @@ test('setup command: no key leaves nothing written and makes no request', async 
 test('setup command: a rejected key is not stored', async () => {
   const run = await activateForCommands({ inputBox: 'tf-bad' });
   try {
-    await withFetch(() => jsonResponse({ error: 'invalid api key' }, 401), () => run.handlers['deepvariance.setup']());
+    await withFetch(() => jsonResponse({ error: 'invalid api key' }, 401), () => run.handlers['tensorfactory.setup']());
     assert.equal(run.secrets.size, 0);
     assert.match(run.shown.at(-1), /rejected the API key/);
     assert.ok(!run.shown.at(-1).includes('tf-bad'), 'the key is never shown');
   } finally {
     run.restore();
   }
+});
+
+test('commands: the old deepvariance.* ids still run the new ones', async () => {
+  const run = await activateForCommands();
+  try {
+    assert.equal(typeof run.handlers['tensorfactory.setup'], 'function');
+    assert.equal(typeof run.handlers['tensorfactory.signOut'], 'function');
+    await run.handlers['deepvariance.setup']();
+    await run.handlers['deepvariance.signOut']();
+    assert.deepEqual(run.executed, ['tensorfactory.setup', 'tensorfactory.signOut']);
+  } finally {
+    run.restore();
+  }
+});
+
+test('commands: activation finishes when the old extension still owns the old ids', async () => {
+  const run = await activateForCommands({ taken: ['deepvariance.setup', 'deepvariance.signOut'] });
+  try {
+    assert.equal(typeof run.handlers['tensorfactory.setup'], 'function');
+    assert.equal(run.handlers['deepvariance.setup'], undefined);
+  } finally {
+    run.restore();
+  }
+});
+
+test('manifest: vendor and commands are TensorFactory\'s, and the old ids are not listed', async () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.equal(`${manifest.publisher}.${manifest.name}`, 'tensorfactory.tensorfactory-vscode');
+  assert.deepEqual(manifest.contributes.languageModelChatProviders.map((p) => p.vendor), ['tensorfactory']);
+  assert.deepEqual(manifest.contributes.commands.map((c) => c.command), ['tensorfactory.setup', 'tensorfactory.signOut']);
 });
 
 test('a streamed response emits text parts and a completed tool call', async () => {

@@ -30,7 +30,7 @@ function fallbackPaths(bin) {
 
 /**
  * Windows needs a shell to run .cmd shims (node blocks spawning .cmd without one). Under a shell,
- * every argument with whitespace must be quoted, not just the binary — the vsix path under npx is
+ * every argument with whitespace must be quoted, not just the binary: the vsix path under npx is
  * `C:\Users\<user>\AppData\...`, and a spaced username would otherwise split the token and fail.
  *
  * stdin is 'ignore', never inherited: an interactive prompt library may have put the
@@ -62,7 +62,7 @@ export function detectEditors() {
 export function vsixPath() {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = readdirSync(join(here, '..', 'extension')).filter((file) => file.endsWith('.vsix'));
-  if (candidates.length === 0) throw new Error('No .vsix found in this package — run `npm run build:extension` first.');
+  if (candidates.length === 0) throw new Error('No .vsix found in this package. Run `npm run build:extension` first.');
   return join(here, '..', 'extension', candidates.sort().at(-1));
 }
 
@@ -73,6 +73,19 @@ export function installVsix(bin, path) {
     throw new Error(`Could not install ${path} into ${bin}. ${reason}`);
   }
   return (result.stdout || '').trim();
+}
+
+/**
+ * Removes an extension if the editor has it. Best-effort: a failure leaves it installed and setup
+ * goes on.
+ * @returns {boolean} true when it was installed and is now removed
+ */
+export function uninstallExtension(bin, id) {
+  const list = run(bin, ['--list-extensions']);
+  if (list.status !== 0) return false;
+  const installed = (list.stdout || '').split(/\r?\n/).some((line) => line.trim().toLowerCase() === id.toLowerCase());
+  if (!installed) return false;
+  return run(bin, ['--uninstall-extension', id], 60_000).status === 0;
 }
 
 /** Where the user would install VS Code from, if they have none. */

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@deepvariance/vscode"><img alt="npm" src="https://img.shields.io/npm/v/%40deepvariance%2Fvscode?color=cb3837&logo=npm"></a>
+  <a href="https://www.npmjs.com/package/@tensorfactory/vscode"><img alt="npm" src="https://img.shields.io/npm/v/%40tensorfactory%2Fvscode?color=cb3837&logo=npm"></a>
   <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
   <img alt="vscode" src="https://img.shields.io/badge/VS%20Code-1.104+-007ACC?logo=visualstudiocode&logoColor=white">
@@ -21,7 +21,7 @@
 Get an API key from the API keys page of the TensorFactory console, then:
 
 ```bash
-npx @deepvariance/vscode
+npx @tensorfactory/vscode
 ```
 
 Paste the key when asked (it stays hidden), or set `TENSORFACTORY_API_KEY` first. Then quit and reopen
@@ -55,7 +55,7 @@ Also needs Node.js 18+ with npm, for `npx`.
 Most people never need these.
 
 ```bash
-npx @deepvariance/vscode --health   # is TensorFactory up?
+npx @tensorfactory/vscode --health   # is TensorFactory up?
 ```
 
 | | |

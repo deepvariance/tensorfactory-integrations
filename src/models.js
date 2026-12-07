@@ -21,9 +21,17 @@ function entries(body) {
   return Array.isArray(list) ? list.filter((entry) => entry && typeof entry.id === 'string' && entry.id) : [];
 }
 
-/** Chat models only: the list also carries other kinds of model. */
+/**
+ * Chat models only: the list also carries other kinds of model. `items` entries say their `kind`;
+ * plain `data` entries don't, and there a context size marks a chat model.
+ */
+export function isChatModel(entry) {
+  if (entry.kind !== undefined) return entry.kind === 'language' || entry.kind === 'chat';
+  return entry.context_length != null || entry.capabilities?.context != null;
+}
+
 export function chatModels(body) {
-  return entries(body).filter((entry) => entry.kind === 'language' || entry.kind === 'chat');
+  return entries(body).filter(isChatModel);
 }
 
 /** @returns {boolean | undefined} the entry's tools flag, `capabilities.tools` first; undefined when it has none */

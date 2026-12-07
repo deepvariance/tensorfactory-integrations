@@ -83,3 +83,16 @@ test('chat information: a small context still leaves room for input', () => {
   assert.equal(model.maxOutputTokens, 2048);
   assert.equal(model.maxInputTokens, 2048);
 });
+
+test('a plain `data` list, with no kind, still finds the chat models by their context size', () => {
+  const body = {
+    data: [
+      { id: 'qwen-image/text-to-image', object: 'model' },
+      { id: 'chat/a', object: 'model', context_length: 131072 },
+      { id: 'chat/b', object: 'model', capabilities: { context: 32768, tools: true } },
+    ],
+    most_run: ['chat/b'],
+  };
+  assert.deepEqual(chatModels(body).map((m) => m.id), ['chat/a', 'chat/b']);
+  assert.equal(pickDefaultModel(body), 'chat/b');
+});

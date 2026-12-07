@@ -5,11 +5,13 @@ import { cancel, confirm, intro, isCancel, log, note, outro, password, select, s
 
 import { DEFAULT_BASE_URL, KEYS_HINT, checkHealth, keyFromEnv, listModels } from '../src/api.js';
 import { enableProposedApi } from '../src/argv.js';
-import { VSCODE_DOWNLOAD_URL, detectEditors, installVsix, vsixPath } from '../src/editor.js';
+import { VSCODE_DOWNLOAD_URL, detectEditors, installVsix, uninstallExtension, vsixPath } from '../src/editor.js';
 import { writeHandoff } from '../src/handoff.js';
 import { pickDefaultModel } from '../src/models.js';
 
-const PROVIDER_EXTENSION_ID = 'deepvariance.deepvariance-vscode';
+const PROVIDER_EXTENSION_ID = 'tensorfactory.tensorfactory-vscode';
+/** The same extension before its rename. */
+const OLD_EXTENSION_ID = 'deepvariance.deepvariance-vscode';
 
 /**
  * The agent window is a VS Code feature. Its settings don't exist in forks (Cursor's base is
@@ -18,10 +20,10 @@ const PROVIDER_EXTENSION_ID = 'deepvariance.deepvariance-vscode';
 const HAS_AGENT_WINDOW = new Set(['code', 'code-insiders']);
 
 const HELP = `
-  deepvariance-vscode: set up TensorFactory in VS Code Chat
+  tensorfactory-vscode: set up TensorFactory in VS Code Chat
 
   Usage
-    npx @deepvariance/vscode [options]
+    npx @tensorfactory/vscode [options]
 
   Options
     --health           Only check that TensorFactory is up, then exit
@@ -165,9 +167,13 @@ async function main() {
   try {
     // The extension IS the model provider, so it stays installed. Only the key handoff is
     // transient: the extension moves it into SecretStorage and deletes the file.
+    // Releases before the rename installed under another id; left in place it would show a second,
+    // dead provider in the model picker.
+    const removedOld = uninstallExtension(editor.bin, OLD_EXTENSION_ID);
     installVsix(editor.bin, vsixPath());
     await writeHandoff({ apiKey, baseUrl, model, agents });
     s.stop(`Installed the TensorFactory provider into ${editor.name}`);
+    if (removedOld) log.info('Removed the old DeepVariance extension it replaces');
   } catch (error) {
     s.stop('Could not install the TensorFactory provider', 1);
     cancel(error.message);
@@ -177,7 +183,7 @@ async function main() {
   // Showing the model's chain of thought needs a proposed API, which VS Code only grants to an
   // extension named in argv.json. Takes effect on a full restart.
   try {
-    const argv = await enableProposedApi({ extensionId: PROVIDER_EXTENSION_ID });
+    const argv = await enableProposedApi({ extensionId: PROVIDER_EXTENSION_ID, replaces: [OLD_EXTENSION_ID] });
     if (argv.changed) log.info(`Enabled the thinking view (${argv.path})`);
   } catch (error) {
     log.warn(`${error.message}\nThe model will still work; you just won't see it think.`);

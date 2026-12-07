@@ -1,9 +1,9 @@
 {
-  "name": "deepvariance-vscode",
+  "name": "tensorfactory-vscode",
   "displayName": "TensorFactory",
   "description": "Adds TensorFactory's chat models to VS Code's Chat model picker.",
-  "version": "0.4.0",
-  "publisher": "deepvariance",
+  "version": "0.5.0",
+  "publisher": "tensorfactory",
   "license": "MIT",
   "engines": {
     "vscode": "^1.104.0"
@@ -19,18 +19,18 @@
   "contributes": {
     "languageModelChatProviders": [
       {
-        "vendor": "deepvariance",
+        "vendor": "tensorfactory",
         "displayName": "TensorFactory"
       }
     ],
     "commands": [
       {
-        "command": "deepvariance.setup",
+        "command": "tensorfactory.setup",
         "title": "Set Up",
         "category": "TensorFactory"
       },
       {
-        "command": "deepvariance.signOut",
+        "command": "tensorfactory.signOut",
         "title": "Remove API Key",
         "category": "TensorFactory"
       }

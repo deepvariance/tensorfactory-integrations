@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { DEFAULT_BASE_URL, KEYS_HINT, keyFromEnv, listModels } from '../../src/api.js';
 import { consumeHandoff } from '../../src/handoff.js';
 import { chatModels, pickDefaultModel } from '../../src/models.js';
-import { LEGACY_SECRET_API_KEY, SECRET_API_KEY, STATE_BASE_URL, VENDOR } from './constants.js';
+import { COMMANDS, LEGACY_COMMANDS, SECRET_API_KEY, STATE_BASE_URL, VENDOR } from './constants.js';
 import { TensorFactoryProvider } from './provider.js';
 
 async function storeKey(context, { apiKey, baseUrl }) {
@@ -19,13 +19,13 @@ async function storeKey(context, { apiKey, baseUrl }) {
  * We set it on the user's behalf so testers don't have to.
  *
  * Guarded: skip if the setting doesn't exist in this VS Code version (update() would throw), and
- * never override a value the user set themselves — only flip the default `none`.
+ * never override a value the user set themselves: only flip the default `none`.
  */
 export async function ensureByokUtilityDefault(configuration = vscode.workspace.getConfiguration('chat')) {
   const info = configuration.inspect('byokUtilityModelDefault');
   if (!info || info.defaultValue === undefined) return false; // setting not in this VS Code version
   const current = info.globalValue ?? info.workspaceValue ?? info.defaultValue;
-  if (current !== 'none') return false; // user chose one, or already non-default — leave it
+  if (current !== 'none') return false; // user chose one, or already non-default: leave it
   await configuration.update('byokUtilityModelDefault', 'mainAgent', vscode.ConfigurationTarget.Global);
   return true;
 }
@@ -38,7 +38,7 @@ export async function ensureByokUtilityDefault(configuration = vscode.workspace.
  *   chat.agentHost.byokModels.enabled default false, and read with a strict `=== true`
  *
  * Turning on someone's experimental editor features is not ours to assume, so the CLI asks first
- * (defaulting to yes) and passes the answer through the handoff — we only get here on a yes.
+ * (defaulting to yes) and passes the answer through the handoff: we only get here on a yes.
  * Absent in VS Code < 1.126 and in forks like Cursor, where `inspect()` returns undefined.
  */
 /** True for a model id an earlier release wrote into chat.defaultModel for the old gateway. */
@@ -56,7 +56,7 @@ export async function ensureAgentWindow(configuration = vscode.workspace.getConf
     const info = configuration.inspect(key);
     if (!info || info.defaultValue === undefined) continue; // not in this VS Code version, or a fork
     if ((info.policyValue ?? info.globalValue ?? info.workspaceValue) !== undefined) continue; // already chosen
-    if (info.defaultValue === true) continue; // already on (Insiders) — nothing to write
+    if (info.defaultValue === true) continue; // already on (Insiders): nothing to write
     await configuration.update(key, true, vscode.ConfigurationTarget.Global);
     changed.push(key);
   }
@@ -137,7 +137,7 @@ async function importHandoff(context, provider) {
 
   // The agent host only starts when a window loads, so settings we just wrote don't take effect
   // until the next one. Without this the tester quits, reopens, finds the agent window empty and
-  // reports it broken — the settings are right, they're just one restart early.
+  // reports it broken: the settings are right, they're just one restart early.
   if (turnedOnAgentWindow) {
     const RELOAD = 'Reload Window';
     const choice = await vscode.window.showInformationMessage(
@@ -222,9 +222,19 @@ export async function activate(context) {
 
   context.subscriptions.push(
     vscode.lm.registerLanguageModelChatProvider(VENDOR, provider),
-    vscode.commands.registerCommand('deepvariance.setup', () => setupCommand(context, provider)),
-    vscode.commands.registerCommand('deepvariance.signOut', () => signOutCommand(context, provider)),
+    vscode.commands.registerCommand(COMMANDS.setup, () => setupCommand(context, provider)),
+    vscode.commands.registerCommand(COMMANDS.signOut, () => signOutCommand(context, provider)),
   );
+
+  // The old ids still work for one release, for keybindings and scripts. Registration throws when the
+  // old extension is still installed and owns them, and that must not stop activation.
+  for (const [name, id] of Object.entries(LEGACY_COMMANDS)) {
+    try {
+      context.subscriptions.push(vscode.commands.registerCommand(id, () => vscode.commands.executeCommand(COMMANDS[name])));
+    } catch {
+      /* the old extension has it */
+    }
+  }
 
   // Best-effort: never let a config write break activation.
   try {
@@ -233,18 +243,12 @@ export async function activate(context) {
     /* leave it to the user's manual setting */
   }
 
-  // A key from the old gateway is useless on TensorFactory; drop it rather than keep a dead secret.
-  try {
-    await context.secrets.delete(LEGACY_SECRET_API_KEY);
-  } catch {
-    /* nothing to clean up */
-  }
 
   await importHandoff(context, provider);
 
   // Registering a provider does not make VS Code ask it for models: it fills its model cache only
   // when a vendor is *resolved*. Opening the regular Chat picker resolves every vendor, but the
-  // agent-host bridge behind Agent Sessions only reads that cache — so without a nudge our model is
+  // agent-host bridge behind Agent Sessions only reads that cache: so without a nudge our model is
   // missing there until the regular picker happens to be opened first. Firing the change event is
   // what triggers a resolve (see SPEC §5.5).
   provider.refresh();
