@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 
-import { normalizeGateway } from '../../src/gateway.js';
-import { CONTEXT_WINDOW, MAX_IMAGES_PER_PROMPT, MAX_OUTPUT_TOKENS, MODEL_FAMILY, MODEL_ID, MODEL_NAME } from './constants.js';
+import { DEFAULT_BASE_URL, KEYS_HINT, listModels, normalizeBaseUrl, redactKey } from '../../src/api.js';
+import { MAX_IMAGES_PER_PROMPT, toChatInformation } from '../../src/models.js';
+import { SECRET_API_KEY, STATE_BASE_URL, STATE_MODELS } from './constants.js';
 
 const ROLE_USER = vscode.LanguageModelChatMessageRole.User;
 
@@ -10,9 +11,9 @@ const isImage = (part) => part instanceof vscode.LanguageModelDataPart && part.m
 const DROPPED_IMAGE_NOTE = `[An earlier image was left out: this model accepts at most ${MAX_IMAGES_PER_PROMPT} images per request, and the whole conversation counts toward that.]`;
 
 /**
- * The server runs with --limit-mm-per-prompt {"image": N}, and the limit is per *request* — which
- * carries the entire conversation. So a chat accumulates images until it trips the cap, and every
- * later turn would fail identically: the conversation would be permanently dead.
+ * An image limit is per *request*, and a request carries the entire conversation. So a chat
+ * accumulates images until it trips the cap, and every later turn would fail identically: the
+ * conversation would be permanently dead.
  *
  * Keep the most recent N and replace the older ones with a note. Losing the oldest image degrades
  * the answer; failing the request ends the conversation.
@@ -129,58 +130,62 @@ async function* streamEvents(body) {
   }
 }
 
-export class DeepVarianceProvider {
+export class TensorFactoryProvider {
   constructor(context) {
     this.context = context;
     this._onDidChange = new vscode.EventEmitter();
     this.onDidChangeLanguageModelChatInformation = this._onDidChange.event;
+    this._models = null;
   }
 
   /** Call after the key changes so VS Code re-asks what models we have. */
   refresh() {
+    this._models = null;
     this._onDidChange.fire();
   }
 
   async apiKey() {
-    return this.context.secrets.get('deepvariance.apiKey');
+    return this.context.secrets.get(SECRET_API_KEY);
   }
 
-  gateway() {
-    return normalizeGateway(this.context.globalState.get('deepvariance.gateway') ?? 'https://demo.deepvariance.com');
+  baseUrl() {
+    return normalizeBaseUrl(this.context.globalState.get(STATE_BASE_URL) ?? DEFAULT_BASE_URL);
   }
 
+  /**
+   * Every chat model GET /models lists, read once per refresh(). When the list cannot be read, the
+   * last one that loaded keeps the picker filled rather than empty.
+   */
   async provideLanguageModelChatInformation(_options, _token) {
-    // No key yet means no model — the setup command (or the CLI handoff) supplies it.
-    if (!(await this.apiKey())) return [];
+    // No key yet means no model: the setup command (or the CLI handoff) supplies it.
+    const apiKey = await this.apiKey();
+    if (!apiKey) return [];
+    if (this._models) return this._models;
 
-    return [
-      {
-        id: MODEL_ID,
-        name: MODEL_NAME,
-        family: MODEL_FAMILY,
-        version: '1.0.0',
-        maxInputTokens: CONTEXT_WINDOW - MAX_OUTPUT_TOKENS,
-        maxOutputTokens: MAX_OUTPUT_TOKENS,
-        capabilities: { toolCalling: true, imageInput: true },
-      },
-    ];
+    try {
+      const models = toChatInformation(await listModels({ baseUrl: this.baseUrl(), apiKey }));
+      this._models = models;
+      await this.context.globalState.update(STATE_MODELS, models);
+      return models;
+    } catch {
+      return this.context.globalState.get(STATE_MODELS) ?? [];
+    }
   }
 
   async provideLanguageModelChatResponse(model, messages, options, progress, token) {
     const apiKey = await this.apiKey();
-    if (!apiKey) throw new Error('No API key. Run "Deep Variance: Set Up" or `npx @deepvariance/vscode`.');
+    if (!apiKey) throw new Error(`No API key. Run "TensorFactory: Set Up" or \`npx @deepvariance/vscode\`. ${KEYS_HINT}`);
 
     const controller = new AbortController();
     const cancel = token.onCancellationRequested(() => controller.abort());
 
     try {
-      const response = await fetch(`${this.gateway()}/v1/chat/completions`, {
+      const response = await fetch(`${this.baseUrl()}/chat/completions`, {
         method: 'POST',
         signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
-          'X-User-Email': this.context.globalState.get('deepvariance.email') ?? '',
         },
         body: JSON.stringify({
           model: model.id,
@@ -197,11 +202,11 @@ export class DeepVarianceProvider {
       });
 
       if (!response.ok) {
-        const detail = await response.text();
+        const detail = redactKey(await response.text(), apiKey);
         if (response.status === 401) {
-          throw new Error(`The gateway rejected your API key (401). Re-run \`npx @deepvariance/vscode\` to get a new one. ${detail}`);
+          throw new Error(`TensorFactory rejected your API key (401). Run "TensorFactory: Set Up" with a new key. ${KEYS_HINT}`);
         }
-        throw new Error(`The gateway returned HTTP ${response.status}. ${detail}`);
+        throw new Error(`TensorFactory returned HTTP ${response.status}. ${detail}`);
       }
 
       // Tool calls arrive as fragments spread across chunks, keyed by index.
@@ -211,7 +216,7 @@ export class DeepVarianceProvider {
         const delta = event.choices?.[0]?.delta;
         if (!delta) continue;
 
-        // This model streams its chain of thought in `reasoning`, separate from `content`.
+        // Reasoning models stream their chain of thought in `reasoning`, separate from `content`.
         // LanguageModelThinkingPart is a proposed API: if it isn't enabled, drop the thinking
         // rather than dumping it into the answer as plain text.
         if (delta.reasoning && vscode.LanguageModelThinkingPart) {

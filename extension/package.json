@@ -1,8 +1,8 @@
 {
   "name": "deepvariance-vscode",
-  "displayName": "Deep Variance — Qwen3.6 27B",
-  "description": "Adds Qwen3.6 27B to VS Code's Chat model picker.",
-  "version": "0.3.8",
+  "displayName": "TensorFactory",
+  "description": "Adds TensorFactory's chat models to VS Code's Chat model picker.",
+  "version": "0.4.0",
   "publisher": "deepvariance",
   "license": "MIT",
   "engines": {
@@ -20,19 +20,19 @@
     "languageModelChatProviders": [
       {
         "vendor": "deepvariance",
-        "displayName": "Deep Variance"
+        "displayName": "TensorFactory"
       }
     ],
     "commands": [
       {
         "command": "deepvariance.setup",
-        "title": "Set Up Qwen3.6 27B",
-        "category": "Deep Variance"
+        "title": "Set Up",
+        "category": "TensorFactory"
       },
       {
         "command": "deepvariance.signOut",
         "title": "Remove API Key",
-        "category": "Deep Variance"
+        "category": "TensorFactory"
       }
     ]
   },
@@ -51,6 +51,6 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/deepvariance/vscode-extension.git"
+    "url": "https://github.com/deepvariance/tensorfactory-integrations.git"
   }
 }

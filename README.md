@@ -1,46 +1,49 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/deepvariance/vscode-extension/main/assets/banner.png" alt="Deep Variance" width="360">
+  <img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/banner.png" alt="TensorFactory" width="380">
 </p>
 
 <p align="center">
-  <strong>Optimized Inference API for Coding</strong> &nbsp;·&nbsp; VS Code integration
+  <strong>TensorFactory</strong> &nbsp;·&nbsp; VS Code integration
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@deepvariance/vscode"><img alt="npm" src="https://img.shields.io/npm/v/%40deepvariance%2Fvscode?color=cb3837&logo=npm"></a>
-  <a href="https://github.com/deepvariance/vscode-extension/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/vscode-extension/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
   <img alt="vscode" src="https://img.shields.io/badge/VS%20Code-1.104+-007ACC?logo=visualstudiocode&logoColor=white">
 </p>
 
 ## Quickstart
 
+Get an API key from the API keys page of the TensorFactory console, then:
+
 ```bash
 npx @deepvariance/vscode
 ```
 
-Enter your email — no API key to copy, no config files to edit. Then quit and reopen VS Code: Qwen3.6
-is already selected in Chat.
+Paste the key when asked (it stays hidden), or set `TENSORFACTORY_API_KEY` first. Then quit and reopen
+VS Code: a TensorFactory model is already selected in Chat.
 
 ## Models
 
-| Model | Context |
-|---|---|
-| **Qwen3.6 27B** | 131k tokens |
+Every chat model TensorFactory lists shows up in Chat's model picker. A new chat starts on the most-run
+model that can call tools. The list comes from the API, so new models appear without an update.
 
 ## Capabilities
 
-- **Reasoning** — the model shows its thinking before it answers
-- **Tool use** — works in Chat's agent mode, so it can read and edit your code
-- **Vision** — attach a screenshot, a diagram, or an error dialog (up to 4 images)
+Each model's entry in the list decides what VS Code is told:
+
+- **Tool use**, for models that list it: works in Chat's agent mode, so it can read and edit your code
+- **Vision**, for models that take images: attach a screenshot, a diagram, or an error dialog (up to 4 images)
+- **Reasoning**: when a model streams its thinking, Chat shows it before the answer
 
 ## IDEs
 
 | IDE | Min version | What's supported |
 |---|---|---|
-| VS Code | 1.128 | Everything — what we test on |
+| VS Code | 1.128 | Everything; what we test on |
 | VS Code | 1.104 | Chat only; agent window needs 1.128 |
-| Cursor, Windsurf, VSCodium | — | Unverified |
+| Cursor, Windsurf, VSCodium | | Unverified |
 
 Also needs Node.js 18+ with npm, for `npx`.
 
@@ -49,16 +52,17 @@ Also needs Node.js 18+ with npm, for `npx`.
 Most people never need these.
 
 ```bash
-npx @deepvariance/vscode --health   # is the server up?
+npx @deepvariance/vscode --health   # is TensorFactory up?
 ```
 
 | | |
 |---|---|
-| `--email <email>` | Skip the email prompt |
-| `--gateway <url>` | Use a different server |
-| `--invite <token>` | Use a different invite |
-| `--yes` | Don't ask anything |
-| `--health` | Check the server and exit |
+| `--base-url <url>` | Use a different API base (default `https://tensorfactory.ai/v1`), or set `TENSORFACTORY_BASE_URL` |
+| `--yes` | Don't ask anything (needs `TENSORFACTORY_API_KEY`) |
+| `--health` | Check the API and exit |
+
+Installed the extension without the CLI? Run **TensorFactory: Set Up** from the Command Palette.
+**TensorFactory: Remove API Key** takes the key out again.
 
 ## Other tools
 
@@ -66,10 +70,10 @@ Use TensorFactory in OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Int
 
 ## Contributing
 
-Architecture, the gateway contract, and a change recipe per edit live in **[SPEC.md](./SPEC.md)**.
-Workflow is in **[CLAUDE.md](./CLAUDE.md)** — every change goes on a branch and lands via reviewed PR.
+Architecture, the API contract, and a change recipe per edit live in **[SPEC.md](./SPEC.md)**.
+Workflow is in **[CLAUDE.md](./CLAUDE.md)**: every change goes on a branch and lands via reviewed PR.
 
 ---
 
-> **Beta.** Deep Variance's inference API is in active development. Availability, models, and behavior
-> may change without notice, and the service may be unavailable at times. Not for production use.
+> **Beta.** TensorFactory is in active development. Availability, models, and behavior may change
+> without notice, and the service may be unavailable at times. Not for production use.
