@@ -28,7 +28,7 @@ This puts each file back exactly as it was. If you changed one of them since set
 
 ## Set it up by hand
 
-Not run yet: [opencode.jsonc](opencode.jsonc) follows OpenCode's docs but has not been run with OpenCode. Merge it into `~/.config/opencode/opencode.json`, replace the placeholders, and export your key as `TENSORFACTORY_API_KEY`.
+[opencode.jsonc](opencode.jsonc) uses the same shape as the installer (`provider`, `npm`, `options`), which OpenCode 1.19.6 loads; a chat through this hand-made file has not run yet. OpenCode's docs now show a `providers` / `package` / `settings` shape, but OpenCode 1.19.6 (the latest on npm, 2026-12-07) fails with that one ("Unexpected server error"). Merge it into `~/.config/opencode/opencode.json`, replace the placeholders, and export your key as `TENSORFACTORY_API_KEY`.
 
 - `BASE_URL`: `https://tensorfactory.ai/v1`
 - `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
