@@ -1,4 +1,5 @@
 {
+  "_notice": "Modified from OpenAI Codex (Apache-2.0): base_instructions is codex-rs/models-manager/prompt.md at rust-v0.174.0 with six em dashes changed. See NOTICE and LICENSE-codex in this folder.",
   "models": [
     {
       "slug": "google/gemma-4-26b-a4b-it",
