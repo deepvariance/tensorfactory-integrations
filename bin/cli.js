@@ -176,7 +176,7 @@ async function main() {
     s.stop(`Installed the TensorFactory provider into ${editor.name}`);
     if (old === 'removed') log.info('Removed the old DeepVariance extension it replaces');
     if (old === 'failed') {
-      log.warn(`Couldn't check for or remove the old DeepVariance extension. If ${editor.name} lists it, uninstall it: ${editor.bin} --uninstall-extension ${OLD_EXTENSION_ID}`);
+      log.warn(`Couldn't check for or remove the old DeepVariance extension. If ${editor.name} lists it, uninstall it: "${editor.bin}" --uninstall-extension ${OLD_EXTENSION_ID}`);
     }
   } catch (error) {
     s.stop('Could not install the TensorFactory provider', 1);
