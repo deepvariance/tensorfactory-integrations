@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage: curl -fsSL <url>/install.sh | sh -s -- <tool> [--uninstall] [--model <id>]
-# Sets up a TensorFactory endpoint in one coding tool (opencode, cline, kilo, zed, goose), or removes it.
+# Sets up a TensorFactory endpoint in one coding tool, or removes it. Tools: see TOOLS below.
 # shellcheck disable=SC2016  # the single-quoted strings are jq filters, expanded by jq
 set -eu
 
@@ -8,7 +8,7 @@ BASE_URL=${TENSORFACTORY_BASE_URL:-https://tensorfactory.ai/v1}
 CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key
-TOOLS="opencode cline kilo zed goose"
+TOOLS="opencode cline kilo zed goose aider pi interpreter qwen crush"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
 
@@ -86,7 +86,7 @@ get_key() {
 }
 
 # The default model: the most-run chat model from /v1/models, else the first chat model listed. Never a fixed list.
-CONTEXT=''
+CONTEXT='' PRICE_IN='' PRICE_OUT=''
 pick_model() {
   [ -n "$MODEL" ] && return
   have curl || die "curl is needed to read the model list (or pass --model <id>)."
@@ -102,14 +102,22 @@ pick_model() {
     | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end | map(.id)) as $ok
     | ([(.most_run // [])[] | select(. as $m | $ok | index($m))] + $ok)[0] // empty' "$TMP/models.json")
   [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
+  PRICE_IN=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | .price_per_million_tokens_usd.input
+    | numbers][0] // empty' "$TMP/models.json")
+  PRICE_OUT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | .price_per_million_tokens_usd.output
+    | numbers][0] // empty' "$TMP/models.json")
   CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (try .capabilities.context catch null)
     | numbers | floor | select(. > 0)][0] // empty' "$TMP/models.json")
 }
 # Model ids and the URL go into JSON and YAML as text, so only plain characters are allowed.
 safe() { case $2 in ''|*[!A-Za-z0-9._:/@%+=~-]*) die "$1 '$2' has characters I won't write into a settings file.";; esac; }
+# The key file's path goes into TOML, bash and shell-command strings: no quotes, backslashes, $ or backticks.
+safe_path() { case $1 in *[\'\"\\\$\`]*|*"
+"*) die "the path $1 has characters I won't write into a settings file.";; esac; }
 
 # ---------- files, backups and the manifest ----------
-# manifest lines: <path> <tab> absent|<backup file> <tab> <checksum after install> <tab> json|mark
+# manifest lines: <path> <tab> absent|<backup file> <tab> <checksum after install> <tab> kind
+# kind: "json <paths>" (the JSON key paths install set), "mark" (marked text blocks) or "own" (a file wholly ours)
 remember() {  # $1 path, $2 kind: back the file up before the first change
   case $1 in *"	"*|*"
 "*) die "$1: I can't track a path with a tab or line break in it." ;; esac
@@ -138,9 +146,10 @@ put() {
   rm -f "$t"; die "couldn't write $1"
 }
 
-# jq_set <file> <filter> [jq args...]: apply a jq filter to a JSON file (missing file = {}); refuse anything jq can't parse
+# jq_set <file> <paths> <filter> [jq args...]: apply a jq filter to a JSON file (missing file = {}); refuse anything jq
+# can't parse. <paths> is a JSON list of the key paths the filter sets: a later undo puts exactly those back.
 jq_set() {
-  f=$1; filter=$2; shift 2
+  f=$1; paths=$2; filter=$3; shift 3
   have jq || die "jq is needed for $TOOL's settings. Install jq and run me again."
   if [ -s "$f" ]; then
     jq . "$f" > /dev/null 2>&1 || die "$f has comments or isn't plain JSON, so I won't touch it. Add TensorFactory by hand: see the README."
@@ -148,8 +157,9 @@ jq_set() {
   else
     echo '{}' > "$TMP/empty.json"; src=$TMP/empty.json
   fi
-  remember "$f" json
-  jq --rawfile key "$KEY_FILE" --arg base "$BASE_URL" --arg model "$MODEL" --arg keyfile "$KEY_FILE" "$@" \
+  remember "$f" "json $paths"
+  jq --rawfile key "$KEY_FILE" --arg base "$BASE_URL" --arg model "$MODEL" --arg keyfile "$KEY_FILE" \
+     --argjson context "${CONTEXT:-32768}" "$@" \
      '($key | rtrimstr("\n")) as $key | '"$filter" "$src" > "$TMP/out.json"
   put "$f" < "$TMP/out.json"
 }
@@ -178,22 +188,25 @@ json_of() {  # the tool's JSON(C) config: an existing .jsonc wins, else .json
   if [ -e "$1.jsonc" ] && [ ! -e "$1.json" ]; then echo "$1.jsonc"; else echo "$1.json"; fi
 }
 
-install_opencode() { jq_set "$(json_of "$CONF_HOME/opencode/opencode")" "$oc_filter"; }
-install_kilo()     { jq_set "$(json_of "$CONF_HOME/kilo/kilo")" "$oc_filter"; }
+OC_PATHS='[["provider","tensorfactory"],["providers","tensorfactory"],["model"]]'
+install_opencode() { jq_set "$(json_of "$CONF_HOME/opencode/opencode")" "$OC_PATHS" "$oc_filter"; }
+install_kilo()     { jq_set "$(json_of "$CONF_HOME/kilo/kilo")" "$OC_PATHS" "$oc_filter"; }
 
 CLINE_DIR=${CLINE_DATA_DIR:-${CLINE_DIR:-$HOME/.cline}/data}
 install_cline() {
-  jq_set "$CLINE_DIR/settings/providers.json" '
+  jq_set "$CLINE_DIR/settings/providers.json" '[["providers","openai-compatible"],["lastUsedProvider"]]' '
     .version //= 1 | .modes //= {} | .providers //= {}
     | .providers["openai-compatible"] = {settings: {provider: "openai-compatible", apiKey: $key, model: $model, baseUrl: $base},
         updatedAt: (now | todate), tokenSource: "manual"}
     | .lastUsedProvider = "openai-compatible"'
   # The VS Code extension reads its own chosen provider first; switch it only where it already keeps one.
   if [ -s "$CLINE_DIR/globalState.json" ]; then
-    jq_set "$CLINE_DIR/globalState.json" '.actModeApiProvider = "openai" | .planModeApiProvider = "openai" | .openAiBaseUrl = $base
+    jq_set "$CLINE_DIR/globalState.json" \
+      '[["actModeApiProvider"],["planModeApiProvider"],["openAiBaseUrl"],["actModeOpenAiModelId"],["planModeOpenAiModelId"]]' \
+      '.actModeApiProvider = "openai" | .planModeApiProvider = "openai" | .openAiBaseUrl = $base
       | .actModeOpenAiModelId = $model | .planModeOpenAiModelId = $model'
   fi
-  if [ -s "$CLINE_DIR/secrets.json" ]; then jq_set "$CLINE_DIR/secrets.json" '.openAiApiKey = $key'; fi
+  if [ -s "$CLINE_DIR/secrets.json" ]; then jq_set "$CLINE_DIR/secrets.json" '[["openAiApiKey"]]' '.openAiApiKey = $key'; fi
 }
 
 ZED_FILE=$CONF_HOME/zed/settings.json
@@ -221,7 +234,7 @@ install_zed() {
 GOOSE_DIR=$CONF_HOME/goose
 install_goose() {
   f=$GOOSE_DIR/custom_providers/tensorfactory.json
-  remember "$f" json
+  remember "$f" own
   printf '{\n  "name": "tensorfactory",\n  "engine": "openai",\n  "display_name": "TensorFactory",\n  "api_key_env": "TENSORFACTORY_API_KEY",\n  "base_url": "%s/chat/completions",\n  "models": [{ "name": "%s", "context_limit": %s }],\n  "supports_streaming": true,\n  "requires_auth": true\n}\n' \
     "$BASE_URL" "$MODEL" "${CONTEXT:-32768}" | put "$f"
   c=$GOOSE_DIR/config.yaml
@@ -234,47 +247,147 @@ install_goose() {
   put "$c" < "$TMP/g"
 }
 
-# ---------- uninstall ----------
-# Surgical undo when someone changed a file after install: JSON gets our keys back to their old values; marked text loses its block.
-undo_json() {  # $1 file, $2 backup or absent
-  if [ "$2" = absent ]; then echo '{}' > "$TMP/old.json"; else cp "$2" "$TMP/old.json"; fi
-  jq --slurpfile old "$TMP/old.json" '
-    def back($p): if ($old[0] | try getpath($p) catch null) != null then setpath($p; $old[0] | getpath($p)) else delpaths([$p]) end;
-    back(["provider","tensorfactory"]) | back(["providers","tensorfactory"]) | back(["providers","openai-compatible"])
-    | back(["model"]) | back(["lastUsedProvider"]) | back(["actModeApiProvider"]) | back(["planModeApiProvider"])
-    | back(["openAiBaseUrl"]) | back(["actModeOpenAiModelId"]) | back(["planModeOpenAiModelId"]) | back(["openAiApiKey"])
-    | if .provider == {} then del(.provider) else . end | if .providers == {} and ($old[0].providers == null) then del(.providers) else . end
-  ' "$1" > "$TMP/out.json" && put "$1" < "$TMP/out.json"
+# append_block <file>: add stdin to the end of the file as a marked block (comment prefix "#")
+append_block() {
+  remember "$1" mark
+  { if [ -e "$1" ]; then cat "$1"; fi; echo "# $BEGIN_MARK"; cat; echo "# $END_MARK"; } > "$TMP/blk"
+  put "$1" < "$TMP/blk"
 }
-undo_mark() {
-  nb=$(grep -cF "$BEGIN_MARK" "$1" || true); ne=$(grep -cF "$END_MARK" "$1" || true)
-  lb=$(grep -nF "$BEGIN_MARK" "$1" | cut -d: -f1); le=$(grep -nF "$END_MARK" "$1" | cut -d: -f1)
-  [ "$nb" = 1 ] && [ "$ne" = 1 ] && [ "$lb" -lt "$le" ] || { say "The TensorFactory block in $1 isn't intact, so I left that file alone. Remove it by hand."; return 1; }
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" 'index($0, b) { skip = 1; next } skip && index($0, e) { skip = 0; next } !skip' "$1" > "$TMP/out"
-  put "$1" < "$TMP/out"
+# has_key <file> <regex>: the file exists and a line matches
+has_key() { [ -e "$1" ] && grep -Eq "$2" "$1"; }
+
+# Aider: config keys in ~/.aider.conf.yml, the key in our own env file (Aider loads a config-named env-file last, so the
+# user's OPENAI_API_KEY elsewhere is untouched), the context size in ~/.aider.model.metadata.json.
+install_aider() {
+  c=$HOME/.aider.conf.yml
+  if has_key "$c" '^(model|openai-api-base|openai-api-key|env-file|api-key):'; then
+    die "$c already sets a model, base URL, key or env-file, so I won't touch it. Add TensorFactory by hand: see the README."
+  fi
+  safe_path "$TF_DIR"
+  e=$TF_DIR/aider.env
+  remember "$e" own
+  { printf 'OPENAI_API_KEY='; cat "$KEY_FILE"; printf '\n'; } | put "$e"; chmod 600 "$e"
+  printf 'model: openai/%s\nopenai-api-base: %s\nenv-file: %s\n' "$MODEL" "$BASE_URL" "$e" | append_block "$c"
+  jq_set "$HOME/.aider.model.metadata.json" "[[\"openai/$MODEL\"]]" '
+    .["openai/" + $model] = ({max_input_tokens: $context, max_tokens: 8192, max_output_tokens: 8192,
+      litellm_provider: "openai", mode: "chat"}
+      + (if $pin != "" then {input_cost_per_token: (($pin | tonumber) / 1e6), output_cost_per_token: (($pout | tonumber) / 1e6)} else {} end))' \
+    --arg pin "$PRICE_IN" --arg pout "${PRICE_OUT:-0}"
 }
 
-uninstall() {
-  [ -s "$MANIFEST" ] || { say "TensorFactory isn't set up in $TOOL by this script. Nothing to do."; return; }
+# Pi: a provider in <agent-dir>/models.json that runs "cat" on the key file, and the default in settings.json.
+PI_DIR=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+install_pi() {
+  safe_path "$KEY_FILE"
+  jq_set "$PI_DIR/models.json" '[["providers","tensorfactory"]]' '
+    .providers.tensorfactory = {baseUrl: $base, api: "openai-completions", apiKey: ("!cat \u0027" + $keyfile + "\u0027"),
+      models: [{id: $model, contextWindow: $context}]}'
+  jq_set "$PI_DIR/settings.json" '[["defaultProvider"],["defaultModel"]]' '.defaultProvider = "tensorfactory" | .defaultModel = $model'
+}
+
+# Open Interpreter (a Codex fork): root keys must come before the first table, so they go in a block at the top,
+# and the provider tables in a block at the end. Its default wire API is Responses; TensorFactory speaks Chat Completions.
+INTERP_DIR=${INTERPRETER_HOME:-$HOME/.openinterpreter}
+install_interpreter() {
+  c=$INTERP_DIR/config.toml
+  if [ -e "$c" ] && awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*(model|model_provider|profile)[[:space:]]*=/ { f = 1 } END { exit !f }' "$c"; then
+    die "$c already picks a model or provider, so I won't touch it. Add TensorFactory by hand: see the README."
+  fi
+  if has_key "$c" '^[[:space:]]*\[model_providers\.tensorfactory'; then die "$c already has a tensorfactory provider."; fi
+  safe_path "$KEY_FILE"
+  remember "$c" mark
+  {
+    echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\n' "$MODEL"; echo "# $END_MARK"
+    if [ -e "$c" ]; then cat "$c"; fi
+    echo "# $BEGIN_MARK"
+    printf '[model_providers.tensorfactory]\nname = "TensorFactory"\nbase_url = "%s"\nwire_api = "chat"\n\n' "$BASE_URL"
+    printf '[model_providers.tensorfactory.auth]\ncommand = "cat"\nargs = ["%s"]\n' "$KEY_FILE"
+    echo "# $END_MARK"
+  } > "$TMP/oi"
+  put "$c" < "$TMP/oi"
+}
+
+# Qwen Code: an OpenAI-compatible model in ~/.qwen/settings.json, its key read from TENSORFACTORY_API_KEY.
+install_qwen() {
+  jq_set "${QWEN_HOME:-$HOME/.qwen}/settings.json" '[["modelProviders","openai"],["security","auth","selectedType"],["model","name"]]' '
+    .modelProviders.openai = ([{id: $model, name: ($model + " (TensorFactory)"), envKey: "TENSORFACTORY_API_KEY", baseUrl: $base,
+        generationConfig: {contextWindowSize: $context}}] + ((.modelProviders.openai // []) | map(select(.id != $model))))
+    | .security.auth.selectedType = "openai" | .model.name = $model'
+}
+
+# Crush: the bash config crushrc (the key read with cat each run); a user still on the old crush.json gets JSON instead.
+CRUSH_DIR=${CRUSH_GLOBAL_CONFIG:-$CONF_HOME/crush}
+install_crush() {
+  safe_path "$KEY_FILE"
+  if [ -e "$CRUSH_DIR/crush.json" ] && [ ! -e "$CRUSH_DIR/crushrc" ]; then
+    jq_set "$CRUSH_DIR/crush.json" '[["providers","tensorfactory"],["models","large"],["models","small"]]' '
+      .providers.tensorfactory = {name: "TensorFactory", type: "openai-compat", base_url: $base,
+        api_key: ("$(cat \u0027" + $keyfile + "\u0027)"),
+        models: [{id: $model, name: $model, context_window: $context, default_max_tokens: 8192}]}
+      | .models.large = {provider: "tensorfactory", model: $model} | .models.small = {provider: "tensorfactory", model: $model}'
+    return
+  fi
+  if has_key "$CRUSH_DIR/crushrc" 'provider add tensorfactory'; then die "$CRUSH_DIR/crushrc already adds a tensorfactory provider."; fi
+  {
+    printf 'provider add tensorfactory --type completions --base-url "%s" --api-key "$(cat %s)"\n' "$BASE_URL" "'$KEY_FILE'"
+    printf 'model add tensorfactory/%s --name "%s" --context-window %s --default-max-tokens 8192\n' "$MODEL" "$MODEL" "${CONTEXT:-32768}"
+    printf 'model large tensorfactory/%s\nmodel small tensorfactory/%s\n' "$MODEL" "$MODEL"
+  } | append_block "$CRUSH_DIR/crushrc"
+}
+
+# ---------- uninstall ----------
+# Surgical undo when someone changed a file after install: JSON gets our keys back to their old values; marked text loses its block.
+undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths install set
+  if [ "$2" = absent ]; then echo '{}' > "$TMP/old.json"; else cp "$2" "$TMP/old.json"; fi
+  jq --slurpfile old "$TMP/old.json" --argjson paths "$3" '
+    def was($p): $old[0] | try getpath($p) catch null;
+    def back($p): if was($p) != null then setpath($p; was($p)) else delpaths([$p]) end;
+    def prune($p): reduce range(($p | length) - 1; 0; -1) as $i (.;
+      if (try getpath($p[:$i]) catch null) == {} and was($p[:$i]) == null then delpaths([$p[:$i]]) else . end);
+    reduce $paths[] as $p (.; back($p) | prune($p))
+  ' "$1" > "$TMP/out.json" && put "$1" < "$TMP/out.json"
+}
+undo_mark() {  # remove every marked block; refuse when a begin and end don't pair up
+  if awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+      index($0, b) { if (open) bad = 1; open = 1; n++; next }
+      index($0, e) { if (!open) bad = 1; open = 0; next }
+      !open { print }
+      END { if (open || bad || !n) exit 3 }' "$1" > "$TMP/out"; then
+    put "$1" < "$TMP/out"
+  else
+    say "The TensorFactory block in $1 isn't intact, so I left that file alone. Remove it by hand."; return 1
+  fi
+}
+
+undo_files() {  # put back every file in the manifest; sets $kept to the files that changed since setup
   kept=''
   while IFS='	' read -r p b s k; do
     if [ "$(sum_of "$p")" = "$s" ]; then           # untouched since install: put the original bytes back
       if [ "$b" = absent ]; then rm -f "$p"; else cp -p "$b" "$p"; fi
     elif [ -e "$p" ]; then                        # changed since: take out only what we added, keep the backup
-      if [ "$k" = json ] && [ "$(basename "$p")" = tensorfactory.json ]; then
-        kept="$kept
-  $p (you edited it after setup, so it stays; delete it if you don't need it)"
-      elif [ "$k" = json ]; then have jq || die "jq is needed to undo $p"; undo_json "$p" "$b"
-      else undo_mark "$p" || kept="$kept
-  $p (left as it is)"; fi
+      case $k in
+        own) kept="$kept
+  $p (you edited it after setup, so it stays; delete it if you don't need it)" ;;
+        json*) have jq || die "jq is needed to undo $p"; undo_json "$p" "$b" "${k#json }" ;;
+        *) undo_mark "$p" || kept="$kept
+  $p (left as it is)" ;;
+      esac
       [ "$b" = absent ] || kept="$kept
   $p (your copy from before: $b)"
     fi
   done < "$MANIFEST"
-  if [ -n "$kept" ]; then
-    rm -f "$MANIFEST"; say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
+}
+
+uninstall() {
+  if [ ! -s "$MANIFEST" ]; then
+    say "TensorFactory isn't set up in $TOOL by this script. Nothing to do."; rm -rf "$STATE"
   else
-    rm -rf "$STATE"; say "Took TensorFactory out of $TOOL. Every file is back the way it was."
+    undo_files
+    if [ -n "$kept" ]; then
+      rm -f "$MANIFEST"; say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
+    else
+      rm -rf "$STATE"; say "Took TensorFactory out of $TOOL. Every file is back the way it was."
+    fi
   fi
   rmdir "$TF_DIR/installs" 2>/dev/null || true
   if [ ! -d "$TF_DIR/installs" ]; then drop_key; rmdir "$TF_DIR" 2>/dev/null || true; fi
@@ -303,9 +416,12 @@ say "TensorFactory is set up in $TOOL with $MODEL."
 case $TOOL in
   opencode|kilo) say "Your key is read from $KEY_FILE." ;;
   cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
-  zed|goose)
+  pi|interpreter|crush) say "Your key is read from $KEY_FILE each time." ;;
+  aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
+  zed|goose|qwen)
     say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
     say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
     [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
 esac
+[ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
 say "Undo it any time: install.sh $TOOL --uninstall"

@@ -9,6 +9,11 @@ One command sets up a TensorFactory endpoint in your tool. One more takes it out
 | Kilo Code (VS Code and CLI) | [kilo.md](kilo.md) |
 | Zed | [zed.md](zed.md) |
 | Goose | [goose.md](goose.md) |
+| Aider | [aider.md](aider.md) |
+| Pi | [pi.md](pi.md) |
+| Open Interpreter | [interpreter.md](interpreter.md) |
+| Qwen Code | [qwen.md](qwen.md) |
+| Crush | [crush.md](crush.md) |
 
 ## How it works
 
