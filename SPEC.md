@@ -1,8 +1,8 @@
 # SPEC — deepvariance-vscode
 
 The single source of truth for this repo. Every non-obvious fact here was **verified empirically**
-against the live gateway or VS Code's shipped source — not inferred from docs. Where a fact came from
-an experiment, the experiment is written down so you can re-run it.
+against the live API or VS Code's shipped source, not inferred from docs. Where a fact came from an
+experiment, the experiment is written down so you can re-run it.
 
 **How this doc is organised.** The middle sections (§2–§9) are stable reference — read them before
 changing how the model reaches VS Code; most "obvious" designs are already proven impossible in §5.
@@ -14,7 +14,7 @@ a single spot to update. The appendices are **append-only logs** — add to them
 - [§1 Snapshot](#1-snapshot) — volatile facts, update in place
 - [§2 What & why](#2-what--why)
 - [§3 Architecture](#3-architecture)
-- [§4 Gateway contract](#4-gateway-contract)
+- [§4 API contract](#4-api-contract)
 - [§5 VS Code platform constraints](#5-vs-code-platform-constraints) — why the obvious approaches fail
 - [§6 Working in the repo](#6-working-in-the-repo) — layout, style, commands, testing
 - [§7 Release & publishing](#7-release--publishing)
@@ -28,226 +28,148 @@ a single spot to update. The appendices are **append-only logs** — add to them
 
 ## 1. Snapshot
 
-**Volatile facts — update this table in place; don't scatter these numbers through the prose.**
-Last verified: **2026-07-16**.
+**Volatile facts: update this table in place; don't scatter these numbers through the prose.**
+Last updated: **2026-12-07**.
 
 | | |
 |---|---|
-| Gateway | `https://demo.deepvariance.com` (override: `--gateway`, `DEEPVARIANCE_GATEWAY`) |
-| Served model id | `Qwen/Qwen3.6-27B-FP8` — the exact id, **no alias** (see §4.5) |
-| Display name | `Qwen3.6 27B` |
-| Context window | `131072` (`max_model_len`) · max output 8192 · max **4 images/request** |
-| Published (npm) | `@deepvariance/vscode` **0.1.8** |
-| Extension (vsix) | **0.3.8** |
+| API | `https://tensorfactory.ai/v1` (override: `--base-url`, `TENSORFACTORY_BASE_URL`) |
+| Key | the user's own, from the API keys page of the TensorFactory console (`TENSORFACTORY_API_KEY`, or typed in) |
+| Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
+| Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
+| Published (npm) | `@deepvariance/vscode` **0.1.8** (0.2.0 on this branch, unreleased) |
+| Extension (vsix) | **0.4.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **21** · provider **26** |
-| Invite (baked in) | `inv-PxPzaJVIrSdk7F4VeBUiC7X69_qx42Ij` — public by design (§4.4) |
-
-> When the gateway swaps models, this whole table can go stale at once — the served id changes and a
-> release is required (§4.5). That coupling is the project's most fragile point; the durable fix is
-> [runtime discovery](#appendix-a--open-items).
+| Tests | CLI **35** · provider **33** |
 
 ---
 
 ## 2. What & why
 
-Get a tester from *nothing* to *a working AI coding assistant in VS Code* with **one command and zero
-manual steps**.
+Get a user from *a TensorFactory key* to *a working AI coding assistant in VS Code* with **one command
+and no config files**.
 
 ```bash
 npx @deepvariance/vscode
 ```
 
-**User:** a tester at Deep Variance. Has VS Code. Has no API key. Should not have to read a PDF, paste
-a key, or edit a config file.
-
-**Replaces:** a 6-step manual setup guide (install Continue → curl a register endpoint → copy the key
-→ open `config.yaml` → select-all → paste → save).
+**User:** someone with VS Code and a TensorFactory API key. Should not have to read a guide or edit a
+config file.
 
 **Success criteria:**
 
-- [x] One command; the only question asked is the user's email.
-- [x] Nothing is installed or written when the gateway is down.
-- [x] No API key is ever pasted by a human.
-- [x] No file we touch is destroyed — anything we rewrite is backed up first.
+- [x] One command; the only question asked is the API key (none with `TENSORFACTORY_API_KEY` set).
+- [x] Nothing is installed or written when the key is missing, rejected, or the API is down.
+- [x] The key is never printed or logged, and never stays on disk in plaintext.
+- [x] No file we touch is destroyed: anything we rewrite is backed up first.
 - [x] Re-running is safe and idempotent.
-- [x] The model streams, calls tools, reads images, and shows its thinking.
-- [x] Verified in VS Code: the model appears in the picker, VS Code dispatches to our provider, the
-      thinking block renders. (A fully rendered answer end-to-end is only partially confirmed —
-      [Appendix A](#appendix-a--open-items).)
+- [x] No model id is pinned: the picker shows what `GET /v1/models` lists.
+- [x] The model streams, calls tools, reads images, and shows its thinking, where its entry says it can.
 
 ---
 
 ## 3. Architecture
 
-Two packages, one shared core. **The CLI and the extension share `src/`, so registration and config
-logic have exactly one implementation.** esbuild bundles `src/` into the extension.
+Two packages, one shared core. **The CLI and the extension share `src/`, so the API calls and the
+model rules have exactly one implementation.** esbuild bundles `src/` into the extension.
 
 ```
 npx @deepvariance/vscode
   │
-  ├─ 1. checkHealth()          gateway down → exit 1, touch nothing
-  ├─ 2. ask: email             (invite is built in)
-  ├─ 3. register()             POST /register → sk-wh-…
-  ├─ 4. installVsix()          bundled .vsix, no marketplace
-  ├─ 5. writeHandoff()         ~/.deepvariance/handoff.json (0600)
-  └─ 6. enableProposedApi()    ~/.vscode/argv.json → thinking view
+  ├─ 1. key                    TENSORFACTORY_API_KEY, or a hidden prompt; --yes without one → exit 1, touch nothing
+  ├─ 2. listModels()           GET /v1/models with the key: checks it, picks the default model
+  ├─ 3. installVsix()          bundled .vsix, no marketplace
+  ├─ 4. writeHandoff()         ~/.tensorfactory/vscode-handoff.json (0600): key, base URL, model, agents
+  └─ 5. enableProposedApi()    ~/.vscode/argv.json → thinking view
         ↓
 VS Code launches
   extension activate()
-    ├─ consumeHandoff()             read key → SecretStorage → DELETE the file
     ├─ ensureByokUtilityDefault()   chat.byokUtilityModelDefault = mainAgent (§5.5)
+    ├─ consumeHandoff()             key → SecretStorage, chat.defaultModel = picked model, DELETE the file
     └─ registerLanguageModelChatProvider('deepvariance', provider)
          ↓
-    Chat model picker → "Qwen3.6 27B"
+    Chat model picker → every chat model in GET /v1/models
 ```
 
 **Why the handoff file.** The CLI runs in a terminal; the extension runs in VS Code. They can't share
-memory. The key is written `0600` to `~/.deepvariance/handoff.json`; the extension moves it into
-SecretStorage and **deletes the file** on activation, so the plaintext copy lives for *seconds*. (The
-setup guide this replaces had testers paste the key into a `config.yaml` that keeps it plaintext
-**forever**. Seconds beats forever.)
+memory. The key is written `0600` to `~/.tensorfactory/vscode-handoff.json`; the extension moves it
+into SecretStorage (`tensorfactory.apiKey`) and **deletes the file** on activation, so the plaintext
+copy lives for *seconds*.
 
-**The extension must stay installed — it *is* what answers Chat's requests.** Uninstalling it removes
-the model from the picker. Only the handoff file is transient.
+**The extension must stay installed: it *is* what answers Chat's requests.** Uninstalling it removes
+the models from the picker. Only the handoff file is transient.
+
+**Identifiers kept from the Deep Variance release.** The npm name `@deepvariance/vscode`, the bin
+`deepvariance-vscode`, the extension id `deepvariance.deepvariance-vscode`, the vendor `deepvariance`
+and the command ids `deepvariance.*` are unchanged: renaming them breaks npm trusted publishing, the
+`argv.json` entry users already have, and upgrades in place. Everything a user reads says
+TensorFactory.
 
 ---
 
-## 4. Gateway contract
+## 4. API contract
 
-External facts about `https://demo.deepvariance.com`. All verified with live `curl`. **Re-run these
-before trusting them** — the gateway changes under us (§4.5, [Appendix C](#appendix-c--release--model-history)).
+TensorFactory is an OpenAI-compatible API at `https://tensorfactory.ai/v1`. The base URL ends in
+`/v1`; every path below is relative to it.
 
 ### 4.1 Endpoints
 
 | Endpoint | Auth | Behaviour |
 |---|---|---|
-| `GET /health` | none | `200 {"status":"ok","detail":"upstream ok"}` — reports on its **upstream** too |
-| `POST /register` | none (invite in body) | `{email, invite}` → `{api_key, email, created_user}` |
-| `GET /v1/models` | Bearer | lists exactly one model |
-| `POST /v1/chat/completions` | Bearer | OpenAI-compatible, streaming supported |
-| `GET /` | — | `404` (there is no index; a 404 here is normal) |
+| `GET /models` | Bearer | `{items:[…], data:[…], most_run:[…]}` (§4.3) |
+| `POST /chat/completions` | Bearer | OpenAI-compatible, streaming supported |
 
-### 4.2 Authentication — Bearer only
+There is no health route. `--health` asks for `/models` with no key: any status below 500 (a `401`
+included) means it is up; a 5xx or a transport error means it is not.
 
-`Authorization: Bearer sk-wh-…` is the *only* accepted mechanism. Every alternative was tested and all
-return `401`:
+### 4.2 Authentication
 
-```
-X-Api-Key: <key>   → 401     ?api_key=<key> → 401
-api-key: <key>     → 401     ?api-key=<key> → 401
-                             ?key=<key>     → 401
-```
+`Authorization: Bearer <key>`. Users get a key from the API keys page of the TensorFactory console.
+There is no registration endpoint and no invite: the user brings the key. `401` or `403` on `/models`
+means the key was rejected, and setup stops before anything is written.
 
-Two distinct 401 bodies, and the difference matters when debugging:
+### 4.3 The model list, and how the default is picked
 
-- `{"detail":"missing bearer token"}` → **no key was sent** (or an empty one)
-- `{"detail":"invalid or disabled api key"}` → a key was sent but is not valid
+Read `items` (or `data` when `items` is absent). A chat model has `kind: "language"` (`"chat"` is
+read the same way, as `install.sh` does). Per entry:
 
-> If the gateway ever gains a non-`Authorization` auth header, re-read §5.2 — it would unlock a simpler
-> design that is currently impossible.
+| Field | Read from | When absent |
+|---|---|---|
+| Tool calling | `capabilities.tools`, else a top-level `tools` | `true` if no entry in the list carries a tools flag, else `false` |
+| Context | `context_length`, else `capabilities.context` | `32768` |
+| Image input | `capabilities.inputs` includes `"image"` | `false` |
 
-### 4.3 `POST /register` semantics — not idempotent
+**Default model:** the first id in `most_run` that is a chat model, and tool-capable once any entry
+carries a tools flag; otherwise the first such model; otherwise the first chat model. The rules live
+in `src/models.js` and match `install.sh`, so every installer picks the same default. Never hardcode a
+model list.
 
-- Mints a **brand-new key on every call.** Two calls → two different keys.
-- **Old keys keep working** (verified: key #1 still returned `200` after key #2 was issued), so
-  re-running setup never breaks a key already in use elsewhere.
-- `created_user: false` means *the account already existed* — **not** "an existing key was returned." A
-  fresh key is still minted. (An earlier CLI said "existing key returned"; that was a lie, now fixed.)
-- Keys accumulate per user with no cleanup. Gateway-side wart, not ours.
-- `403 {"detail":"invalid invite token"}` when the invite is wrong.
+The CLI picks the default and passes it in the handoff; the extension writes it to
+`chat.defaultModel` (§5.5). The provider lists **every** chat model, reads the list once per
+`refresh()`, and keeps the last list that loaded in `globalState` (`tensorfactory.models`) so a failed
+fetch doesn't empty the picker.
 
-### 4.4 The invite token is public, by design
+### 4.4 Streaming shape: `reasoning` is a separate field
 
-```
-inv-PxPzaJVIrSdk7F4VeBUiC7X69_qx42Ij
-```
-
-It ships as a plaintext constant inside the **public** `@deepvariance/opencode` npm package
-(`lib/constants.js`), so baking it into this package adds no new exposure. It's what lets a tester type
-only their email. Override with `--invite` / `DEEPVARIANCE_INVITE` when it rotates.
-
-> **Security note for the gateway owner:** anyone who reads that npm tarball can mint keys. The token
-> has been rotated server-side at least once and can 403 mid-session while a rotation is in flight.
-
-### 4.5 The model — and why there is no stable alias
-
-The gateway serves **exactly one** model at a time. See the [Snapshot](#1-snapshot) for the current id.
-
-| `model` value sent (now) | Result |
-|---|---|
-| `Qwen/Qwen3.6-27B-FP8` | **200** — the exact served id. Send this. |
-| `qwen-coder` | **404** — this alias was **removed** on the 3.5 → 3.6 swap |
-| `Qwen/Qwen3.5-27B-FP8` | 404 — the previous model id is gone |
-
-> **The "always use the alias" theory was wrong.** This file used to say the `qwen-coder` alias
-> survives model swaps. It didn't: the gateway removed the alias *and* changed the model in the same
-> swap, 404-ing every published extension in the field until a release fixed it. **Reality: there is no
-> alias. Pin the exact served id (`MODEL_ID` in `src/model.js`) and cut a release whenever the gateway
-> swaps models.** A swap silently breaks the published package until then — the single most fragile
-> coupling in the project. The durable fix is runtime discovery ([Appendix A](#appendix-a--open-items)).
-
-### 4.6 Streaming shape — `reasoning` is a separate field
+The provider forwards `delta.content` as text and `delta.reasoning` as a thinking part:
 
 ```jsonc
-data: {"choices":[{"delta":{"role":"assistant","content":""}}]}
 data: {"choices":[{"delta":{"reasoning":"Thinking"}}]}      // ← chain of thought, NOT content
-data: {"choices":[{"delta":{"reasoning":" Process"}}]}      // ← ~120 chunks of this in one test
 data: {"choices":[{"delta":{"content":"Hello"}}]}           // ← the actual answer
 data: [DONE]
 ```
 
-This is a **reasoning model**: it spends most of its token budget in `reasoning` before emitting any
-`content`. Two consequences that will bite you:
+A reasoning model can spend most of its token budget in `reasoning` before any `content`, so a low
+`max_tokens` yields an empty answer. Which field name each TensorFactory model streams its thinking in
+is **not verified yet** ([Appendix A](#appendix-a--open-items)).
 
-1. **Low `max_tokens` yields an empty answer.** With `max_tokens: 16` you get `finish_reason:
-   "length"`, `content: null`, and only reasoning. Tests need ≥ ~400 tokens to see a reply.
-2. Ignoring `delta.reasoning` makes the model look silent and thoughtless. (It did, until fixed —
-   [Appendix B](#appendix-b--bug-ledger).)
+### 4.5 Images per request
 
-### 4.7 Capabilities — verified live, not assumed
-
-| Capability | Verified how |
-|---|---|
-| Tool calling | `finish_reason:"tool_calls"` with a clean `get_weather({"city":"Paris"})` (via `tool_choice:required`) |
-| Vision | Sent a solid crimson PNG, asked the colour → answered **"Red"** |
-| Thinking | Streams chain-of-thought in `delta.reasoning` |
-
-> The name has no "VL" but **vision genuinely works.** Don't "fix" `imageInput: true` on the assumption
-> that a non-VL model can't see. **Re-verify on every model swap** — capabilities are not guaranteed to
-> carry over.
-
-### 4.8 The host behind the gateway (JarvisLabs)
-
-The gateway is a **paused-when-idle GPU box**, not always-on infrastructure. Managed with the `jl` CLI
-(`jl list`, `jl pause <id> -y`, `jl resume <id> -y`, `jl exec <id> <cmd>`).
-
-| Fact | Detail |
-|---|---|
-| Instance | `API-Hosting`, 1× **H200** (143 GB), region IN2 |
-| Model server unit | **`warehouse-gateway.service`** — *not* `warehouse`. `systemctl is-enabled warehouse` says "No such file or directory", which looks dead but isn't. |
-| Tunnel | `cloudflared.service`, active + enabled |
-| **Cold start** | **~140 s** from resume to `/health` 200. Progresses `530` (origin gone) → `502` (tunnel up, app not ready) → `200`. |
-| **Resume changes the machine id** | e.g. `444396` → `444694`. Any runbook that hardcodes an id goes stale. |
-
-vLLM is launched roughly like this (explains most of §4):
-
-```
---model Qwen/Qwen3.6-27B-FP8  --max-model-len 131072   # = CONTEXT_WINDOW
---reasoning-parser qwen3                               # = why delta.reasoning exists
---tool-call-parser qwen3_xml                           # ← tuned for 3.5; see the tool-call gotcha in §5.5
---limit-mm-per-prompt {"image": 4}                     # = max 4 images PER REQUEST
---kv-cache-dtype fp8 --max-num-seqs 512 --enable-prefix-caching --gpu-memory-utilization 0.9
-```
-
-> **The image limit is per *request*, and a request carries the whole conversation** — images
-> accumulate across turns until a chat trips the cap. Rejecting the request would kill the conversation
-> permanently (every later turn resends the same images and fails identically), so the provider keeps
-> the **4 most recent** images and replaces older ones with a visible note. Degrade, don't die — and
-> never drop an image silently, or the model answers confidently about something it cannot see.
-
-**A `530` from the gateway almost always means the instance is paused**, not that anything is broken.
+A request carries the whole conversation, so images accumulate across turns. The provider keeps the
+**4 most recent** images and replaces older ones with a visible note. Degrade, don't die, and never
+drop an image silently, or the model answers confidently about something it cannot see. The cap of 4
+is a client-side choice carried over from the old gateway, not a TensorFactory limit.
 
 ---
 
@@ -281,10 +203,10 @@ Four independent blockers, any one of which is fatal:
    without one doesn't appear in the model picker at all. (Observed: a probe with only `requestHeaders`
    never showed up.)
 
-Corollary — the `x-api-key` idea is dead too. VS Code's forbidden `requestHeaders` set (extracted from
+Corollary: the `x-api-key` idea is dead too. VS Code's forbidden `requestHeaders` set (extracted from
 the shipped bundle) contains `authorization` and `api-key` but **not** `x-api-key`, so a custom auth
-header *would* pass… except the gateway only accepts `Authorization` (§4.2), and blocker 4 means the
-group wouldn't render anyway.
+header *would* pass, except TensorFactory takes a Bearer `Authorization` header (§4.2), and blocker 4
+means the group wouldn't render anyway.
 
 ### 5.3 ✓ The supported path: be the provider
 
@@ -292,7 +214,7 @@ group wouldn't render anyway.
 `vscode.d.ts`, not a proposal). An extension declaring:
 
 ```json
-"contributes": { "languageModelChatProviders": [{ "vendor": "deepvariance", "displayName": "Deep Variance" }] }
+"contributes": { "languageModelChatProviders": [{ "vendor": "deepvariance", "displayName": "TensorFactory" }] }
 ```
 
 serves models straight into the Chat picker and holds the key in **its own** SecretStorage. No BYOK
@@ -343,20 +265,12 @@ Platform quirks discovered in the field. **Append here; don't rewrite entries.**
 for background tasks (titles, summaries) separate from the main model. With a BYOK model and no Copilot
 plan, its default `copilot-utility-small` is unavailable, so agent mode errors: *"No utility model is
 configured for 'copilot-utility-small' while the selected main agent model is BYOK."* Hit real testers
-on every release before **0.1.7**. Not our bug (affects all BYOK providers, e.g. DeepSeek) but it blocks
+on every release before **0.1.7**. Not our bug (affects all BYOK providers) but it blocks
 agent mode out of the box. **Fix, applied for the user:** the extension sets
 `chat.byokUtilityModelDefault: "mainAgent"` on activation (`ensureByokUtilityDefault` in
 `extension.js`), routing utility calls to the selected BYOK model. Guarded: skips VS Code versions
 where the setting doesn't exist (`update()` would throw) and never overrides a user-set value — it only
 flips the default `none`.
-
-**Tool calls don't fire in agent mode — gateway-side, not ours.** Qwen3.6 emits tool calls as
-`<tool_call><function=name><parameter=key>…`, but the gateway's vLLM `--tool-call-parser` (tuned for
-3.5) doesn't parse it, so `tool_calls` comes back empty and the call leaks into `content` as raw text —
-the agent "finishes" without acting. `tool_choice:"required"` works (constrained decoding bypasses the
-parser); `auto` (what agent mode uses) does not. **Fix is on the gateway:** `--tool-call-parser
-qwen3_coder`. A client-side fallback parser is possible but is a workaround for a server
-misconfiguration — prefer the gateway fix. Tracked in [Appendix A](#appendix-a--open-items).
 
 **Registering a provider does not publish a model — you must fire the change event.** Agent Sessions
 offered only "Auto" while the regular Chat picker showed Qwen3.6 fine. Cause: VS Code keeps a
@@ -428,13 +342,14 @@ resolved, our model is merely *available*; a tester still has to find it in the 
 matches `chat.defaultModel` against a model **id** or **family**, case-insensitively:
 
 ```js
-let t = o.find(n => n.metadata.id?.trim().toLowerCase() === e);       // id  -> Qwen/Qwen3.6-27B-FP8
+let t = o.find(n => n.metadata.id?.trim().toLowerCase() === e);       // id
 if (t) return t;
-let i = o.filter(n => n.metadata.family?.trim().toLowerCase() === e); // family -> qwen3.6 (highest version wins)
+let i = o.filter(n => n.metadata.family?.trim().toLowerCase() === e); // family (highest version wins)
 ```
 
-**Applied for the user:** `ensureDefaultModel` in `extension.js` writes `MODEL_ID` — the same constant
-the provider registers with, so the setting and the model can't drift. VS Code itself only applies it
+**Applied for the user:** `ensureDefaultModel` in `extension.js` writes the default picked from
+`GET /v1/models` (§4.3), an id the provider registers. It runs when a key is imported (handoff or the
+Set Up command), not on every activation, because the id comes from the API. VS Code itself only applies it
 to an empty session and never over an explicit user pick
 (`_applyConfiguredDefaultForEmptySession`), so the blast radius is "which model a fresh chat opens
 with". Guarded like `ensureByokUtilityDefault`: skip if the setting is absent, and only fill the empty
@@ -451,19 +366,19 @@ default — never overwrite a user value **or an enterprise policy** (`chat.defa
 bin/cli.js                  The npx entry point (source). Bundled to dist/cli.js for publishing.
 esbuild.mjs                 Bundles + minifies the CLI. Only dist/ and the .vsix reach npm.
 src/                        Shared by the CLI *and* the extension (esbuild bundles it in).
-  model.js                  THE definition of the model — id, name, limits. Change it here.
-  gateway.js                DEFAULT_GATEWAY, DEFAULT_INVITE, checkHealth, register, isValidEmail
-  handoff.js                writeHandoff / consumeHandoff — the CLI→extension key bridge
+  models.js                 Reading GET /v1/models: chat models, tools, context, the default pick
+  api.js                    DEFAULT_BASE_URL, keyFromEnv, checkHealth, listModels
+  handoff.js                writeHandoff / consumeHandoff: the CLI→extension key bridge
   editor.js                 detectEditors, installVsix, vsixPath
   argv.js                   ~/.vscode/argv.json — enables the proposed thinking API
 test/*.test.js              CLI tests (node:test, stubbed fetch, temp dirs)
 
 extension/
   package.json              contributes.languageModelChatProviders + enabledApiProposals
-  src/constants.js          VENDOR + a re-export of src/model.js (one definition, no drift)
+  src/constants.js          VENDOR and the SecretStorage / globalState key names
   src/provider.js           The LM provider: message translation, SSE, tools, thinking, image cap
   src/extension.js          activate(): consume handoff, ensure utility model, register provider,
-                            setup + sign-out commands
+                            Set Up (key from env or a password box) + sign-out commands
   src/test-entry.js         Re-exports internals so tests run against the BUILT bundle
   esbuild.mjs               ESM sources → one CJS file (VS Code loads extensions via require)
   test/provider.test.js     Provider tests, with a stubbed `vscode` module
@@ -507,14 +422,14 @@ cd extension && npm test      # provider tests, run against the built bundle
 cd extension && npm run build # bundle only, no .vsix
 
 node bin/cli.js --help
-node bin/cli.js --health      # gateway check only; exits non-zero when down
-node bin/cli.js --email you@example.com --yes   # fully non-interactive
+node bin/cli.js --health      # API check only; exits non-zero when down
+TENSORFACTORY_API_KEY=… node bin/cli.js --yes   # fully non-interactive
 ```
 
 **Sandbox any test run that writes config**, or it installs into your real VS Code:
 
 ```bash
-SB=$(mktemp -d); HOME="$SB" node bin/cli.js --email t@example.com --yes
+SB=$(mktemp -d); HOME="$SB" TENSORFACTORY_API_KEY=… node bin/cli.js --yes
 ```
 
 `HOME` sandboxing also redirects the `code` CLI's extension dir, so installs land in the sandbox — your
@@ -526,9 +441,9 @@ real editor is untouched.
 
 | Layer | Where | How |
 |---|---|---|
-| CLI logic | `test/*.test.js` | Stub `fetch`; write into `mkdtemp()` dirs; never touch `$HOME`. Plus one spawn-based smoke test with a hard kill so a hang fails instead of stalling CI. |
+| CLI logic | `test/*.test.js` | Stub `fetch`; write into `mkdtemp()` dirs; never touch `$HOME`. Spawn tests run the CLI against a local stub of `/v1/models` with a hard kill, so a hang fails instead of stalling CI; they blank `TENSORFACTORY_*` so a real key never reaches a test. |
 | Provider | `extension/test/provider.test.js` | `Module._load` swaps in a **stub `vscode`**, then `require()`s the **built bundle** (`dist/test-entry.cjs`) — so tests exercise the code VS Code actually loads, not the sources |
-| Live gateway | manual `curl` | Anything asserting §4. **Re-run before trusting it.** |
+| Live API | manual `curl` with your own key | Anything asserting §4. **Re-run before trusting it.** Never from tests. |
 | In-editor | a human | Nothing else can prove VS Code drives the provider correctly |
 
 The provider stub must define the real part classes (`LanguageModelTextPart`, `…ToolCallPart`,
@@ -565,9 +480,7 @@ Sourcemaps are off in both esbuild configs *for this reason* — a `.map` puts t
 minification or not. Don't turn them on for a published build.
 
 > Minification is not a security control. It raises the cost of reading the code; it hides nothing from
-> someone determined. The baked invite is recoverable from the bundle by anyone who looks — it's public
-> by design (§4.4), so that's fine, but never put a real secret in the bundle and assume minification
-> protects it.
+> someone determined. Never put a secret in the bundle and assume minification protects it.
 
 **One README.** A single committed `README.md` ships to GitHub, npm, and the marketplace `.vsix`. The
 banner uses an absolute `raw.githubusercontent` URL so it renders on all three (repo is public). The
@@ -618,17 +531,13 @@ token, so even a compromised workflow can't ship unattended.
 **Append-only** — each recipe lists the files to touch and how to verify. Add recipes; don't delete
 them.
 
-**Change the gateway URL** — `src/gateway.js` → `DEFAULT_GATEWAY`. Nothing else derives from anywhere
-else. Existing installs keep their `globalState` copy until setup re-runs.
-Verify: `node bin/cli.js --health --gateway https://new-host`.
+**Change the API base URL**: `src/api.js` → `DEFAULT_BASE_URL`. Existing installs keep their
+`globalState` copy (`tensorfactory.baseUrl`) until setup re-runs.
+Verify: `node bin/cli.js --health --base-url https://new-host/v1`.
 
-**Rotate the invite** — `src/gateway.js` → `DEFAULT_INVITE`. Old versions can pass `--invite`.
-Verify: a wrong invite must produce `403 … invite token was rejected`.
-
-**Swap the backing model** — there's no alias to lean on (§4.5), so a swap **always** needs a code
-change: set `MODEL_ID` in `src/model.js` to the new `GET /v1/models` id (verify with `curl` first),
-update the display name if it changed, `npm run build:extension`, bump **both** versions, release.
-Re-verify capabilities live (§4.7) — they may not carry over. Log it in [Appendix C](#appendix-c--release--model-history).
+**A model is added or removed**: nothing to change. The picker and the default come from
+`GET /v1/models` (§4.3). If the list's shape changes, change `src/models.js` and `install.sh` together
+so the installers keep picking the same default.
 
 **Change the extension (provider, activation, manifest)** —
 1. Edit `extension/src/**`.
@@ -649,8 +558,8 @@ the machine. Run the clean-slate test, which is Girish's exact path:
 # 1. wipe every setting we manage from ~/Library/Application Support/Code/User/settings.json
 #    (back it up first — it's JSONC: comments and trailing commas, so don't JSON.parse it)
 # 2. code --uninstall-extension deepvariance.deepvariance-vscode
-# 3. rm -f ~/.deepvariance/handoff.json
-npm run build && node dist/cli.js --yes --email you@example.com
+# 3. rm -f ~/.tensorfactory/vscode-handoff.json
+npm run build && TENSORFACTORY_API_KEY=… node dist/cli.js --yes
 # 4. fully quit and reopen VS Code, click "Reload Window" when offered
 # 5. check: handoff gone; all four settings present; agenthost.log exists; model in the agent window
 ```
@@ -659,9 +568,9 @@ Two traps this catches and nothing else does: settings that only *look* set beca
 on your machine, and settings written too late in startup to take effect (§5.5). Verifying on the
 machine you developed on is how the agent window shipped broken twice.
 
-**Add a model capability (embeddings, autocomplete, …)** — `extension/src/provider.js` →
-`provideLanguageModelChatInformation()` returns `capabilities`. **Only claim what you've verified live
-with curl** — a false claim fails at message time, in the user's face, not at setup.
+**Add a model capability (embeddings, autocomplete, …)**: `src/models.js` → `toChatInformation()`
+returns `capabilities`. **Only claim what the model list says**: a false claim fails at message time,
+in the user's face, not at setup.
 
 **Add a new setup target** — `bin/cli.js` add to the flow; add a `src/<target>-config.js` owning only
 that target's file (back up before writing); guard with a `wants<Target>` flag; one test per target.
@@ -674,50 +583,45 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
 
 ### Always
 
-- Health-check the gateway before installing or writing anything.
+- Check the key against `GET /v1/models` before installing or writing anything.
 - Back up any file before overwriting it, and **merge** rather than replace files shared with other
   tools (`argv.json`, `chatLanguageModels.json`).
-- Send the exact model id from `GET /v1/models` (no stable alias); bump `MODEL_ID` and release on every
-  gateway model swap.
-- Verify a gateway claim with `curl` before encoding it. Every fact in §4 is re-runnable.
+- Take model ids, context and capabilities from `GET /v1/models`; never pin a model list.
+- Verify an API claim with `curl` before encoding it. Every fact in §4 is re-runnable.
 - Sandbox `HOME` when testing anything that writes config.
 - Bump `extension/package.json` **and** root `package.json` when the extension changes.
 
 ### Ask first
 
-- Minting keys against the live gateway with a *new* email — it creates real account state that never
-  gets cleaned up.
 - Publishing to npm, or installing/uninstalling extensions in the user's real editor.
 - Adding a runtime dependency. There is currently exactly one, and it's bundled away.
 
 ### Never
 
+- Print or log the API key, or pass it on a command line (it shows in `ps`). It comes from
+  `TENSORFACTORY_API_KEY` or a hidden prompt.
+- Call the production API with a real key from a test. Tests stub the API.
 - Write VS Code's encrypted secret store directly (Keychain-derived AES over `state.vscdb`). Works
-  until the next VS Code update, needs VS Code closed, unsupported — the 3am pager.
-- Claim a model capability that hasn't been verified live.
+  until the next VS Code update, needs VS Code closed, unsupported: the 3am pager.
+- Claim a model capability that the model list doesn't.
 - Put the API key anywhere permanent in plaintext. The handoff file is deleted on read; that's the only
   plaintext copy that should ever exist.
-- Commit a real API key. The *invite* is public by design; keys are not.
+- Commit a real API key.
 
 ### Assumptions (correct these rather than silently inherit them)
 
 1. ~~Forks are equivalent to VS Code.~~ **Wrong, measured 2026-07-16.** Cursor's base is VS Code
    **1.105.1**: `registerLanguageModelChatProvider` exists, but `chat.defaultModel`,
    `chat.byokUtilityModelDefault`, `chat.agentHost.*` and `LanguageModelThinkingPart` are all absent,
-   and VS Code's model picker (`chatModelPinned`, `chatModelRecentlyUsed`) is gone — Cursor ships its
+   and VS Code's model picker (`chatModelPinned`, `chatModelRecentlyUsed`) is gone; Cursor ships its
    own chat. So the agent window, the default model and the thinking view **cannot** work there; our
    guards skip them rather than erroring. Whether the model reaches Cursor's own chat UI is
-   **untested** — it needs a key in Cursor's SecretStorage and a human looking at the picker. See the
+   **untested**: it needs a key in Cursor's SecretStorage and a human looking at the picker. See the
    support matrix in the README. Windsurf/VSCodium untested.
-1. Testers are on VS Code. Forks (Cursor, Windsurf, VSCodium, Insiders) are detected and the VSIX
+1. Users are on VS Code. Forks (Cursor, Windsurf, VSCodium, Insiders) are detected and the VSIX
    installs into them, but the provider is only verified on VS Code proper.
-2. The gateway stays OpenAI-compatible. It does **not** keep a stable model id or alias — it has swapped
-   the served model twice and removed `qwen-coder`, so `MODEL_ID` must be updated + released on each
-   swap (or replaced with runtime discovery).
-3. The shared invite model persists (one token for all testers; email is the only per-user input).
-4. Testers have Node ≥ 18 for `npx`.
-5. The gateway is a demo: no SLA, and it *has* been down mid-session (`530`). That's why the health gate
-   exists.
+2. TensorFactory stays OpenAI-compatible, and `GET /v1/models` keeps the shape in §4.3.
+3. Users have Node ≥ 18 for `npx`.
 
 ---
 
@@ -725,15 +629,8 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
 
 **Append-only.** Add items; mark resolved rather than deleting, so the history stays.
 
-1. **Agent-mode tool calls don't fire (gateway-side).** The gateway's `--tool-call-parser` doesn't
-   parse Qwen3.6's `<function=…>` format (§5.5). One-line gateway fix: `--tool-call-parser qwen3_coder`.
-   Owned by the gateway team. Until then, Ask mode works; agent mode reasons but doesn't act.
-2. **Pinned model id is the biggest fragility — recommended: runtime discovery.** The gateway has
-   swapped the model twice and removed the alias, and each swap 404s the published extension until a
-   manual `MODEL_ID` bump + release. Durable fix: `provideLanguageModelChatInformation` queries
-   `GET /v1/models` and uses `data[0].id` + `max_model_len`, falling back to the pinned `MODEL_ID` only
-   when the gateway is unreachable. ~20 lines; would have made every swap a no-op. Deferred to avoid a
-   network call on the picker-population path without UX testing.
+2. **(Resolved 0.2.0)** Pinned model id. The provider now reads `GET /v1/models` (§4.3) and keeps the
+   last list that loaded for when the API can't be reached.
 3. **The CLI doesn't check the VS Code *version*.** `detectEditors` only checks that `code --version`
    exits 0. On too-old VS Code the install fails downstream with vsce's raw "not compatible" error
    rather than a friendly "need ≥ 1.104". `code --version` prints the semver on line 1 — a small
@@ -742,13 +639,17 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
    risk, not zero.
 5. **Proposed-API fragility.** If `languageModelThinkingPart` changes, thinking silently disappears. The
    guard prevents breakage, not disappearance.
-6. **(Not ours) `@deepvariance/opencode@0.2.1` is broken.** It pins `Qwen/Qwen3-VL-30B-A3B-Thinking`,
-   which 404s; both that id and the old `qwen-coder` alias are gone. Only the current served id works.
-   Owned by the gateway team.
 7. **(Resolved 0.1.4+)** Published to npm via OIDC trusted publishing with provenance; `npx` works.
 8. **(Historical, moot)** Continue's built-in web search returned 401 from *Continue's* own free-trial
    proxy — never touched our gateway, no config of ours could fix it. Moot since the Continue path was
    removed.
+9. **Not yet checked against TensorFactory (0.2.0):** which field each model streams its thinking in
+   (`delta.reasoning` is what the provider reads, §4.4); whether 4 images per request is the right cap
+   (§4.5); the whole flow in a real VS Code with a real key, including the clean-slate test (§8).
+10. **Upgraded installs keep a stale `chat.defaultModel`.** Releases up to 0.1.8 wrote the old
+    gateway's model id there. `ensureDefaultModel` only fills an empty value, so after an upgrade a new
+    chat names a model TensorFactory doesn't list, and VS Code falls back to its own choice. Clearing it
+    needs a decision: the value is indistinguishable from one the user typed.
 
 ---
 
@@ -768,7 +669,7 @@ or a comment.
 | Image in a tool result dumped a byte blob | A `LanguageModelDataPart` hit the `JSON.stringify` fallback. | short `[tool returned an image]` placeholder |
 | `register()` threw a raw `TypeError` on a `null` 2xx body | `null.api_key`. | guard the whole body |
 | Bad flag dumped a raw Node stack trace | `parseArgs` ran outside `main().catch`. | wrap it; print the help |
-| Published extension 404'd every chat | Sent the `qwen-coder` alias after the gateway removed it on the 3.5→3.6 swap. | pin the served id, release (§4.5) |
+| Published extension 404'd every chat | Sent the `qwen-coder` alias after the gateway removed it on the 3.5→3.6 swap. | pin the served id, release; since 0.2.0 the id comes from the model list (§4.3) |
 | CI passed a stale/duplicate `.vsix` | `git add *.vsix` staged the new file but not the old one's deletion; the check globbed two files. | assert exactly one `.vsix`; `git rm` the old |
 | `npm test` failed on a fresh clone | Root `node --test` recursed into `extension/`, whose tests need `dist/`. | scope the glob: `node --test test/*.test.js` |
 | `node --test test/` crashed | Node tried to `require()` the directory. | use `test/*.test.js` |
@@ -781,12 +682,13 @@ or a comment.
 
 | When | What | Why |
 |---|---|---|
-| — | Model `Qwen3-VL-30B` (original PDF-era) | first gateway model |
-| — | Gateway swap → `Qwen/Qwen3.5-27B-FP8` | model changed under us |
+| pre-0.1 | Model `Qwen3-VL-30B` (original PDF-era) | first gateway model |
+| pre-0.1 | Gateway swap → Qwen3.5 27B | model changed under us |
 | 0.1.0 | First npx CLI + provider extension, built-in Chat path | replace the manual 6-step guide |
 | 0.1.3 | Repo public, single README, provenance on | drop the two-README split |
 | 0.1.4 | First OIDC-published release | kill the standing npm token |
 | 0.1.5 | Review follow-ups (Windows quoting, `--yes` hang, null-body, etc.) | bugs found in a full review |
-| 0.1.6 | Gateway swap → `Qwen/Qwen3.6-27B-FP8`; **`qwen-coder` alias removed** | published extension was 404ing every chat |
+| 0.1.6 | Gateway swap → Qwen3.6 27B; **`qwen-coder` alias removed** | published extension was 404ing every chat |
 | 0.1.7 | Auto-set `chat.byokUtilityModelDefault: mainAgent` on activation | agent mode errored out of the box for every BYOK tester |
 | 0.1.8 | Fire `onDidChange` on activation; set `chat.defaultModel`; ask before turning on the agent window (extension 0.3.8) | Agent Sessions only offered "Auto" — our model was never resolved into VS Code's cache — testers then had to hunt for it in the picker, and the agent window needs two experimental settings nobody had |
+| 0.2.0 | Moved to TensorFactory: the user's own key (`TENSORFACTORY_API_KEY` or a prompt) instead of register + invite; models from `GET /v1/models` with the default from `most_run`; `--base-url` replaces `--gateway`, `--email` and `--invite` are gone (extension 0.4.0) | the old gateway is retired |

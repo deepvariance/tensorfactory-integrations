@@ -21,8 +21,8 @@ Branch prefixes: `fix/`, `feature/`, `change/`.
 ## Before opening a PR
 
 ```bash
-npm test                    # CLI (21)
-cd extension && npm test    # provider (12)
+npm test                    # CLI (35)
+cd extension && npm test    # provider (33)
 ```
 
 If you touched `extension/`, bump `extension/package.json` and rebuild the committed `.vsix`
@@ -34,6 +34,6 @@ provider work never reaches users. Releasing is a root `version` bump; CI publis
 
 ## The rest
 
-[SPEC.md](./SPEC.md) is the single source of truth: the gateway contract, the VS Code constraints
+[SPEC.md](./SPEC.md) is the single source of truth: the API contract, the VS Code constraints
 that rule out the obvious designs, a change recipe per kind of edit, and a bug ledger. Read the
 relevant section before changing how the model reaches VS Code.
