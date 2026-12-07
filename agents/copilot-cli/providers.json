@@ -1,0 +1,18 @@
+{
+  "providers": [
+    {
+      "name": "tensorfactory",
+      "type": "openai",
+      "baseUrl": "BASE_URL",
+      "apiKey": "API_KEY"
+    }
+  ],
+  "models": [
+    {
+      "id": "MODEL",
+      "provider": "tensorfactory",
+      "maxPromptTokens": CONTEXT_TOKENS,
+      "maxOutputTokens": MAX_OUTPUT_TOKENS
+    }
+  ]
+}

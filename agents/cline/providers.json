@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "modes": {},
+  "providers": {
+    "openai-compatible": {
+      "settings": {
+        "provider": "openai-compatible",
+        "apiKey": "API_KEY",
+        "model": "MODEL",
+        "baseUrl": "BASE_URL"
+      },
+      "tokenSource": "manual"
+    }
+  },
+  "lastUsedProvider": "openai-compatible"
+}

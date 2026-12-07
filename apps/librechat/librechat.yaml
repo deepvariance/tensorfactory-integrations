@@ -1,0 +1,13 @@
+# TensorFactory as a LibreChat custom endpoint. Merge into the endpoints.custom list of your librechat.yaml.
+# The key comes from TENSORFACTORY_API_KEY in LibreChat's .env; never put a real key in this file.
+endpoints:
+  custom:
+    - name: 'TensorFactory'
+      apiKey: '${TENSORFACTORY_API_KEY}'
+      baseURL: 'BASE_URL'
+      models:
+        default: ['MODEL']
+        fetch: false
+      titleConvo: true
+      titleModel: 'MODEL'
+      modelDisplayLabel: 'TensorFactory'

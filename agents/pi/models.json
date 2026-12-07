@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "tensorfactory": {
+      "baseUrl": "BASE_URL",
+      "api": "openai-completions",
+      "apiKey": "$TENSORFACTORY_API_KEY",
+      "models": [{ "id": "MODEL", "contextWindow": CONTEXT_TOKENS }]
+    }
+  }
+}

@@ -30,7 +30,7 @@ function fallbackPaths(bin) {
 
 /**
  * Windows needs a shell to run .cmd shims (node blocks spawning .cmd without one). Under a shell,
- * every argument with whitespace must be quoted, not just the binary — the vsix path under npx is
+ * every argument with whitespace must be quoted, not just the binary: the vsix path under npx is
  * `C:\Users\<user>\AppData\...`, and a spaced username would otherwise split the token and fail.
  *
  * stdin is 'ignore', never inherited: an interactive prompt library may have put the
@@ -62,7 +62,7 @@ export function detectEditors() {
 export function vsixPath() {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = readdirSync(join(here, '..', 'extension')).filter((file) => file.endsWith('.vsix'));
-  if (candidates.length === 0) throw new Error('No .vsix found in this package — run `npm run build:extension` first.');
+  if (candidates.length === 0) throw new Error('No .vsix found in this package. Run `npm run build:extension` first.');
   return join(here, '..', 'extension', candidates.sort().at(-1));
 }
 

@@ -345,7 +345,7 @@ test('handoff with agents:no leaves the agent window alone and does not nag abou
 });
 
 test('activation resolves our models, so Agent Sessions can see them', async () => {
-  // Registering a provider does not populate VS Code's model cache — only resolving a vendor does,
+  // Registering a provider does not populate VS Code's model cache: only resolving a vendor does,
   // and the only triggers are the regular Chat picker or the provider's change event. The agent-host
   // bridge behind Agent Sessions just reads that cache, so without this fire it finds nothing and
   // offers only "Auto".

@@ -1,28 +1,28 @@
-# SPEC — deepvariance-vscode
+# SPEC: deepvariance-vscode
 
 The single source of truth for this repo. Every non-obvious fact here was **verified empirically**
 against the live API or VS Code's shipped source, not inferred from docs. Where a fact came from an
 experiment, the experiment is written down so you can re-run it.
 
-**How this doc is organised.** The middle sections (§2–§9) are stable reference — read them before
+**How this doc is organised.** The middle sections (§2–§9) are stable reference: read them before
 changing how the model reaches VS Code; most "obvious" designs are already proven impossible in §5.
 The volatile facts (model, versions, dates) live in one place, [§1 Snapshot](#1-snapshot), so there's
-a single spot to update. The appendices are **append-only logs** — add to them, don't rewrite them.
+a single spot to update. The appendices are **append-only logs**: add to them, don't rewrite them.
 
 ## Contents
 
-- [§1 Snapshot](#1-snapshot) — volatile facts, update in place
+- [§1 Snapshot](#1-snapshot): volatile facts, update in place
 - [§2 What & why](#2-what--why)
 - [§3 Architecture](#3-architecture)
 - [§4 API contract](#4-api-contract)
-- [§5 VS Code platform constraints](#5-vs-code-platform-constraints) — why the obvious approaches fail
-- [§6 Working in the repo](#6-working-in-the-repo) — layout, style, commands, testing
+- [§5 VS Code platform constraints](#5-vs-code-platform-constraints): why the obvious approaches fail
+- [§6 Working in the repo](#6-working-in-the-repo): layout, style, commands, testing
 - [§7 Release & publishing](#7-release--publishing)
-- [§8 Change recipes](#8-change-recipes) — append-only
+- [§8 Change recipes](#8-change-recipes): append-only
 - [§9 Boundaries & assumptions](#9-boundaries--assumptions)
-- [Appendix A — Open items](#appendix-a--open-items) — append-only
-- [Appendix B — Bug ledger](#appendix-b--bug-ledger) — append-only
-- [Appendix C — Release & model history](#appendix-c--release--model-history) — append-only
+- [Appendix A: Open items](#appendix-a-open-items): append-only
+- [Appendix B: Bug ledger](#appendix-b-bug-ledger): append-only
+- [Appendix C: Release & model history](#appendix-c-release--model-history): append-only
 
 ---
 
@@ -162,7 +162,7 @@ data: [DONE]
 
 A reasoning model can spend most of its token budget in `reasoning` before any `content`, so a low
 `max_tokens` yields an empty answer. Which field name each TensorFactory model streams its thinking in
-is **not verified yet** ([Appendix A](#appendix-a--open-items)).
+is **not verified yet** ([Appendix A](#appendix-a-open-items)).
 
 ### 4.5 Images per request
 
@@ -189,7 +189,7 @@ no Copilot plan.** So the built-in Chat is a legitimate target for testers with 
 Four independent blockers, any one of which is fatal:
 
 1. **The key is a secret-storage reference, not a value.**
-   `src/vs/workbench/contrib/chat/common/languageModels.ts` — on write, a schema property marked
+   `src/vs/workbench/contrib/chat/common/languageModels.ts`: on write, a schema property marked
    `secret: true` is stored in `ISecretStorageService` under `chat.lm.secret.<hash>`; the file gets
    only an *encoded reference*. On read, `decodeSecretKey(value)` → `secretStorage.get(...)`. A
    plaintext `apiKey` written into `chatLanguageModels.json` is parsed as a *lookup name* and resolves
@@ -244,20 +244,20 @@ case "enable-proposed-api":
   Array.isArray(c) && c.forEach(d => process.argv.push("--enable-proposed-api", d))
 ```
 
-**This requires a full quit-and-reopen of VS Code, not a window reload** — the flag is read at launch.
+**This requires a full quit-and-reopen of VS Code, not a window reload**: the flag is read at launch.
 
 > **README vs reality.** The README tells users to run *Reload Window*, which is correct 99% of the
 > time: the model, chat, tools, and vision all appear after a reload (the extension host respawns).
-> Only the *thinking view* needs the argv.json flag, applied at Electron launch — so the first time
+> Only the *thinking view* needs the argv.json flag, applied at Electron launch: so the first time
 > argv.json is written, thinking won't render until one full restart. After that it persists and
 > reloads are fine forever. Keep the README on "Reload Window"; don't put a restart step in front of
 > every user for a one-time, one-feature quirk.
 
 **Risk:** proposed APIs can change or vanish between releases. The provider guards on
-`vscode.LanguageModelThinkingPart` being defined and silently drops thinking if it isn't — it degrades,
+`vscode.LanguageModelThinkingPart` being defined and silently drops thinking if it isn't: it degrades,
 never breaks, and never dumps raw reasoning into the answer as plain text.
 
-### 5.5 Gotchas — append-only
+### 5.5 Gotchas (append-only)
 
 Platform quirks discovered in the field. **Append here; don't rewrite entries.**
 
@@ -269,14 +269,14 @@ on every release before **0.1.7**. Not our bug (affects all BYOK providers) but 
 agent mode out of the box. **Fix, applied for the user:** the extension sets
 `chat.byokUtilityModelDefault: "mainAgent"` on activation (`ensureByokUtilityDefault` in
 `extension.js`), routing utility calls to the selected BYOK model. Guarded: skips VS Code versions
-where the setting doesn't exist (`update()` would throw) and never overrides a user-set value — it only
+where the setting doesn't exist (`update()` would throw) and never overrides a user-set value: it only
 flips the default `none`.
 
-**Registering a provider does not publish a model — you must fire the change event.** Agent Sessions
+**Registering a provider does not publish a model: you must fire the change event.** Agent Sessions
 offered only "Auto" while the regular Chat picker showed Qwen3.6 fine. Cause: VS Code keeps a
 `_modelCache` and only fills it when a vendor is *resolved* (`_resolveAllLanguageModels` →
 `provideLanguageModelChatInformation`). Registering a provider does **not** resolve it; the only
-triggers are `selectLanguageModels()` — which the regular Chat picker calls, resolving every vendor —
+triggers are `selectLanguageModels()`: which the regular Chat picker calls, resolving every vendor:
 and the provider's own `onDidChange`. The agent-host bridge behind Agent Sessions
 (`AgentHostByokLmHandler.listModels`) only *reads* the cache:
 
@@ -287,16 +287,16 @@ for (let i of this._languageModelsService.getLanguageModelIds())   // = Array.fr
 
 So on a fresh window nothing had ever resolved us, the cache had no entry, and the bridge logged
 `[Copilot] Found 1 models: Auto`. **Fix:** `provider.refresh()` unconditionally at the end of
-`activate()` — it fires `onDidChange`, VS Code resolves us, the cache fills, the bridge picks us up.
+`activate()`: it fires `onDidChange`, VS Code resolves us, the cache fills, the bridge picks us up.
 Previously `refresh()` was only reached via `importHandoff`, which returns early on every startup
 after the first. Regression test: *"activation resolves our models, so Agent Sessions can see them."*
 
 Two dead ends ruled out along the way, so nobody re-tries them: **`isBYOK: true` in the model info is
-a no-op** — the renderer auto-assigns it (`isBYOK: !isCopilotExtension`), so every non-Copilot
+a no-op**: the renderer auto-assigns it (`isBYOK: !isCopilotExtension`), so every non-Copilot
 provider is already BYOK. And the **`chatProvider` API proposal is not needed**. Neither changes
 anything; the gate was always cache population.
 
-**The agent window is experimental and OFF by default on stable — both settings are required.** Even
+**The agent window is experimental and OFF by default on stable: both settings are required.** Even
 once resolved (above), a BYOK model reaches the agent host only if *both* of these are true, and
 neither is on a stable build:
 
@@ -310,14 +310,14 @@ neither is on a stable build:
 only in Insiders. This is why the agent window worked on one machine and not another: the settings
 had been flipped by hand there.
 
-**Not applied silently — the CLI asks.** Unlike the utility-model fix (a bug fix for a hard error),
+**Not applied silently: the CLI asks.** Unlike the utility-model fix (a bug fix for a hard error),
 this turns on two *experimental* editor features, which is the user's call. `bin/cli.js` asks
 `Turn on the <editor> agent window for <model>?` with `initialValue: true`; `--yes` and any non-TTY
 take that default rather than hanging. The answer rides the handoff file as `agents`, and
-`ensureAgentWindow` in `extension.js` applies it — settings are VS Code's, so only the extension can
+`ensureAgentWindow` in `extension.js` applies it: settings are VS Code's, so only the extension can
 write them, and only the CLI can ask. The prompt is skipped on forks (`HAS_AGENT_WINDOW`), where
 `chat.agentHost.*` doesn't exist. Guards as ever: skip absent settings, skip anything a user or
-policy already chose — an explicit `false` is an answer, not an omission.
+policy already chose: an explicit `false` is an answer, not an omission.
 
 **The agent host only starts at window load, so turning it on needs one more reload.** Writing
 `chat.agentHost.enabled` during activation is too late for the window we're in: the host spawns at
@@ -327,17 +327,17 @@ session `…164323` wrote the settings and had **no** `agenthost.log`; the reloa
 (`…164341`) had one.
 
 **Fix:** `ensureAgentWindow` returns which keys it changed, and `importHandoff` offers
-`Reload Window` (running `workbench.action.reloadWindow`) only when it changed something — silent
+`Reload Window` (running `workbench.action.reloadWindow`) only when it changed something: silent
 otherwise, so nobody gets nagged for nothing. This is why the CLI's own note says *quit and reopen*
 rather than *reload*: `argv.json` is only read when Electron launches, so the thinking view needs a
 full restart, while the agent host only needs a window load.
 
 **Verified on a clean slate (2026-07-16):** all four settings wiped + extension uninstalled + handoff
-cleared, then the real CLI path — settings written from nothing, key into SecretStorage, reload
+cleared, then the real CLI path: settings written from nothing, key into SecretStorage, reload
 offered, and Qwen3.6 visible in the agent window. Unit tests passed this the whole time it was
 broken; only the wipe-and-rerun caught it. **Do that before claiming an agent-window change works.**
 
-**Being visible isn't being selected — `chat.defaultModel` decides what a new chat opens on.** Once
+**Being visible isn't being selected: `chat.defaultModel` decides what a new chat opens on.** Once
 resolved, our model is merely *available*; a tester still has to find it in the picker. VS Code
 matches `chat.defaultModel` against a model **id** or **family**, case-insensitively:
 
@@ -353,7 +353,7 @@ Set Up command), not on every activation, because the id comes from the API. VS 
 to an empty session and never over an explicit user pick
 (`_applyConfiguredDefaultForEmptySession`), so the blast radius is "which model a fresh chat opens
 with". Guarded like `ensureByokUtilityDefault`: skip if the setting is absent, and only fill the empty
-default — never overwrite a user value **or an enterprise policy** (`chat.defaultModel` has one:
+default: never overwrite a user value **or an enterprise policy** (`chat.defaultModel` has one:
 `ChatDefaultModel`, 1.127+). One exception: a user-level value that is one of the old gateway's ids
 (`qwen-coder`, or the `qwen/qwen3.6-27b` family that releases up to 0.1.8 wrote) is replaced when
 `/v1/models` doesn't list it, and the ready message says once which model new chats now start on. The
@@ -373,7 +373,7 @@ src/                        Shared by the CLI *and* the extension (esbuild bundl
   api.js                    DEFAULT_BASE_URL, keyFromEnv, checkHealth, listModels
   handoff.js                writeHandoff / consumeHandoff: the CLI→extension key bridge
   editor.js                 detectEditors, installVsix, vsixPath
-  argv.js                   ~/.vscode/argv.json — enables the proposed thinking API
+  argv.js                   ~/.vscode/argv.json: enables the proposed thinking API
 test/*.test.js              CLI tests (node:test, stubbed fetch, temp dirs)
 
 extension/
@@ -385,7 +385,7 @@ extension/
   src/test-entry.js         Re-exports internals so tests run against the BUILT bundle
   esbuild.mjs               ESM sources → one CJS file (VS Code loads extensions via require)
   test/provider.test.js     Provider tests, with a stubbed `vscode` module
-  *.vsix                    Committed on purpose — it ships inside the npm package
+  *.vsix                    Committed on purpose: it ships inside the npm package
 ```
 
 **`extension/*.vsix` is committed and listed in `package.json#files`.** That's what lets `npx` install
@@ -400,12 +400,12 @@ so the published package has zero runtime deps).
 Stdlib first, further than people expect: `node:util`'s `parseArgs` replaces commander; global `fetch`
 replaces axios; `node:test` replaces jest.
 
-Comments explain **why**, never what — a comment earns its place by recording a constraint the code
+Comments explain **why**, never what: a comment earns its place by recording a constraint the code
 can't show:
 
 ```js
 /**
- * Windows needs a shell to run .cmd shims; quote every arg that has whitespace, not just the binary —
+ * Windows needs a shell to run .cmd shims; quote every arg that has whitespace, not just the binary:
  * the npx vsix path (C:\Users\<user>\...) would otherwise split into two tokens under a shell.
  *
  * stdin is 'ignore', never inherited: a prompt library may have put the shared stdin into raw/flowing
@@ -435,7 +435,7 @@ TENSORFACTORY_API_KEY=… node bin/cli.js --yes   # fully non-interactive
 SB=$(mktemp -d); HOME="$SB" TENSORFACTORY_API_KEY=… node bin/cli.js --yes
 ```
 
-`HOME` sandboxing also redirects the `code` CLI's extension dir, so installs land in the sandbox — your
+`HOME` sandboxing also redirects the `code` CLI's extension dir, so installs land in the sandbox: your
 real editor is untouched.
 
 ### 6.4 Testing strategy
@@ -445,7 +445,7 @@ real editor is untouched.
 | Layer | Where | How |
 |---|---|---|
 | CLI logic | `test/*.test.js` | Stub `fetch`; write into `mkdtemp()` dirs; never touch `$HOME`. Spawn tests run the CLI against a local stub of `/v1/models` with a hard kill, so a hang fails instead of stalling CI; they blank `TENSORFACTORY_*` so a real key never reaches a test. |
-| Provider | `extension/test/provider.test.js` | `Module._load` swaps in a **stub `vscode`**, then `require()`s the **built bundle** (`dist/test-entry.cjs`) — so tests exercise the code VS Code actually loads, not the sources |
+| Provider | `extension/test/provider.test.js` | `Module._load` swaps in a **stub `vscode`**, then `require()`s the **built bundle** (`dist/test-entry.cjs`): so tests exercise the code VS Code actually loads, not the sources |
 | Live API | manual `curl` with your own key | Anything asserting §4. **Re-run before trusting it.** Never from tests. |
 | In-editor | a human | Nothing else can prove VS Code drives the provider correctly |
 
@@ -459,7 +459,7 @@ The provider stub must define the real part classes (`LanguageModelTextPart`, `�
 **Automatic.** Bump `version` in the root `package.json`, merge to `main`, and CI publishes. It checks
 npm first, so every other commit to `main` is a no-op rather than a failed re-publish.
 
-> The publish gate keys off the **root** version. Bumping only `extension/package.json` ships nothing —
+> The publish gate keys off the **root** version. Bumping only `extension/package.json` ships nothing:
 > see the recipe in §8.
 
 Authenticated by **npm trusted publishing (OIDC)**: GitHub mints a short-lived token per run. There is
@@ -474,12 +474,12 @@ no `NPM_TOKEN`, no secret to leak or rotate.
 | npm tarball | `package.json`, `README.md`, `LICENSE`, `dist/cli.js` (minified, deps bundled, **zero runtime deps**), and the `.vsix` |
 | `.vsix` | manifest, `package.json`, readme, license, `dist/extension.js` (minified) |
 
-No `src/`, no `bin/`, no sourcemaps, in either. **CI enforces this on both** — it greps each artifact
+No `src/`, no `bin/`, no sourcemaps, in either. **CI enforces this on both**: it greps each artifact
 for source paths and sourcemaps, asserts the bundles are actually minified, and opens the *committed*
 `.vsix` bytes to confirm they aren't stale vs a fresh build. One careless edit to `.vscodeignore` or
 `package.json#files` would otherwise republish the source with nobody noticing.
 
-Sourcemaps are off in both esbuild configs *for this reason* — a `.map` puts the source back,
+Sourcemaps are off in both esbuild configs *for this reason*: a `.map` puts the source back,
 minification or not. Don't turn them on for a published build.
 
 > Minification is not a security control. It raises the cost of reading the code; it hides nothing from
@@ -488,11 +488,11 @@ minification or not. Don't turn them on for a published build.
 **One README.** A single committed `README.md` ships to GitHub, npm, and the marketplace `.vsix`. The
 banner uses an absolute `raw.githubusercontent` URL so it renders on all three (repo is public). The
 extension `package` script and the CI `.vsix` step copy it into `extension/` before packaging; nothing
-is swapped. No marketplace account is needed — the `.vsix` rides inside the npm tarball.
+is swapped. No marketplace account is needed: the `.vsix` rides inside the npm tarball.
 
 ### 7.2 Why not a token
 
-An npm **automation token bypasses 2FA by design** — a standing credential that publishes with no human
+An npm **automation token bypasses 2FA by design**: a standing credential that publishes with no human
 factor. Leak it (CI logs, a compromised third-party action, a maintainer's laptop) and an attacker
 publishes as you. That's the mechanism behind most recent npm supply-chain compromises. OIDC mints a
 token scoped to this repo and this workflow, useless once the run ends.
@@ -506,10 +506,10 @@ manual. Until step 4, CI warns and stays green instead of 404ing on every commit
 2. **Register the publisher** on npmjs.com → package → *Settings* → *Trusted publisher*: GitHub Actions
    · org `deepvariance` · repo `tensorfactory-integrations` · workflow `ci.yml` · environment empty.
    `repository.url` in `package.json` must match the repo exactly or npm rejects the OIDC token.
-3. **Slam the door on tokens** — npmjs.com → package → *Settings* → **Publishing access** → **"Require
+3. **Slam the door on tokens**: npmjs.com → package → *Settings* → **Publishing access** → **"Require
    two-factor authentication and disallow tokens"**. This is the step that actually buys the security
    and is the easy one to skip: adopting OIDC does nothing on its own if a leaked token can still
-   publish. The restriction applies to token auth only — the trusted publisher keeps working.
+   publish. The restriction applies to token auth only: the trusted publisher keeps working.
 4. **Switch CI over:** `gh variable set NPM_TRUSTED_PUBLISHING --body true`
 
 *Optional, maximum paranoia:* configure the trusted publisher for `npm stage publish` only. CI stages
@@ -523,15 +523,15 @@ token, so even a compromised workflow can't ship unattended.
   match the run to a trusted publisher. Check org, repo, and workflow filename character for character.
 - **Provenance is on.** The repo is public, so `npm publish --provenance` generates a signed attestation
   linking the tarball to the commit and workflow. Needs `id-token: write` (set). If the repo ever goes
-  private, drop `--provenance` — it hard-fails on private repos.
-- **Committing a new `.vsix`?** `git rm` the old versioned file in the same commit — a glob `git add`
+  private, drop `--provenance`: it hard-fails on private repos.
+- **Committing a new `.vsix`?** `git rm` the old versioned file in the same commit: a glob `git add`
   won't stage the deletion, and CI fails if two `.vsix` files are present.
 
 ---
 
 ## 8. Change recipes
 
-**Append-only** — each recipe lists the files to touch and how to verify. Add recipes; don't delete
+**Append-only**: each recipe lists the files to touch and how to verify. Add recipes; don't delete
 them.
 
 **Change the API base URL**: `src/api.js` → `DEFAULT_BASE_URL`. Existing installs keep their
@@ -542,10 +542,10 @@ Verify: `node bin/cli.js --health --base-url https://new-host/v1`.
 `GET /v1/models` (§4.3). If the list's shape changes, change `src/models.js` and `install.sh` (once it
 has merged) together so the installers keep picking the same default.
 
-**Change the extension (provider, activation, manifest)** —
+**Change the extension (provider, activation, manifest)**:
 1. Edit `extension/src/**`.
-2. Bump `extension/package.json` version — VS Code won't reinstall the same version.
-3. **Also bump the root `package.json` version** — the publish gate keys off root; an extension-only
+2. Bump `extension/package.json` version: VS Code won't reinstall the same version.
+3. **Also bump the root `package.json` version**: the publish gate keys off root; an extension-only
    bump ships nothing to npm and your work never reaches users.
 4. `npm run build:extension` → new `.vsix`; `git rm` the old one, `git add` the new one.
 5. `cd extension && npm test`.
@@ -553,13 +553,13 @@ Verify for real: `code --install-extension extension/*.vsix --force`, **fully qu
 Code, send a Chat message.
 
 **Change anything that writes a VS Code setting** (`chat.defaultModel`, `chat.agentHost.*`,
-`chat.byokUtilityModelDefault`) — unit tests **cannot** catch the bugs here. They pass against a
+`chat.byokUtilityModelDefault`): unit tests **cannot** catch the bugs here. They pass against a
 stubbed `inspect()` while the real thing is broken by ordering or by settings that were already on
 the machine. Run the clean-slate test, which is Girish's exact path:
 
 ```bash
 # 1. wipe every setting we manage from ~/Library/Application Support/Code/User/settings.json
-#    (back it up first — it's JSONC: comments and trailing commas, so don't JSON.parse it)
+#    (back it up first: it's JSONC: comments and trailing commas, so don't JSON.parse it)
 # 2. code --uninstall-extension deepvariance.deepvariance-vscode
 # 3. rm -f ~/.tensorfactory/vscode-handoff.json
 npm run build && TENSORFACTORY_API_KEY=… node dist/cli.js --yes
@@ -575,10 +575,10 @@ machine you developed on is how the agent window shipped broken twice.
 returns `capabilities`. **Only claim what the model list says**: a false claim fails at message time,
 in the user's face, not at setup.
 
-**Add a new setup target** — `bin/cli.js` add to the flow; add a `src/<target>-config.js` owning only
+**Add a new setup target**: `bin/cli.js` add to the flow; add a `src/<target>-config.js` owning only
 that target's file (back up before writing); guard with a `wants<Target>` flag; one test per target.
 
-**Publish a release** — bump root `version`, merge to `main`. CI does the rest (§7).
+**Publish a release**: bump root `version`, merge to `main`. CI does the rest (§7).
 
 ---
 
@@ -628,7 +628,7 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
 
 ---
 
-## Appendix A — Open items
+## Appendix A: Open items
 
 **Append-only.** Add items; mark resolved rather than deleting, so the history stays.
 
@@ -636,7 +636,7 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
    last list that loaded for when the API can't be reached.
 3. **The CLI doesn't check the VS Code *version*.** `detectEditors` only checks that `code --version`
    exits 0. On too-old VS Code the install fails downstream with vsce's raw "not compatible" error
-   rather than a friendly "need ≥ 1.104". `code --version` prints the semver on line 1 — a small
+   rather than a friendly "need ≥ 1.104". `code --version` prints the semver on line 1: a small
    parse-and-compare. Note the two tiers: 1.104 to install, 1.128 for the agent-mode utility fix.
 4. **A fully rendered answer end-to-end hasn't been eyeballed by a human** past the thinking block. Low
    risk, not zero.
@@ -644,7 +644,7 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
    guard prevents breakage, not disappearance.
 7. **(Resolved 0.1.4+)** Published to npm via OIDC trusted publishing with provenance; `npx` works.
 8. **(Historical, moot)** Continue's built-in web search returned 401 from *Continue's* own free-trial
-   proxy — never touched our gateway, no config of ours could fix it. Moot since the Continue path was
+   proxy: never touched our gateway, no config of ours could fix it. Moot since the Continue path was
    removed.
 9. **Not yet checked against TensorFactory (0.2.0):** which field each model streams its thinking in
    (`delta.reasoning` is what the provider reads, §4.4); whether 4 images per request is the right cap
@@ -655,7 +655,7 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
 
 ---
 
-## Appendix B — Bug ledger
+## Appendix B: Bug ledger
 
 **Append-only. Do not reintroduce these.** Each cost real debugging time and is now covered by a test
 or a comment.
@@ -678,7 +678,7 @@ or a comment.
 
 ---
 
-## Appendix C — Release & model history
+## Appendix C: Release & model history
 
 **Append-only.** One line per notable release or gateway change, newest last.
 
@@ -692,5 +692,5 @@ or a comment.
 | 0.1.5 | Review follow-ups (Windows quoting, `--yes` hang, null-body, etc.) | bugs found in a full review |
 | 0.1.6 | Gateway swap → Qwen3.6 27B; **`qwen-coder` alias removed** | published extension was 404ing every chat |
 | 0.1.7 | Auto-set `chat.byokUtilityModelDefault: mainAgent` on activation | agent mode errored out of the box for every BYOK tester |
-| 0.1.8 | Fire `onDidChange` on activation; set `chat.defaultModel`; ask before turning on the agent window (extension 0.3.8) | Agent Sessions only offered "Auto" — our model was never resolved into VS Code's cache — testers then had to hunt for it in the picker, and the agent window needs two experimental settings nobody had |
+| 0.1.8 | Fire `onDidChange` on activation; set `chat.defaultModel`; ask before turning on the agent window (extension 0.3.8) | Agent Sessions only offered "Auto": our model was never resolved into VS Code's cache: testers then had to hunt for it in the picker, and the agent window needs two experimental settings nobody had |
 | 0.2.0 | Moved to TensorFactory: the user's own key (`TENSORFACTORY_API_KEY` or a prompt) instead of register + invite; models from `GET /v1/models` with the default from `most_run`; `--base-url` replaces `--gateway`, `--email` and `--invite` are gone (extension 0.4.0) | the old gateway is retired |

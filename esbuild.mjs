@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 
-// The published package ships only this bundle and the .vsix — no readable source.
+// The published package ships only this bundle and the .vsix: no readable source.
 // @clack/prompts is bundled in, so the installed package has zero runtime dependencies.
 await build({
   entryPoints: ['bin/cli.js'],

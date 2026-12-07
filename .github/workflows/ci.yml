@@ -41,9 +41,11 @@ jobs:
       - uses: actions/checkout@v5
       - name: shellcheck
         if: runner.os == 'Linux'
-        run: shellcheck -x -s sh install.sh test/install/*.sh
+        run: shellcheck -x -s sh install.sh test/install/*.sh scripts/check.sh
       - name: Installer tests (sh is dash on Linux, bash in sh mode on macOS)
         run: sh test/install/run.sh
+      - name: Guide configs parse and every guide has a status line
+        run: sh scripts/check.sh
 
   package:
     runs-on: ubuntu-latest
@@ -64,16 +66,16 @@ jobs:
         run: |
           version=$(node -p "require('./extension/package.json').version")
           expected="extension/deepvariance-vscode-$version.vsix"
-          test -f "$expected" || { echo "::error::$expected is missing — run 'npm run build:extension' and commit it"; exit 1; }
+          test -f "$expected" || { echo "::error::$expected is missing: run 'npm run build:extension' and commit it"; exit 1; }
           echo "ok: $expected"
 
       # Filename-matches-version is not enough: the committed bytes are what npx actually ships, so
-      # check them directly — exactly one vsix, no source leak, and the bundle is not stale vs source.
+      # check them directly: exactly one vsix, no source leak, and the bundle is not stale vs source.
       - name: The committed .vsix bytes are current and source-free
         run: |
           count=$(ls extension/*.vsix 2>/dev/null | wc -l | tr -d ' ')
           if [ "$count" -ne 1 ]; then
-            echo "::error::expected exactly one committed .vsix, found $count — a stale one was left behind"; ls extension/*.vsix; exit 1
+            echo "::error::expected exactly one committed .vsix, found $count: a stale one was left behind"; ls extension/*.vsix; exit 1
           fi
           version=$(node -p "require('./extension/package.json').version")
           committed="extension/deepvariance-vscode-$version.vsix"
@@ -83,7 +85,7 @@ jobs:
           (cd extension && npm run build)
           unzip -p "$committed" extension/dist/extension.js > /tmp/committed-ext.js
           if ! diff -q /tmp/committed-ext.js extension/dist/extension.js >/dev/null; then
-            echo "::error::the committed .vsix is stale — run 'npm run build:extension' and commit it"; exit 1
+            echo "::error::the committed .vsix is stale: run 'npm run build:extension' and commit it"; exit 1
           fi
           echo "ok: committed .vsix matches source"
 
@@ -91,9 +93,9 @@ jobs:
         run: npm pack --dry-run 2>&1 | grep -q '\.vsix' || { echo "::error::npm pack does not include the .vsix"; exit 1; }
 
       # POLICY: no source code is ever published. Both artifacts ship minified bundles only.
-      # This is enforced, not trusted — one edit to .vscodeignore or package.json#files would
+      # This is enforced, not trusted: one edit to .vscodeignore or package.json#files would
       # otherwise put the source back on npm without anyone noticing.
-      - name: npm tarball — bundle only, minified
+      - name: npm tarball: bundle only, minified
         run: |
           npm run build
           listing=$(npm pack --dry-run 2>&1)
@@ -102,11 +104,11 @@ jobs:
           fi
           lines=$(wc -l < dist/cli.js)
           if [ "$lines" -gt 200 ]; then
-            echo "::error::dist/cli.js is $lines lines — it is not minified"; exit 1
+            echo "::error::dist/cli.js is $lines lines: it is not minified"; exit 1
           fi
           echo "ok: bundle only, $lines lines"
 
-      - name: .vsix — bundle only, minified
+      - name: .vsix: bundle only, minified
         working-directory: extension
         run: |
           npm run build
@@ -119,13 +121,13 @@ jobs:
           unzip -p /tmp/check.vsix extension/dist/extension.js > /tmp/ext.js
           lines=$(wc -l < /tmp/ext.js)
           if [ "$lines" -gt 50 ]; then
-            echo "::error::the extension bundle is $lines lines — it is not minified"; exit 1
+            echo "::error::the extension bundle is $lines lines: it is not minified"; exit 1
           fi
           echo "ok: bundle only, $lines lines"
 
   publish:
     needs: [test, package]
-    # Pushes to main release automatically. workflow_dispatch is the manual re-try — a release that
+    # Pushes to main release automatically. workflow_dispatch is the manual re-try: a release that
     # failed for an environment reason shouldn't need an empty commit to retry.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
@@ -155,7 +157,7 @@ jobs:
           version=$(node -p "require('./package.json').version")
           if npm view "$name@$version" version >/dev/null 2>&1; then
             echo "published=true" >> "$GITHUB_OUTPUT"
-            echo "$name@$version is already on npm — nothing to do."
+            echo "$name@$version is already on npm: nothing to do."
           else
             echo "published=false" >> "$GITHUB_OUTPUT"
             echo "publishing $name@$version"
@@ -163,7 +165,7 @@ jobs:
 
       # A trusted publisher cannot be configured for a package that does not exist yet, so the
       # first release has to be bootstrapped by hand. Until that is done and the publisher is
-      # registered on npmjs.com, publishing would 404 — so stay green and say what is missing.
+      # registered on npmjs.com, publishing would 404: so stay green and say what is missing.
       - name: Trusted publishing not configured
         if: steps.check.outputs.published == 'false' && vars.NPM_TRUSTED_PUBLISHING != 'true'
         run: |
@@ -171,7 +173,7 @@ jobs:
           echo "::warning::trusted publisher on npmjs.com (repo deepvariance/tensorfactory-integrations,"
           echo "::warning::workflow ci.yml), then set: gh variable set NPM_TRUSTED_PUBLISHING --body true"
 
-      # OIDC authenticates the run — no token. Provenance is generated because the repo is public.
+      # OIDC authenticates the run: no token. Provenance is generated because the repo is public.
       # Build explicitly: npm validates `bin` before it runs prepack.
       - name: Publish (trusted publishing / OIDC)
         if: steps.check.outputs.published == 'false' && vars.NPM_TRUSTED_PUBLISHING == 'true'
