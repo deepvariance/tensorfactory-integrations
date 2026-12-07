@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs every installer test. Usage: sh test/install/run.sh
+cd "$(dirname "$0")" || exit 1
+rc=0
+for t in opencode cline kilo zed goose; do sh "./$t.sh" || rc=1; done
+exit $rc
