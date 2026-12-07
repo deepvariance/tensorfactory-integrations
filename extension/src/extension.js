@@ -84,6 +84,9 @@ export async function ensureDefaultModel(modelId, validIds = null, configuration
   const info = configuration.inspect('defaultModel');
   if (!info || info.defaultValue === undefined) return false; // setting not in this VS Code version
   if (info.policyValue !== undefined) return false; // an enterprise policy chose it
+  // A value for one workspace, folder or language is a choice too; a global write would surface once it's removed.
+  const scoped = ['workspaceValue', 'workspaceFolderValue', 'globalLanguageValue', 'workspaceLanguageValue', 'workspaceFolderLanguageValue'];
+  if (scoped.some((k) => info[k] !== undefined)) return false;
   const current = info.globalValue ?? info.workspaceValue ?? info.defaultValue;
   if (current === '') {
     await configuration.update('defaultModel', modelId, vscode.ConfigurationTarget.Global);

@@ -211,6 +211,14 @@ test('default model: leaves an old id set for one workspace only', async () => {
   assert.deepEqual(cfg.updates, []);
 });
 
+test('default model: writes nothing when a folder or language scope already sets it', async () => {
+  for (const scope of ['workspaceFolderValue', 'workspaceFolderLanguageValue', 'globalLanguageValue']) {
+    const cfg = fakeConfig({ defaultValue: '', globalValue: undefined, [scope]: 'qwen-coder' });
+    assert.equal(await ensureDefaultModel('chat/coder', ['chat/coder'], cfg), false, scope);
+    assert.deepEqual(cfg.updates, [], scope);
+  }
+});
+
 /** Runs activate() against a temp HOME seeded with the given handoff; records what the user saw. */
 async function activateWithHandoff(handoff, { agentSettingsAreOff = true, oldDefault } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-handoff-'));
