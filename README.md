@@ -13,6 +13,9 @@
   <img alt="vscode" src="https://img.shields.io/badge/VS%20Code-1.104+-007ACC?logo=visualstudiocode&logoColor=white">
 </p>
 
+> This repository started as our VS Code extension, and it keeps that extension. It now holds every
+> TensorFactory integration: VS Code below, and one-command setup for other coding tools.
+
 ## Quickstart
 
 Get an API key from the API keys page of the TensorFactory console, then:
