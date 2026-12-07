@@ -10,6 +10,7 @@ new_home; paths; seed
 tf interpreter
 check "parses as TOML" toml_ok "$C"
 check "root keys before the first table" sh -c "awk '/^\\[/ { exit } /^model_provider = \"tensorfactory\"\$/ { f = 1 } END { exit !f }' '$C'"
+check "own harness, whatever the model" grep -q '^harness = ""$' "$C"
 check "chat completions, not responses" grep -q '^wire_api = "chat"$' "$C"
 check "key read by a command" grep -q "^args = \\[\"$CONF/tensorfactory/api_key\"\\]\$" "$C"
 check "user's settings kept" grep -q '^approval_policy = "on-request"$' "$C"
@@ -27,6 +28,12 @@ new_home; paths
 mkdir -p "$HOME/.openinterpreter"; printf 'model = "kimi-k3"\n' > "$C"; cp "$C" "$HOME/orig"
 if sh "$SCRIPT" interpreter > "$HOME/out" 2>&1; then fail "existing model refused" "it ran"; else ok "existing model refused"; fi
 check "existing model: untouched" same "$C" "$HOME/orig"
+
+# a harness already chosen at the top level: refused untouched (a second harness key is invalid TOML)
+new_home; paths
+mkdir -p "$HOME/.openinterpreter"; printf 'harness = "kimi-code"\n' > "$C"; cp "$C" "$HOME/orig"
+if sh "$SCRIPT" interpreter > "$HOME/out" 2>&1; then fail "existing harness refused" "it ran"; else ok "existing harness refused"; fi
+check "existing harness: untouched" same "$C" "$HOME/orig"
 
 # the user adds a setting after setup: both our blocks go, their line stays
 new_home; paths; seed

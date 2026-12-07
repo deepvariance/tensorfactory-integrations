@@ -290,17 +290,18 @@ install_pi() {
 
 # Open Interpreter (a Codex fork): root keys must come before the first table, so they go in a block at the top,
 # and the provider tables in a block at the end. Its default wire API is Responses; TensorFactory speaks Chat Completions.
+# harness = "" keeps its own harness: it guesses one from the model id (DeepSeek gets claude-code-bare), and those fail on chat.
 INTERP_DIR=${INTERPRETER_HOME:-$HOME/.openinterpreter}
 install_interpreter() {
   c=$INTERP_DIR/config.toml
-  if [ -e "$c" ] && awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*(model|model_provider|profile)[[:space:]]*=/ { f = 1 } END { exit !f }' "$c"; then
-    die "$c already picks a model or provider, so I won't touch it. Add TensorFactory by hand: see the README."
+  if [ -e "$c" ] && awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*(model|model_provider|profile|harness)[[:space:]]*=/ { f = 1 } END { exit !f }' "$c"; then
+    die "$c already picks a model, provider or harness, so I won't touch it. Add TensorFactory by hand: see the README."
   fi
   if has_key "$c" '^[[:space:]]*\[model_providers\.tensorfactory'; then die "$c already has a tensorfactory provider."; fi
   safe_path "$KEY_FILE"
   remember "$c" mark
   {
-    echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\n' "$MODEL"; echo "# $END_MARK"
+    echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\nharness = ""\n' "$MODEL"; echo "# $END_MARK"
     cat_nl "$c"
     echo "# $BEGIN_MARK"
     printf '[model_providers.tensorfactory]\nname = "TensorFactory"\nbase_url = "%s"\nwire_api = "chat"\n\n' "$BASE_URL"
