@@ -94,7 +94,8 @@ pick_model() {
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
   curl -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" \
     || die "couldn't read $BASE_URL/models. Check the key and your connection."
-  # Once the list says which models call tools (tools or capabilities.tools), only those qualify: agents need tools.
+  # Once the list says which models call tools (capabilities.tools, or a flat tools), only those qualify: agents need tools.
+  # The context size is context_length, or capabilities.context in older lists.
   MODEL=$(jq -r '
     def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
     def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
@@ -106,12 +107,12 @@ pick_model() {
     | numbers][0] // empty' "$TMP/models.json")
   PRICE_OUT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | .price_per_million_tokens_usd.output
     | numbers][0] // empty' "$TMP/models.json")
-  CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (try .capabilities.context catch null)
+  CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (.context_length // (try .capabilities.context catch null))
     | numbers | floor | select(. > 0)][0] // empty' "$TMP/models.json")
 }
 # Model ids and the URL go into JSON and YAML as text, so only plain characters are allowed.
 safe() { case $2 in ''|*[!A-Za-z0-9._:/@%+=~-]*) die "$1 '$2' has characters I won't write into a settings file.";; esac; }
-# The key file's path goes into TOML, bash and shell-command strings: no quotes, backslashes, $ or backticks.
+# The key file's path goes into TOML, YAML, bash and shell-command strings: no quotes, backslashes, $, backticks, # or control characters.
 safe_path() { case $1 in *[\'\"\\\$\`#]*|*[![:print:]]*) die "the path $1 has characters I won't write into a settings file.";; esac; }
 
 # ---------- files, backups and the manifest ----------
