@@ -48,6 +48,7 @@ Start Codex with that profile: `codex --profile tensorfactory` (from Codex 0.134
   `codex-rs/models-manager/src/model_info.rs`, tag `rust-v0.174.0`). The `base_instructions` text is Codex's own
   fallback prompt, `codex-rs/models-manager/prompt.md` at that tag, from
   [openai/codex](https://github.com/openai/codex) under the Apache-2.0 license, with its six em dashes changed to a
-  colon or semicolon (the repo's style rule).
+  colon or semicolon (the repo's style rule). Codex refuses a catalog entry without it. Its license is
+  [`LICENSE-codex`](LICENSE-codex) and its attribution [`NOTICE`](NOTICE); keep both with the file if you copy it.
 - Codex CLI 0.172.0 loaded the file on 2026-12-07 (`codex debug models`) and listed all 12 ids with their context.
   No chat has run through it yet.
