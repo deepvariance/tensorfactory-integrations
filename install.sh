@@ -102,10 +102,13 @@ pick_model() {
     read_models || die "couldn't read $BASE_URL/models. Check the key and your connection."
     # Once the list says which models call tools (capabilities.tools, or a flat tools), only those qualify: agents need tools.
     # The context size is context_length, or capabilities.context in older lists.
+    # Chat models: kind language or chat in `items`; a plain `data` list has no kind, so a context size marks one.
     MODEL=$(jq -r '
       def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
       def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
-      [(.items // .data // [])[] | select((.kind // "") == "language" or (.kind // "") == "chat")] as $all
+      def chat: if has("kind") then .kind == "language" or .kind == "chat"
+        else .context_length != null or (try (.capabilities.context != null) catch false) end;
+      [(.items // .data // [])[] | objects | select(chat)] as $all
       | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end | map(.id)) as $ok
       | ([(.most_run // [])[] | select(. as $m | $ok | index($m))] + $ok)[0] // empty' "$TMP/models.json")
     [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
