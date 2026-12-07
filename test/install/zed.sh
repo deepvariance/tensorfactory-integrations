@@ -65,4 +65,12 @@ tf zed
 tf zed --uninstall
 check "markers out of order: file left as it is" same "$F" "$HOME/broken"
 
+# the model list gives the context size: Zed uses it
+new_home; F=$CONF/zed/settings.json
+jq '.items |= map(if .id == "openai/gpt-oss-20b" then .capabilities = {tools: true, context: 131072} else . end)' \
+  "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf zed
+read_jsonc "$F" > "$HOME/z.json"
+check "context from the model list" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].max_tokens' 131072
+
 done_tests

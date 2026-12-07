@@ -11,6 +11,7 @@ tf goose
 check "provider file points at chat completions" jq_is "$P" .base_url "file://$HOME/api/v1/chat/completions"
 check "provider reads the key from the env" jq_is "$P" .api_key_env TENSORFACTORY_API_KEY
 check "model listed" jq_is "$P" '.models[0].name' openai/gpt-oss-20b
+check "context defaults to 32768 when the list has none" jq_is "$P" '.models[0].context_limit' 32768
 check "default provider set" grep -q '^GOOSE_PROVIDER: tensorfactory$' "$C"
 check "model quoted as a string" grep -q '^GOOSE_MODEL: "openai/gpt-oss-20b"$' "$C"
 check "user's extensions kept" grep -q 'name: developer' "$C"

@@ -86,6 +86,7 @@ get_key() {
 }
 
 # The default model: the most-run chat model from /v1/models, else the first chat model listed. Never a fixed list.
+CONTEXT=''
 pick_model() {
   [ -n "$MODEL" ] && return
   have curl || die "curl is needed to read the model list (or pass --model <id>)."
@@ -101,6 +102,8 @@ pick_model() {
     | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end | map(.id)) as $ok
     | ([(.most_run // [])[] | select(. as $m | $ok | index($m))] + $ok)[0] // empty' "$TMP/models.json")
   [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
+  CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (try .capabilities.context catch null)
+    | numbers | floor | select(. > 0)][0] // empty' "$TMP/models.json")
 }
 # Model ids and the URL go into JSON and YAML as text, so only plain characters are allowed.
 safe() { case $2 in ''|*[!A-Za-z0-9._:/@%+=~-]*) die "$1 '$2' has characters I won't write into a settings file.";; esac; }
@@ -201,7 +204,7 @@ install_zed() {
   {
     printf '  "language_models": { "openai_compatible": { "tensorfactory": {\n'
     printf '    "api_url": "%s",\n' "$BASE_URL"
-    printf '    "available_models": [ { "name": "%s", "display_name": "%s (TensorFactory)", "max_tokens": 32768,\n' "$MODEL" "$MODEL"
+    printf '    "available_models": [ { "name": "%s", "display_name": "%s (TensorFactory)", "max_tokens": %s,\n' "$MODEL" "$MODEL" "${CONTEXT:-32768}"
     printf '      "capabilities": { "tools": true, "images": false, "parallel_tool_calls": false, "prompt_cache_key": false } } ] } } },\n'
     if ! { [ -e "$ZED_FILE" ] && grep -q '"agent"' "$ZED_FILE"; }; then
       printf '  "agent": { "default_model": { "provider": "tensorfactory", "model": "%s" } },\n' "$MODEL"
@@ -219,8 +222,8 @@ GOOSE_DIR=$CONF_HOME/goose
 install_goose() {
   f=$GOOSE_DIR/custom_providers/tensorfactory.json
   remember "$f" json
-  printf '{\n  "name": "tensorfactory",\n  "engine": "openai",\n  "display_name": "TensorFactory",\n  "api_key_env": "TENSORFACTORY_API_KEY",\n  "base_url": "%s/chat/completions",\n  "models": [{ "name": "%s", "context_limit": 32768 }],\n  "supports_streaming": true,\n  "requires_auth": true\n}\n' \
-    "$BASE_URL" "$MODEL" | put "$f"
+  printf '{\n  "name": "tensorfactory",\n  "engine": "openai",\n  "display_name": "TensorFactory",\n  "api_key_env": "TENSORFACTORY_API_KEY",\n  "base_url": "%s/chat/completions",\n  "models": [{ "name": "%s", "context_limit": %s }],\n  "supports_streaming": true,\n  "requires_auth": true\n}\n' \
+    "$BASE_URL" "$MODEL" "${CONTEXT:-32768}" | put "$f"
   c=$GOOSE_DIR/config.yaml
   if [ -e "$c" ] && grep -Eq '^(active_provider|GOOSE_PROVIDER):' "$c"; then
     GOOSE_HINT="Goose already has a default provider; pick TensorFactory with: goose configure"
