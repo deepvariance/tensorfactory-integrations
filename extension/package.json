@@ -2,7 +2,7 @@
   "name": "deepvariance-vscode",
   "displayName": "TensorFactory",
   "description": "Adds TensorFactory's chat models to VS Code's Chat model picker.",
-  "version": "0.3.8",
+  "version": "0.4.0",
   "publisher": "deepvariance",
   "license": "MIT",
   "engines": {
