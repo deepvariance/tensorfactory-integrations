@@ -53,6 +53,11 @@ check "edited: their entry kept" jq_is "$M" '.["openai/mine"].mode' chat
 check "edited: our entry gone" jq_is "$M" '.["openai/openai/gpt-oss-20b"] // "gone"' gone
 check "edited: config restored" same "$C" "$FIX/aider/aider.conf.yml"
 
+# a key path with a # in it is refused: YAML would read it as a comment
+new_home; paths
+if XDG_CONFIG_HOME="$HOME/a#b" sh "$SCRIPT" aider > "$HOME/out" 2>&1; then fail "path with # refused" "it ran"; else ok "path with # refused"; fi
+check "path with #: nothing written" absent "$C"
+
 # the user rotates the key in our env file: uninstall keeps that file and says so
 new_home; paths; seed
 tf aider
@@ -60,5 +65,14 @@ echo 'OPENAI_API_KEY=rotated' > "$E"
 tf aider --uninstall
 check "edited env file kept" grep -q rotated "$E"
 check "edited env file: user told" grep -q "you edited it after setup" "$HOME/out"
+
+# a config without a final line break: our block still starts on its own line
+new_home; paths
+printf 'dark-mode: true' > "$C"; cp "$C" "$HOME/orig"
+tf aider
+check "no final newline: user's line intact" grep -q '^dark-mode: true$' "$C"
+check "no final newline: our model on its own line" grep -q '^model: openai/' "$C"
+tf aider --uninstall
+check "no final newline: byte-identical" same "$C" "$HOME/orig"
 
 done_tests

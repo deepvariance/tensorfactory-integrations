@@ -39,4 +39,19 @@ tf qwen
 tf qwen --uninstall
 check "fresh: file removed again" absent "$S"
 
+# the user adds a model to the same list after setup: uninstall keeps it
+new_home; paths; seed
+tf qwen
+jq '.modelProviders.openai += [{"id": "mine", "envKey": "X"}]' "$S" > "$HOME/x" && cat "$HOME/x" > "$S"
+tf qwen --uninstall
+check "added model kept" jq_is "$S" '.modelProviders.openai | map(.id) | join(",")' "gpt-5,mine"
+
+# a key that was null before setup comes back as null
+new_home; paths
+mkdir -p "$HOME/.qwen"; printf '{"model": {"name": null}}\n' > "$S"
+tf qwen
+jq '.ui = {}' "$S" > "$HOME/x" && cat "$HOME/x" > "$S"
+tf qwen --uninstall
+check "null restored" jq_is "$S" '.model | has("name") and .name == null' true
+
 done_tests

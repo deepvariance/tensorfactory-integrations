@@ -112,12 +112,12 @@ pick_model() {
 # Model ids and the URL go into JSON and YAML as text, so only plain characters are allowed.
 safe() { case $2 in ''|*[!A-Za-z0-9._:/@%+=~-]*) die "$1 '$2' has characters I won't write into a settings file.";; esac; }
 # The key file's path goes into TOML, bash and shell-command strings: no quotes, backslashes, $ or backticks.
-safe_path() { case $1 in *[\'\"\\\$\`]*|*"
-"*) die "the path $1 has characters I won't write into a settings file.";; esac; }
+safe_path() { case $1 in *[\'\"\\\$\`#]*|*[![:print:]]*) die "the path $1 has characters I won't write into a settings file.";; esac; }
 
 # ---------- files, backups and the manifest ----------
 # manifest lines: <path> <tab> absent|<backup file> <tab> <checksum after install> <tab> kind
-# kind: "json <paths>" (the JSON key paths install set), "mark" (marked text blocks) or "own" (a file wholly ours)
+# kind: "json <paths>" (the JSON key paths install set), "mark" (marked text blocks) or "own" (a file wholly ours).
+# A path entry {"in": <path>, "id": <id>} means one element of the array at <path>: the element whose .id is <id>.
 remember() {  # $1 path, $2 kind: back the file up before the first change
   case $1 in *"	"*|*"
 "*) die "$1: I can't track a path with a tab or line break in it." ;; esac
@@ -243,14 +243,16 @@ install_goose() {
     return
   fi
   remember "$c" mark
-  { [ -e "$c" ] && cat "$c"; printf '# %s\nGOOSE_PROVIDER: tensorfactory\nGOOSE_MODEL: "%s"\n# %s\n' "$BEGIN_MARK" "$MODEL" "$END_MARK"; } > "$TMP/g"
+  { cat_nl "$c"; printf '# %s\nGOOSE_PROVIDER: tensorfactory\nGOOSE_MODEL: "%s"\n# %s\n' "$BEGIN_MARK" "$MODEL" "$END_MARK"; } > "$TMP/g"
   put "$c" < "$TMP/g"
 }
 
+# cat_nl <file>: print the file (if any), ending it with a line break when its last line has none
+cat_nl() { if [ -s "$1" ]; then cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; fi; }
 # append_block <file>: add stdin to the end of the file as a marked block (comment prefix "#")
 append_block() {
   remember "$1" mark
-  { if [ -e "$1" ]; then cat "$1"; fi; echo "# $BEGIN_MARK"; cat; echo "# $END_MARK"; } > "$TMP/blk"
+  { cat_nl "$1"; echo "# $BEGIN_MARK"; cat; echo "# $END_MARK"; } > "$TMP/blk"
   put "$1" < "$TMP/blk"
 }
 # has_key <file> <regex>: the file exists and a line matches
@@ -298,7 +300,7 @@ install_interpreter() {
   remember "$c" mark
   {
     echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\n' "$MODEL"; echo "# $END_MARK"
-    if [ -e "$c" ]; then cat "$c"; fi
+    cat_nl "$c"
     echo "# $BEGIN_MARK"
     printf '[model_providers.tensorfactory]\nname = "TensorFactory"\nbase_url = "%s"\nwire_api = "chat"\n\n' "$BASE_URL"
     printf '[model_providers.tensorfactory.auth]\ncommand = "cat"\nargs = ["%s"]\n' "$KEY_FILE"
@@ -309,7 +311,8 @@ install_interpreter() {
 
 # Qwen Code: an OpenAI-compatible model in ~/.qwen/settings.json, its key read from TENSORFACTORY_API_KEY.
 install_qwen() {
-  jq_set "${QWEN_HOME:-$HOME/.qwen}/settings.json" '[["modelProviders","openai"],["security","auth","selectedType"],["model","name"]]' '
+  jq_set "${QWEN_HOME:-$HOME/.qwen}/settings.json" \
+    "[{\"in\":[\"modelProviders\",\"openai\"],\"id\":\"$MODEL\"},[\"security\",\"auth\",\"selectedType\"],[\"model\",\"name\"]]" '
     .modelProviders.openai = ([{id: $model, name: ($model + " (TensorFactory)"), envKey: "TENSORFACTORY_API_KEY", baseUrl: $base,
         generationConfig: {contextWindowSize: $context}}] + ((.modelProviders.openai // []) | map(select(.id != $model))))
     | .security.auth.selectedType = "openai" | .model.name = $model'
@@ -340,11 +343,15 @@ install_crush() {
 undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths install set
   if [ "$2" = absent ]; then echo '{}' > "$TMP/old.json"; else cp "$2" "$TMP/old.json"; fi
   jq --slurpfile old "$TMP/old.json" --argjson paths "$3" '
-    def was($p): $old[0] | try getpath($p) catch null;
-    def back($p): if was($p) != null then setpath($p; was($p)) else delpaths([$p]) end;
+    def had($p): $old[0] | any(paths; . == $p);
+    def back($p): if had($p) then setpath($p; $old[0] | getpath($p)) else delpaths([$p]) end;
     def prune($p): reduce range(($p | length) - 1; 0; -1) as $i (.;
-      if (try getpath($p[:$i]) catch null) == {} and was($p[:$i]) == null then delpaths([$p[:$i]]) else . end);
-    reduce $paths[] as $p (.; back($p) | prune($p))
+      if (try getpath($p[:$i]) catch null) == {} and (had($p[:$i]) | not) then delpaths([$p[:$i]]) else . end);
+    def drop($p; $id):   # take our element out of the array, put back the one it replaced, keep what the user added
+      ([$old[0] | try getpath($p)[] catch empty | select(type == "object" and .id == $id)]) as $was
+      | ([try getpath($p)[] catch empty | select((type == "object" and .id == $id) | not)]) as $rest
+      | if had($p) or ($rest | length) > 0 then setpath($p; $was + $rest) else delpaths([$p]) end;
+    reduce $paths[] as $e (.; if ($e | type) == "object" then drop($e.in; $e.id) | prune($e.in) else back($e) | prune($e) end)
   ' "$1" > "$TMP/out.json" && put "$1" < "$TMP/out.json"
 }
 undo_mark() {  # remove every marked block; refuse when a begin and end don't pair up
