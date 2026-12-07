@@ -354,7 +354,10 @@ to an empty session and never over an explicit user pick
 (`_applyConfiguredDefaultForEmptySession`), so the blast radius is "which model a fresh chat opens
 with". Guarded like `ensureByokUtilityDefault`: skip if the setting is absent, and only fill the empty
 default — never overwrite a user value **or an enterprise policy** (`chat.defaultModel` has one:
-`ChatDefaultModel`, 1.127+).
+`ChatDefaultModel`, 1.127+). One exception: a user-level value that is one of the old gateway's ids
+(`qwen-coder`, or the `qwen/qwen3.6-27b` family that releases up to 0.1.8 wrote) is replaced when
+`/v1/models` doesn't list it, and the ready message says once which model new chats now start on. The
+list is read only when such an id is there; if it can't be read, the value stays.
 
 ---
 
@@ -501,7 +504,7 @@ manual. Until step 4, CI warns and stays green instead of 404ing on every commit
 
 1. **Publish once by hand:** `npm login && npm run build && npm publish --access public`
 2. **Register the publisher** on npmjs.com → package → *Settings* → *Trusted publisher*: GitHub Actions
-   · org `deepvariance` · repo `vscode-extension` · workflow `ci.yml` · environment empty.
+   · org `deepvariance` · repo `tensorfactory-integrations` · workflow `ci.yml` · environment empty.
    `repository.url` in `package.json` must match the repo exactly or npm rejects the OIDC token.
 3. **Slam the door on tokens** — npmjs.com → package → *Settings* → **Publishing access** → **"Require
    two-factor authentication and disallow tokens"**. This is the step that actually buys the security
@@ -646,10 +649,9 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
 9. **Not yet checked against TensorFactory (0.2.0):** which field each model streams its thinking in
    (`delta.reasoning` is what the provider reads, §4.4); whether 4 images per request is the right cap
    (§4.5); the whole flow in a real VS Code with a real key, including the clean-slate test (§8).
-10. **Upgraded installs keep a stale `chat.defaultModel`.** Releases up to 0.1.8 wrote the old
-    gateway's model id there. `ensureDefaultModel` only fills an empty value, so after an upgrade a new
-    chat names a model TensorFactory doesn't list, and VS Code falls back to its own choice. Clearing it
-    needs a decision: the value is indistinguishable from one the user typed.
+10. **Resolved in 0.2.0: upgraded installs kept a stale `chat.defaultModel`.** Releases up to 0.1.8
+    wrote the old gateway's model id there. `ensureDefaultModel` now replaces that id, and only that
+    id, when TensorFactory doesn't serve it (§5.5).
 
 ---
 

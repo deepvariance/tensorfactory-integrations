@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 
 import { DEFAULT_BASE_URL, KEYS_HINT, keyFromEnv, listModels } from '../../src/api.js';
 import { consumeHandoff } from '../../src/handoff.js';
-import { pickDefaultModel } from '../../src/models.js';
+import { chatModels, pickDefaultModel } from '../../src/models.js';
 import { LEGACY_SECRET_API_KEY, SECRET_API_KEY, STATE_BASE_URL, VENDOR } from './constants.js';
 import { TensorFactoryProvider } from './provider.js';
 
@@ -41,6 +41,12 @@ export async function ensureByokUtilityDefault(configuration = vscode.workspace.
  * (defaulting to yes) and passes the answer through the handoff — we only get here on a yes.
  * Absent in VS Code < 1.126 and in forks like Cursor, where `inspect()` returns undefined.
  */
+/** True for a model id an earlier release wrote into chat.defaultModel for the old gateway. */
+const isOldGatewayModel = (id) => {
+  const value = String(id).toLowerCase();
+  return value === 'qwen-coder' || value.startsWith('qwen/qwen3.6-27b');
+};
+
 const AGENT_WINDOW_SETTINGS = ['agentHost.enabled', 'agentHost.byokModels.enabled'];
 
 export async function ensureAgentWindow(configuration = vscode.workspace.getConfiguration('chat')) {
@@ -67,16 +73,32 @@ export async function ensureAgentWindow(configuration = vscode.workspace.getConf
  * the blast radius is "which model a fresh chat opens with". Same guards as above: skip if the
  * setting doesn't exist in this VS Code version, and only fill in the empty default; never
  * overwrite a value the user or an enterprise policy chose.
+ * An old gateway model id left there by an earlier release is replaced when TensorFactory doesn't serve it.
  * @param {string} modelId the model to start new chats on
+ * @param {string[]|(() => Promise<string[]|null>)|null} validIds the chat model ids /models lists, or a function
+ *   that reads them (called only when an old id is found); null when the list can't be read
+ * @returns {Promise<'set'|'replaced'|false>} what changed
  */
-export async function ensureDefaultModel(modelId, configuration = vscode.workspace.getConfiguration('chat')) {
+export async function ensureDefaultModel(modelId, validIds = null, configuration = vscode.workspace.getConfiguration('chat')) {
   if (!modelId) return false;
   const info = configuration.inspect('defaultModel');
   if (!info || info.defaultValue === undefined) return false; // setting not in this VS Code version
-  const current = info.policyValue ?? info.globalValue ?? info.workspaceValue ?? info.defaultValue;
-  if (current !== '') return false; // somebody chose a model already, so leave it alone
-  await configuration.update('defaultModel', modelId, vscode.ConfigurationTarget.Global);
-  return true;
+  if (info.policyValue !== undefined) return false; // an enterprise policy chose it
+  const current = info.globalValue ?? info.workspaceValue ?? info.defaultValue;
+  if (current === '') {
+    await configuration.update('defaultModel', modelId, vscode.ConfigurationTarget.Global);
+    return 'set';
+  }
+  // An old release set the gateway's model here. Replace that one only, and only when TensorFactory doesn't
+  // serve it; any other value is the user's own choice.
+  if (info.globalValue !== current || !isOldGatewayModel(current)) return false;
+  const ids = typeof validIds === 'function' ? await validIds() : validIds;
+  if (!ids) return false; // couldn't tell whether TensorFactory serves it, so leave it
+  if (!ids.some((id) => String(id).toLowerCase() === String(current).toLowerCase())) {
+    await configuration.update('defaultModel', modelId, vscode.ConfigurationTarget.Global);
+    return 'replaced';
+  }
+  return false;
 }
 
 /**
@@ -90,8 +112,9 @@ async function importHandoff(context, provider) {
   await storeKey(context, handoff);
 
   // Best-effort, like every settings write: it must not cost them the key we just imported.
+  let replaced = false;
   try {
-    await ensureDefaultModel(handoff.model);
+    replaced = (await ensureDefaultModel(handoff.model, () => servedIds(handoff))) === 'replaced';
   } catch {
     /* they can still pick it in the model picker */
   }
@@ -115,17 +138,31 @@ async function importHandoff(context, provider) {
   if (turnedOnAgentWindow) {
     const RELOAD = 'Reload Window';
     const choice = await vscode.window.showInformationMessage(
-      'TensorFactory is ready. Reload to finish turning on the agent window.',
+      `${replaced ? `New chats now start on ${handoff.model}: your old default model isn't available any more. ` : ''}TensorFactory is ready. Reload to finish turning on the agent window.`,
       RELOAD,
     );
     if (choice === RELOAD) await vscode.commands.executeCommand('workbench.action.reloadWindow');
     return true;
   }
 
-  vscode.window.showInformationMessage(
-    handoff.model ? `TensorFactory is ready. ${handoff.model} is your default model in Chat.` : 'TensorFactory is ready. Pick a model in the Chat model picker.',
-  );
+  vscode.window.showInformationMessage(readyMessage(handoff.model, replaced));
   return true;
+}
+
+/** The chat model ids /models lists for this key, or null when the list can't be read (offline, say). */
+async function servedIds({ apiKey, baseUrl }) {
+  try {
+    return chatModels(await listModels({ baseUrl: baseUrl || DEFAULT_BASE_URL, apiKey })).map((m) => m.id);
+  } catch {
+    return null;
+  }
+}
+
+/** The one message setup shows; it says so when the old gateway's model was swapped out. */
+function readyMessage(model, replaced) {
+  if (!model) return 'TensorFactory is ready. Pick a model in the Chat model picker.';
+  if (replaced) return `TensorFactory is ready. Your old default model isn't available any more, so new chats now start on ${model}.`;
+  return `TensorFactory is ready. ${model} is your default model in Chat.`;
 }
 
 /**
@@ -158,15 +195,14 @@ async function setupCommand(context, provider) {
 
     await storeKey(context, { apiKey, baseUrl });
     const model = pickDefaultModel(list);
+    let replaced = false;
     try {
-      await ensureDefaultModel(model);
+      replaced = (await ensureDefaultModel(model, chatModels(list).map((m) => m.id))) === 'replaced';
     } catch {
       /* they can still pick it in the model picker */
     }
     provider.refresh();
-    vscode.window.showInformationMessage(
-      model ? `TensorFactory is ready. ${model} is your default model in Chat.` : 'TensorFactory is ready. Pick a model in the Chat model picker.',
-    );
+    vscode.window.showInformationMessage(readyMessage(model, replaced));
   } catch (error) {
     vscode.window.showErrorMessage(`Setup failed: ${error.message} Nothing was stored.`);
   }

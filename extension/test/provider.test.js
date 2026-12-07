@@ -150,37 +150,69 @@ test('agent window: no-op where the settings do not exist (older VS Code, Cursor
 
 test('default model: fills the empty default so a new chat starts on our model', async () => {
   const cfg = fakeConfig({ defaultValue: '', globalValue: undefined });
-  assert.equal(await ensureDefaultModel('chat/coder', cfg), true);
+  assert.equal(await ensureDefaultModel('chat/coder', null, cfg), 'set');
   // VS Code matches this against the model id, case-insensitively: it must be an id we register.
   assert.deepEqual(cfg.updates, [{ key: 'defaultModel', value: 'chat/coder', target: 1 }]);
 });
 
 test('default model: nothing to write without a picked model', async () => {
   const cfg = fakeConfig({ defaultValue: '', globalValue: undefined });
-  assert.equal(await ensureDefaultModel(undefined, cfg), false);
+  assert.equal(await ensureDefaultModel(undefined, null, cfg), false);
   assert.deepEqual(cfg.updates, []);
 });
 
 test('default model: never overrides a model the user picked', async () => {
   const cfg = fakeConfig({ defaultValue: '', globalValue: 'gpt-4o' });
-  assert.equal(await ensureDefaultModel('chat/coder', cfg), false);
+  assert.equal(await ensureDefaultModel('chat/coder', null, cfg), false);
   assert.deepEqual(cfg.updates, [], 'must not touch a user-chosen model');
 });
 
 test('default model: never overrides an enterprise policy', async () => {
   const cfg = fakeConfig({ defaultValue: '', policyValue: 'gpt-4o', globalValue: undefined });
-  assert.equal(await ensureDefaultModel('chat/coder', cfg), false);
+  assert.equal(await ensureDefaultModel('chat/coder', null, cfg), false);
   assert.deepEqual(cfg.updates, [], 'policy wins; writing would be pointless or throw');
 });
 
 test('default model: no-op when the setting is absent (older VS Code)', async () => {
   const cfg = fakeConfig(undefined);
-  assert.equal(await ensureDefaultModel('chat/coder', cfg), false);
+  assert.equal(await ensureDefaultModel('chat/coder', null, cfg), false);
   assert.deepEqual(cfg.updates, [], 'update() would throw on an unregistered key');
 });
 
+test('default model: replaces the old gateway model when TensorFactory does not serve it', async () => {
+  const cfg = fakeConfig({ defaultValue: '', globalValue: 'qwen-coder' });
+  assert.equal(await ensureDefaultModel('chat/coder', ['chat/coder', 'chat/other'], cfg), 'replaced');
+  assert.deepEqual(cfg.updates, [{ key: 'defaultModel', value: 'chat/coder', target: 1 }]);
+});
+
+test('default model: keeps an old gateway model that TensorFactory still serves', async () => {
+  const cfg = fakeConfig({ defaultValue: '', globalValue: 'qwen-coder' });
+  assert.equal(await ensureDefaultModel('chat/coder', ['chat/coder', 'QWEN-CODER'], cfg), false);
+  assert.deepEqual(cfg.updates, []);
+});
+
+test('default model: keeps the user\'s own pick even when TensorFactory does not serve it', async () => {
+  const cfg = fakeConfig({ defaultValue: '', globalValue: 'gpt-4o' });
+  let asked = false;
+  assert.equal(await ensureDefaultModel('chat/coder', async () => ((asked = true), ['chat/coder']), cfg), false);
+  assert.deepEqual(cfg.updates, []);
+  assert.equal(asked, false, 'the model list is read only when an old gateway id is found');
+});
+
+test('default model: leaves the old id when the model list cannot be read', async () => {
+  const cfg = fakeConfig({ defaultValue: '', globalValue: 'qwen-coder' });
+  assert.equal(await ensureDefaultModel('chat/coder', async () => null, cfg), false);
+  assert.deepEqual(cfg.updates, []);
+});
+
+test('default model: leaves an old id set for one workspace only', async () => {
+  const cfg = fakeConfig({ defaultValue: '', globalValue: undefined, workspaceValue: 'qwen-coder' });
+  assert.equal(await ensureDefaultModel('chat/coder', ['chat/coder'], cfg), false);
+  assert.deepEqual(cfg.updates, []);
+});
+
 /** Runs activate() against a temp HOME seeded with the given handoff; records what the user saw. */
-async function activateWithHandoff(handoff, { agentSettingsAreOff = true } = {}) {
+async function activateWithHandoff(handoff, { agentSettingsAreOff = true, oldDefault } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-handoff-'));
   fs.mkdirSync(path.join(home, '.tensorfactory'));
   fs.writeFileSync(path.join(home, '.tensorfactory', 'vscode-handoff.json'), JSON.stringify(handoff));
@@ -212,7 +244,12 @@ async function activateWithHandoff(handoff, { agentSettingsAreOff = true } = {})
 
   vscodeStub.workspace = {
     getConfiguration: () => ({
-      inspect: (key) => (agentSettingsAreOff && key in DEFAULTS ? { defaultValue: DEFAULTS[key] } : undefined),
+      inspect: (key) =>
+        key === 'defaultModel' && oldDefault
+          ? { defaultValue: '', globalValue: oldDefault }
+          : agentSettingsAreOff && key in DEFAULTS
+            ? { defaultValue: DEFAULTS[key] }
+            : undefined,
       update: async (key, value) => updated.push({ key, value }),
     }),
   };
@@ -234,6 +271,30 @@ async function activateWithHandoff(handoff, { agentSettingsAreOff = true } = {})
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
+
+test('handoff replaces the old gateway default model and says so once', async () => {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, auth: init?.headers?.Authorization });
+    const body = { items: [{ id: 'chat/coder', kind: 'language' }, { id: 'img/one', kind: 'image' }] };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  try {
+    const { messages, updated } = await activateWithHandoff(
+      { apiKey: 'tf-x', baseUrl: 'https://tensorfactory.example/v1', model: 'chat/coder', agents: false },
+      { oldDefault: 'qwen-coder' },
+    );
+    assert.deepEqual(updated.find((u) => u.key === 'defaultModel'), { key: 'defaultModel', value: 'chat/coder' });
+    assert.deepEqual(calls, [{ url: 'https://tensorfactory.example/v1/models', auth: 'Bearer tf-x' }]);
+    const told = messages.filter((m) => /old default model/.test(m.message));
+    assert.equal(told.length, 1, 'the user is told once');
+    assert.match(told[0].message, /chat\/coder/);
+    assert.ok(!messages.some((m) => m.message.includes('tf-x')), 'the key is never shown');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
 
 test('handoff with agents:yes turns the agent window on and offers the reload it needs', async () => {
   // The agent host only starts at window load, so settings written now need one more restart.
