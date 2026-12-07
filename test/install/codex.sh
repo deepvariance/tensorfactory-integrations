@@ -66,9 +66,13 @@ tf codex --model qwen/qwen3-8b
 check "--model: its listed context" sh -c "grep -q '^model = \"qwen/qwen3-8b\"\$' '$C' && grep -q '^model_context_window = 40960\$' '$C'"
 
 # --model with no list, or a broken one: installs with the default context
-for list in none broken; do
+for list in none broken trailing; do
   new_home; paths
-  if [ $list = none ]; then rm "$HOME/api/v1/models"; else echo 'not json' > "$HOME/api/v1/models"; fi
+  case $list in
+    none) rm "$HOME/api/v1/models" ;;
+    broken) echo 'not json' > "$HOME/api/v1/models" ;;
+    trailing) { cat "$FIX/api/models-final.json"; echo 'not json'; } > "$HOME/api/v1/models" ;;
+  esac
   if tf codex --model qwen/qwen3-8b; then ok "--model, $list list: installs"; else fail "--model, $list list: installs" "it stopped"; fi
   check "--model, $list list: default context" grep -q '^model_context_window = 32768$' "$C"
 done

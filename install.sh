@@ -91,7 +91,8 @@ CONTEXT='' PRICE_IN='' PRICE_OUT=''
 read_models() {
   have curl && have jq || return 1
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
-  curl -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null
+  curl -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null \
+    && jq -e 'type == "object"' "$TMP/models.json" > /dev/null 2>&1
 }
 pick_model() {
   if [ -n "$MODEL" ]; then read_models || return 0
