@@ -67,6 +67,7 @@ record.
 | [Claude Code (AntSeed only)](agents/claude-code/) |  | Not run yet |
 | [Cline (VS Code and CLI)](agents/cline/) | yes | Verified 2026-12-07 (installer config) |
 | [Codex CLI](agents/codex/) | yes | Not run yet |
+| [Continue](agents/continue/) |  | Not run yet |
 | [Copilot in VS Code (by hand)](agents/copilot-vscode/) |  | Not run yet |
 | [GitHub Copilot CLI](agents/copilot-cli/) |  | Not run yet |
 | [Crush](agents/crush/) | yes | Verified 2026-12-07 (installer config) |
