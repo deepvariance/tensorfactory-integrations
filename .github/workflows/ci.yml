@@ -153,7 +153,7 @@ jobs:
         if: steps.check.outputs.published == 'false' && vars.NPM_TRUSTED_PUBLISHING != 'true'
         run: |
           echo "::warning::Nothing published. Bootstrap the package once by hand, register the"
-          echo "::warning::trusted publisher on npmjs.com (repo deepvariance/vscode-extension,"
+          echo "::warning::trusted publisher on npmjs.com (repo deepvariance/tensorfactory-integrations,"
           echo "::warning::workflow ci.yml), then set: gh variable set NPM_TRUSTED_PUBLISHING --body true"
 
       # OIDC authenticates the run — no token. Provenance is generated because the repo is public.

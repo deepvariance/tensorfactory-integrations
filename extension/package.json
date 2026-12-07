@@ -51,6 +51,6 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/deepvariance/vscode-extension.git"
+    "url": "https://github.com/deepvariance/tensorfactory-integrations.git"
   }
 }
