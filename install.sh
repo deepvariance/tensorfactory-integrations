@@ -8,7 +8,7 @@ BASE_URL=${TENSORFACTORY_BASE_URL:-https://tensorfactory.ai/v1}
 CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key
-TOOLS="opencode cline kilo zed goose aider pi interpreter qwen crush"
+TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
 
@@ -288,27 +288,38 @@ install_pi() {
   jq_set "$PI_DIR/settings.json" '[["defaultProvider"],["defaultModel"]]' '.defaultProvider = "tensorfactory" | .defaultModel = $model'
 }
 
-# Open Interpreter (a Codex fork): root keys must come before the first table, so they go in a block at the top,
-# and the provider tables in a block at the end. Its default wire API is Responses; TensorFactory speaks Chat Completions.
-# harness = "" keeps its own harness: it guesses one from the model id (DeepSeek gets claude-code-bare), and those fail on chat.
-INTERP_DIR=${INTERPRETER_HOME:-$HOME/.openinterpreter}
-install_interpreter() {
-  c=$INTERP_DIR/config.toml
-  if [ -e "$c" ] && awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*(model|model_provider|profile|harness)[[:space:]]*=/ { f = 1 } END { exit !f }' "$c"; then
-    die "$c already picks a model, provider or harness, so I won't touch it. Add TensorFactory by hand: see the README."
+# Codex-style config.toml (Codex CLI and its fork Open Interpreter): root keys must come before the first table,
+# so they go in a block at the top, and the provider tables in a block at the end. The key is read by a command.
+# toml_install <file> <root keys we write, as an awk alternation> <wire_api> <extra root lines>
+toml_install() {
+  c=$1
+  if [ -e "$c" ] && awk -v k="^[[:space:]]*($2)[[:space:]]*=" '/^[[:space:]]*\[/ { exit } $0 ~ k { f = 1 } END { exit !f }' "$c"; then
+    die "$c already sets one of $(echo "$2" | tr '|' ' '), so I won't touch it. Add TensorFactory by hand: see the README."
   fi
   if has_key "$c" '^[[:space:]]*\[model_providers\.tensorfactory'; then die "$c already has a tensorfactory provider."; fi
   safe_path "$KEY_FILE"
   remember "$c" mark
   {
-    echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\nharness = ""\n' "$MODEL"; echo "# $END_MARK"
+    echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\n%s\n' "$MODEL" "$4"; echo "# $END_MARK"
     cat_nl "$c"
     echo "# $BEGIN_MARK"
-    printf '[model_providers.tensorfactory]\nname = "TensorFactory"\nbase_url = "%s"\nwire_api = "chat"\n\n' "$BASE_URL"
+    printf '[model_providers.tensorfactory]\nname = "TensorFactory"\nbase_url = "%s"\nwire_api = "%s"\n\n' "$BASE_URL" "$3"
     printf '[model_providers.tensorfactory.auth]\ncommand = "cat"\nargs = ["%s"]\n' "$KEY_FILE"
     echo "# $END_MARK"
-  } > "$TMP/oi"
-  put "$c" < "$TMP/oi"
+  } > "$TMP/toml"
+  put "$c" < "$TMP/toml"
+}
+
+# Open Interpreter speaks Chat Completions to us. harness = "" keeps its own harness: it guesses one from the
+# model id (DeepSeek gets claude-code-bare), and those fail on chat.
+install_interpreter() {
+  toml_install "${INTERPRETER_HOME:-$HOME/.openinterpreter}/config.toml" 'model|model_provider|profile|harness' chat 'harness = ""'
+}
+
+# Codex CLI speaks the Responses API; model_context_window tells it the size of a model it has no metadata for.
+install_codex() {
+  toml_install "${CODEX_HOME:-$HOME/.codex}/config.toml" 'model|model_provider|profile|model_context_window' responses \
+    "model_context_window = ${CONTEXT:-32768}"
 }
 
 # Qwen Code: an OpenAI-compatible model in ~/.qwen/settings.json, its key read from TENSORFACTORY_API_KEY.
@@ -425,7 +436,7 @@ say "TensorFactory is set up in $TOOL with $MODEL."
 case $TOOL in
   opencode|kilo) say "Your key is read from $KEY_FILE." ;;
   cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
-  pi|interpreter|crush) say "Your key is read from $KEY_FILE each time." ;;
+  pi|interpreter|codex|crush) say "Your key is read from $KEY_FILE each time." ;;
   aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
   zed|goose|qwen)
     say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"

@@ -12,6 +12,7 @@ One command sets up a TensorFactory endpoint in your tool. One more takes it out
 | Aider | [aider.md](aider.md) |
 | Pi | [pi.md](pi.md) |
 | Open Interpreter | [interpreter.md](interpreter.md) |
+| Codex CLI | [codex.md](codex.md) |
 | Qwen Code | [qwen.md](qwen.md) |
 | Crush | [crush.md](crush.md) |
 
