@@ -64,7 +64,7 @@ function load() {
   }
 }
 
-const { toOpenAIMessages, toOpenAITools, DeepVarianceProvider, ensureAgentWindow, ensureByokUtilityDefault, ensureDefaultModel, activate } =
+const { toOpenAIMessages, toOpenAITools, TensorFactoryProvider, ensureAgentWindow, ensureByokUtilityDefault, ensureDefaultModel, activate } =
   load();
 const USER = 1;
 const ASSISTANT = 2;
@@ -150,34 +150,40 @@ test('agent window: no-op where the settings do not exist (older VS Code, Cursor
 
 test('default model: fills the empty default so a new chat starts on our model', async () => {
   const cfg = fakeConfig({ defaultValue: '', globalValue: undefined });
-  assert.equal(await ensureDefaultModel(cfg), true);
-  // VS Code matches this against the model id, case-insensitively — it must be the id we register.
-  assert.deepEqual(cfg.updates, [{ key: 'defaultModel', value: 'Qwen/Qwen3.6-27B-FP8', target: 1 }]);
+  assert.equal(await ensureDefaultModel('chat/coder', cfg), true);
+  // VS Code matches this against the model id, case-insensitively: it must be an id we register.
+  assert.deepEqual(cfg.updates, [{ key: 'defaultModel', value: 'chat/coder', target: 1 }]);
+});
+
+test('default model: nothing to write without a picked model', async () => {
+  const cfg = fakeConfig({ defaultValue: '', globalValue: undefined });
+  assert.equal(await ensureDefaultModel(undefined, cfg), false);
+  assert.deepEqual(cfg.updates, []);
 });
 
 test('default model: never overrides a model the user picked', async () => {
   const cfg = fakeConfig({ defaultValue: '', globalValue: 'gpt-4o' });
-  assert.equal(await ensureDefaultModel(cfg), false);
+  assert.equal(await ensureDefaultModel('chat/coder', cfg), false);
   assert.deepEqual(cfg.updates, [], 'must not touch a user-chosen model');
 });
 
 test('default model: never overrides an enterprise policy', async () => {
   const cfg = fakeConfig({ defaultValue: '', policyValue: 'gpt-4o', globalValue: undefined });
-  assert.equal(await ensureDefaultModel(cfg), false);
+  assert.equal(await ensureDefaultModel('chat/coder', cfg), false);
   assert.deepEqual(cfg.updates, [], 'policy wins; writing would be pointless or throw');
 });
 
 test('default model: no-op when the setting is absent (older VS Code)', async () => {
   const cfg = fakeConfig(undefined);
-  assert.equal(await ensureDefaultModel(cfg), false);
+  assert.equal(await ensureDefaultModel('chat/coder', cfg), false);
   assert.deepEqual(cfg.updates, [], 'update() would throw on an unregistered key');
 });
 
 /** Runs activate() against a temp HOME seeded with the given handoff; records what the user saw. */
 async function activateWithHandoff(handoff, { agentSettingsAreOff = true } = {}) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dv-handoff-'));
-  fs.mkdirSync(path.join(home, '.deepvariance'));
-  fs.writeFileSync(path.join(home, '.deepvariance', 'handoff.json'), JSON.stringify(handoff));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-handoff-'));
+  fs.mkdirSync(path.join(home, '.tensorfactory'));
+  fs.writeFileSync(path.join(home, '.tensorfactory', 'vscode-handoff.json'), JSON.stringify(handoff));
 
   const realHome = process.env.HOME;
   const realWindow = vscodeStub.window;
@@ -186,6 +192,8 @@ async function activateWithHandoff(handoff, { agentSettingsAreOff = true } = {})
   const messages = [];
   const executed = [];
   const updated = [];
+  const secrets = new Map([['deepvariance.apiKey', 'sk-old-gateway-key']]);
+  const state = new Map();
 
   process.env.HOME = home;
   vscodeStub.window = {
@@ -213,10 +221,11 @@ async function activateWithHandoff(handoff, { agentSettingsAreOff = true } = {})
   try {
     await activate({
       subscriptions: [],
-      secrets: { get: async () => 'sk-wh-x', store: async () => {}, delete: async () => {} },
-      globalState: { get: () => undefined, update: async () => {} },
+      secrets: { get: async (k) => secrets.get(k), store: async (k, v) => secrets.set(k, v), delete: async (k) => secrets.delete(k) },
+      globalState: { get: (k) => state.get(k), update: async (k, v) => state.set(k, v) },
     });
-    return { messages, executed, updated, handoffGone: !fs.existsSync(path.join(home, '.deepvariance', 'handoff.json')) };
+    const handoffGone = !fs.existsSync(path.join(home, '.tensorfactory', 'vscode-handoff.json'));
+    return { messages, executed, updated, secrets, state, handoffGone };
   } finally {
     process.env.HOME = realHome;
     vscodeStub.window = realWindow;
@@ -228,14 +237,18 @@ async function activateWithHandoff(handoff, { agentSettingsAreOff = true } = {})
 
 test('handoff with agents:yes turns the agent window on and offers the reload it needs', async () => {
   // The agent host only starts at window load, so settings written now need one more restart.
-  const { messages, executed, updated, handoffGone } = await activateWithHandoff({
-    apiKey: 'sk-wh-x',
-    gateway: 'https://demo.deepvariance.com',
-    email: 'a@b.com',
+  const { messages, executed, updated, secrets, state, handoffGone } = await activateWithHandoff({
+    apiKey: 'tf-x',
+    baseUrl: 'https://tensorfactory.example/v1',
+    model: 'chat/coder',
     agents: true,
   });
 
   assert.ok(handoffGone, 'the plaintext key must not be left on disk');
+  assert.equal(secrets.get('tensorfactory.apiKey'), 'tf-x', 'the key goes into SecretStorage');
+  assert.equal(secrets.has('deepvariance.apiKey'), false, 'the dead gateway key is removed');
+  assert.equal(state.get('tensorfactory.baseUrl'), 'https://tensorfactory.example/v1');
+  assert.deepEqual(updated.find((u) => u.key === 'defaultModel'), { key: 'defaultModel', value: 'chat/coder' });
   assert.deepEqual(
     updated.map((u) => u.key).sort(),
     ['agentHost.byokModels.enabled', 'agentHost.enabled', 'byokUtilityModelDefault', 'defaultModel'],
@@ -247,9 +260,9 @@ test('handoff with agents:yes turns the agent window on and offers the reload it
 
 test('handoff with agents:no leaves the agent window alone and does not nag about reloading', async () => {
   const { messages, executed, updated } = await activateWithHandoff({
-    apiKey: 'sk-wh-x',
-    gateway: 'https://demo.deepvariance.com',
-    email: 'a@b.com',
+    apiKey: 'tf-x',
+    baseUrl: 'https://tensorfactory.example/v1',
+    model: 'chat/coder',
     agents: false,
   });
 
@@ -267,7 +280,7 @@ test('activation resolves our models, so Agent Sessions can see them', async () 
   // and the only triggers are the regular Chat picker or the provider's change event. The agent-host
   // bridge behind Agent Sessions just reads that cache, so without this fire it finds nothing and
   // offers only "Auto".
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dv-activate-')); // keep the real handoff safe
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-activate-')); // keep the real handoff safe
   const realHome = process.env.HOME;
   const realRegister = vscodeStub.lm.registerLanguageModelChatProvider;
   let registered;
@@ -281,7 +294,7 @@ test('activation resolves our models, so Agent Sessions can see them', async () 
   try {
     await activate({
       subscriptions: [],
-      secrets: { get: async () => 'sk-wh-x', store: async () => {}, delete: async () => {} },
+      secrets: { get: async () => 'tf-x', store: async () => {}, delete: async () => {} },
       globalState: { get: () => undefined, update: async () => {} },
     });
 
@@ -356,17 +369,203 @@ test('tools are converted, and a tool with no schema still gets a valid one', ()
   assert.equal(toOpenAITools([]), undefined);
 });
 
-test('no model is offered until a key exists', async () => {
-  const noKey = new DeepVarianceProvider({ secrets: { get: async () => undefined }, globalState: { get: () => undefined } });
-  assert.deepEqual(await noKey.provideLanguageModelChatInformation({ silent: true }), []);
+/** A context whose SecretStorage and globalState are plain maps. */
+function fakeContext({ key, state = {} } = {}) {
+  const store = new Map(Object.entries(state));
+  return {
+    secrets: { get: async () => key },
+    globalState: { get: (k) => store.get(k), update: async (k, v) => store.set(k, v) },
+    store,
+  };
+}
 
-  const withKey = new DeepVarianceProvider({ secrets: { get: async () => 'sk-wh-x' }, globalState: { get: () => undefined } });
-  const [model] = await withKey.provideLanguageModelChatInformation({ silent: true });
+/** The final /v1/models shape. */
+const MODEL_LIST = {
+  items: [
+    { id: 'image/a', kind: 'image' },
+    { id: 'chat/coder', kind: 'language', name: 'Coder', context_length: 262144, capabilities: { tools: true, json_schema: true, inputs: ['text', 'image'] } },
+    { id: 'chat/plain', kind: 'language', capabilities: { tools: false, json_schema: false, inputs: ['text'] } },
+  ],
+  data: [],
+  most_run: ['chat/coder'],
+};
 
-  assert.equal(model.id, 'Qwen/Qwen3.6-27B-FP8', 'the exact served id, no alias');
-  assert.equal(model.capabilities.toolCalling, true);
-  assert.equal(model.capabilities.imageInput, true);
-  assert.ok(model.maxInputTokens > 0 && model.maxInputTokens < 131072);
+/** Swap globalThis.fetch for the length of `fn`; records every call. */
+async function withFetch(impl, fn) {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return impl(url, init);
+  };
+  try {
+    return await fn(calls);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const jsonResponse = (body, status = 200) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+
+test('no model is offered, and nothing is fetched, until a key exists', async () => {
+  await withFetch(
+    () => jsonResponse(MODEL_LIST),
+    async (calls) => {
+      const provider = new TensorFactoryProvider(fakeContext({ key: undefined }));
+      assert.deepEqual(await provider.provideLanguageModelChatInformation({ silent: true }), []);
+      assert.equal(calls.length, 0);
+    },
+  );
+});
+
+test('the picker lists every chat model from /v1/models, with its capabilities', async () => {
+  await withFetch(
+    () => jsonResponse(MODEL_LIST),
+    async (calls) => {
+      const provider = new TensorFactoryProvider(fakeContext({ key: 'tf-x', state: { 'tensorfactory.baseUrl': 'https://tensorfactory.example/v1/' } }));
+      const models = await provider.provideLanguageModelChatInformation({ silent: true });
+
+      assert.equal(calls[0].url, 'https://tensorfactory.example/v1/models');
+      assert.equal(calls[0].init.headers.Authorization, 'Bearer tf-x');
+      assert.deepEqual(models.map((m) => m.id), ['chat/coder', 'chat/plain'], 'chat models only, no pinned id');
+      assert.deepEqual(models[0].capabilities, { toolCalling: true, imageInput: true });
+      assert.deepEqual(models[1].capabilities, { toolCalling: false, imageInput: false });
+      assert.equal(models[0].maxInputTokens + models[0].maxOutputTokens, 262144);
+      assert.equal(models[1].maxInputTokens + models[1].maxOutputTokens, 32768, 'no context in the list means 32768');
+
+      await provider.provideLanguageModelChatInformation({ silent: true });
+      assert.equal(calls.length, 1, 'read once until refresh()');
+      provider.refresh();
+      await provider.provideLanguageModelChatInformation({ silent: true });
+      assert.equal(calls.length, 2, 'refresh() reads the list again');
+    },
+  );
+});
+
+test('the default base URL is TensorFactory', async () => {
+  await withFetch(
+    () => jsonResponse(MODEL_LIST),
+    async (calls) => {
+      await new TensorFactoryProvider(fakeContext({ key: 'tf-x' })).provideLanguageModelChatInformation({ silent: true });
+      assert.equal(calls[0].url, 'https://tensorfactory.ai/v1/models');
+    },
+  );
+});
+
+test('when the list cannot be read, the last one that loaded keeps the picker filled', async () => {
+  const context = fakeContext({ key: 'tf-x' });
+  await withFetch(() => jsonResponse(MODEL_LIST), () => new TensorFactoryProvider(context).provideLanguageModelChatInformation({}));
+
+  const offline = await withFetch(
+    () => {
+      throw new TypeError('fetch failed');
+    },
+    () => new TensorFactoryProvider(context).provideLanguageModelChatInformation({}),
+  );
+  assert.deepEqual(offline.map((m) => m.id), ['chat/coder', 'chat/plain']);
+
+  const neverLoaded = await withFetch(
+    () => jsonResponse({}, 503),
+    () => new TensorFactoryProvider(fakeContext({ key: 'tf-x' })).provideLanguageModelChatInformation({}),
+  );
+  assert.deepEqual(neverLoaded, [], 'nothing cached and nothing loaded means no model, not a crash');
+});
+
+/** Runs activate() and hands back the registered command handlers and what the user saw. */
+async function activateForCommands({ env = {}, inputBox } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-setup-')); // keep the real handoff safe
+  const realHome = process.env.HOME;
+  const realKey = process.env.TENSORFACTORY_API_KEY;
+  const realWindow = vscodeStub.window;
+  const realCommands = vscodeStub.commands;
+  const handlers = {};
+  const shown = [];
+  const secrets = new Map();
+  const state = new Map();
+
+  process.env.HOME = home;
+  if (env.TENSORFACTORY_API_KEY === undefined) delete process.env.TENSORFACTORY_API_KEY;
+  else process.env.TENSORFACTORY_API_KEY = env.TENSORFACTORY_API_KEY;
+  vscodeStub.window = {
+    showInformationMessage: async (m) => shown.push(m),
+    showErrorMessage: async (m) => shown.push(m),
+    showInputBox: async (options) => {
+      shown.push(options);
+      return inputBox;
+    },
+    withProgress: async (_options, task) => task(),
+  };
+  vscodeStub.commands = { registerCommand: (id, fn) => ((handlers[id] = fn), { dispose() {} }), executeCommand: async () => {} };
+
+  const restore = () => {
+    process.env.HOME = realHome;
+    if (realKey === undefined) delete process.env.TENSORFACTORY_API_KEY;
+    else process.env.TENSORFACTORY_API_KEY = realKey;
+    vscodeStub.window = realWindow;
+    vscodeStub.commands = realCommands;
+    fs.rmSync(home, { recursive: true, force: true });
+  };
+
+  try {
+    await activate({
+      subscriptions: [],
+      secrets: { get: async (k) => secrets.get(k), store: async (k, v) => secrets.set(k, v), delete: async (k) => secrets.delete(k) },
+      globalState: { get: (k) => state.get(k), update: async (k, v) => state.set(k, v) },
+    });
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  return { handlers, shown, secrets, state, restore };
+}
+
+test('setup command: a key from TENSORFACTORY_API_KEY is checked, then stored', async () => {
+  const run = await activateForCommands({ env: { TENSORFACTORY_API_KEY: 'tf-env-key' } });
+  try {
+    await withFetch(
+      () => jsonResponse(MODEL_LIST),
+      async (calls) => {
+        await run.handlers['deepvariance.setup']();
+        assert.equal(calls[0].url, 'https://tensorfactory.ai/v1/models');
+        assert.equal(calls[0].init.headers.Authorization, 'Bearer tf-env-key');
+      },
+    );
+    assert.equal(run.secrets.get('tensorfactory.apiKey'), 'tf-env-key');
+    assert.ok(!run.shown.some((m) => typeof m === 'object'), 'no input box when the env var has the key');
+    assert.ok(!run.shown.some((m) => String(m).includes('tf-env-key')), 'the key is never shown');
+  } finally {
+    run.restore();
+  }
+});
+
+test('setup command: no key leaves nothing written and makes no request', async () => {
+  const run = await activateForCommands({ inputBox: undefined }); // the user pressed Escape
+  try {
+    await withFetch(
+      () => jsonResponse(MODEL_LIST),
+      async (calls) => {
+        await run.handlers['deepvariance.setup']();
+        assert.equal(calls.length, 0);
+      },
+    );
+    assert.equal(run.shown.find((m) => typeof m === 'object').password, true, 'the key is typed into a password box');
+    assert.equal(run.secrets.size, 0, 'nothing stored');
+    assert.equal(run.state.size, 0, 'nothing stored');
+  } finally {
+    run.restore();
+  }
+});
+
+test('setup command: a rejected key is not stored', async () => {
+  const run = await activateForCommands({ inputBox: 'tf-bad' });
+  try {
+    await withFetch(() => jsonResponse({ error: 'invalid api key' }, 401), () => run.handlers['deepvariance.setup']());
+    assert.equal(run.secrets.size, 0);
+    assert.match(run.shown.at(-1), /rejected the API key/);
+    assert.ok(!run.shown.at(-1).includes('tf-bad'), 'the key is never shown');
+  } finally {
+    run.restore();
+  }
 });
 
 test('a streamed response emits text parts and a completed tool call', async () => {
@@ -379,7 +578,8 @@ test('a streamed response emits text parts and a completed tool call', async () 
   ];
 
   const real = globalThis.fetch;
-  globalThis.fetch = async () => ({
+  const calls = [];
+  globalThis.fetch = async (url, init) => (calls.push({ url, init }), {
     ok: true,
     status: 200,
     body: {
@@ -394,14 +594,11 @@ test('a streamed response emits text parts and a completed tool call', async () 
   });
 
   try {
-    const provider = new DeepVarianceProvider({
-      secrets: { get: async () => 'sk-wh-x' },
-      globalState: { get: () => undefined },
-    });
+    const provider = new TensorFactoryProvider(fakeContext({ key: 'tf-x' }));
 
     const reported = [];
     await provider.provideLanguageModelChatResponse(
-      { id: 'Qwen/Qwen3.6-27B-FP8', maxOutputTokens: 100 },
+      { id: 'chat/coder', maxOutputTokens: 100 },
       [{ role: USER, content: [new LanguageModelTextPart('hi')] }],
       { tools: [], toolMode: 1 },
       { report: (part) => reported.push(part) },
@@ -414,6 +611,10 @@ test('a streamed response emits text parts and a completed tool call', async () 
     const call = reported.find((p) => p instanceof LanguageModelToolCallPart);
     assert.equal(call.name, 'get_weather');
     assert.deepEqual(call.input, { city: 'Paris' }, 'argument fragments must be reassembled across chunks');
+
+    assert.equal(calls[0].url, 'https://tensorfactory.ai/v1/chat/completions');
+    assert.equal(calls[0].init.headers.Authorization, 'Bearer tf-x');
+    assert.equal(JSON.parse(calls[0].init.body).model, 'chat/coder');
   } finally {
     globalThis.fetch = real;
   }
@@ -424,23 +625,23 @@ test('a 401 tells the user how to fix it', async () => {
   globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => '{"detail":"invalid or disabled api key"}' });
 
   try {
-    const provider = new DeepVarianceProvider({ secrets: { get: async () => 'sk-wh-bad' }, globalState: { get: () => undefined } });
+    const provider = new TensorFactoryProvider(fakeContext({ key: 'tf-bad' }));
     await assert.rejects(
       provider.provideLanguageModelChatResponse(
-        { id: 'Qwen/Qwen3.6-27B-FP8', maxOutputTokens: 100 },
+        { id: 'chat/coder', maxOutputTokens: 100 },
         [{ role: USER, content: [new LanguageModelTextPart('hi')] }],
         { tools: [] },
         { report() {} },
         { onCancellationRequested: () => ({ dispose() {} }) },
       ),
-      /npx @deepvariance\/vscode/,
+      (error) => /TensorFactory: Set Up/.test(error.message) && /API keys page/.test(error.message) && !error.message.includes('tf-bad'),
     );
   } finally {
     globalThis.fetch = real;
   }
 });
 
-test('images are capped at the server limit, keeping the most recent', () => {
+test('images are capped per request, keeping the most recent', () => {
   // The cap is per request, and a request carries the whole conversation.
   const img = (n) => new LanguageModelDataPart(Buffer.from([n]), 'image/png');
   const messages = [
@@ -453,10 +654,10 @@ test('images are capped at the server limit, keeping the most recent', () => {
   const images = parts.filter((p) => p.type === 'image_url');
   const notes = parts.filter((p) => p.type === 'text' && p.text.includes('left out'));
 
-  assert.equal(images.length, 4, 'never send more images than the server accepts');
+  assert.equal(images.length, 4, 'never send more images than the cap');
   assert.equal(notes.length, 1, 'the dropped image is announced, not silently swallowed');
 
-  // The kept images must be the LAST four (2,3,4,5) — the oldest is the one dropped.
+  // The kept images must be the LAST four (2,3,4,5): the oldest is the one dropped.
   const kept = images.map((i) => i.image_url.url.split(',')[1]);
   assert.deepEqual(kept, [2, 3, 4, 5].map((n) => Buffer.from([n]).toString('base64')));
 });

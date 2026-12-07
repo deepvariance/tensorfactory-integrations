@@ -1,14 +1,14 @@
 import * as vscode from 'vscode';
 
+import { DEFAULT_BASE_URL, KEYS_HINT, keyFromEnv, listModels } from '../../src/api.js';
 import { consumeHandoff } from '../../src/handoff.js';
-import { DEFAULT_GATEWAY, DEFAULT_INVITE, checkHealth, isValidEmail, register } from '../../src/gateway.js';
-import { MODEL_ID, MODEL_NAME, VENDOR } from './constants.js';
-import { DeepVarianceProvider } from './provider.js';
+import { pickDefaultModel } from '../../src/models.js';
+import { LEGACY_SECRET_API_KEY, SECRET_API_KEY, STATE_BASE_URL, VENDOR } from './constants.js';
+import { TensorFactoryProvider } from './provider.js';
 
-async function storeKey(context, { apiKey, gateway, email }) {
-  await context.secrets.store('deepvariance.apiKey', apiKey);
-  await context.globalState.update('deepvariance.gateway', gateway ?? DEFAULT_GATEWAY);
-  await context.globalState.update('deepvariance.email', email ?? '');
+async function storeKey(context, { apiKey, baseUrl }) {
+  await context.secrets.store(SECRET_API_KEY, apiKey);
+  await context.globalState.update(STATE_BASE_URL, baseUrl || DEFAULT_BASE_URL);
 }
 
 /**
@@ -60,25 +60,27 @@ export async function ensureAgentWindow(configuration = vscode.workspace.getConf
 
 /**
  * Make our model the one a new chat starts on, so testers don't have to find it in the picker.
- * VS Code matches `chat.defaultModel` against a model id or family, case-insensitively; we pass
- * MODEL_ID, which is the same constant the provider registers with, so the two can't drift.
+ * VS Code matches `chat.defaultModel` against a model id or family, case-insensitively; `modelId` is
+ * the default picked from GET /models, an id the provider registers.
  *
  * VS Code applies this only to an empty session and never over an explicit pick of the user's, so
  * the blast radius is "which model a fresh chat opens with". Same guards as above: skip if the
- * setting doesn't exist in this VS Code version, and only fill in the empty default — never
+ * setting doesn't exist in this VS Code version, and only fill in the empty default; never
  * overwrite a value the user or an enterprise policy chose.
+ * @param {string} modelId the model to start new chats on
  */
-export async function ensureDefaultModel(configuration = vscode.workspace.getConfiguration('chat')) {
+export async function ensureDefaultModel(modelId, configuration = vscode.workspace.getConfiguration('chat')) {
+  if (!modelId) return false;
   const info = configuration.inspect('defaultModel');
   if (!info || info.defaultValue === undefined) return false; // setting not in this VS Code version
   const current = info.policyValue ?? info.globalValue ?? info.workspaceValue ?? info.defaultValue;
-  if (current !== '') return false; // somebody chose a model already — leave it alone
-  await configuration.update('defaultModel', MODEL_ID, vscode.ConfigurationTarget.Global);
+  if (current !== '') return false; // somebody chose a model already, so leave it alone
+  await configuration.update('defaultModel', modelId, vscode.ConfigurationTarget.Global);
   return true;
 }
 
 /**
- * The CLI leaves the key in ~/.deepvariance/handoff.json. Move it into SecretStorage and
+ * The CLI leaves the key in ~/.tensorfactory/vscode-handoff.json. Move it into SecretStorage and
  * delete the file, so the plaintext copy lives for seconds rather than forever.
  */
 async function importHandoff(context, provider) {
@@ -86,6 +88,13 @@ async function importHandoff(context, provider) {
   if (!handoff) return false;
 
   await storeKey(context, handoff);
+
+  // Best-effort, like every settings write: it must not cost them the key we just imported.
+  try {
+    await ensureDefaultModel(handoff.model);
+  } catch {
+    /* they can still pick it in the model picker */
+  }
 
   // Only when the CLI asked and the user said yes. Best-effort: a config write must not cost them
   // the key we just imported.
@@ -106,63 +115,71 @@ async function importHandoff(context, provider) {
   if (turnedOnAgentWindow) {
     const RELOAD = 'Reload Window';
     const choice = await vscode.window.showInformationMessage(
-      `${MODEL_NAME} is ready. Reload to finish turning on the agent window.`,
+      'TensorFactory is ready. Reload to finish turning on the agent window.',
       RELOAD,
     );
     if (choice === RELOAD) await vscode.commands.executeCommand('workbench.action.reloadWindow');
     return true;
   }
 
-  vscode.window.showInformationMessage(`${MODEL_NAME} is ready — it is now your default model in Chat.`);
+  vscode.window.showInformationMessage(
+    handoff.model ? `TensorFactory is ready. ${handoff.model} is your default model in Chat.` : 'TensorFactory is ready. Pick a model in the Chat model picker.',
+  );
   return true;
 }
 
-/** Fallback when someone installs the extension without running the CLI. */
+/**
+ * Fallback when someone installs the extension without running the CLI. The key comes from
+ * TENSORFACTORY_API_KEY when VS Code was started with it, else from a password box. It is checked
+ * against GET /models before anything is stored.
+ */
 async function setupCommand(context, provider) {
-  const gateway = context.globalState.get('deepvariance.gateway') ?? DEFAULT_GATEWAY;
+  const baseUrl = context.globalState.get(STATE_BASE_URL) ?? DEFAULT_BASE_URL;
 
-  const health = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: `Checking ${gateway}…` },
-    () => checkHealth({ gateway }),
-  );
+  const apiKey =
+    keyFromEnv() ||
+    (
+      await vscode.window.showInputBox({
+        title: 'Set up TensorFactory',
+        prompt: `Your TensorFactory API key. ${KEYS_HINT}`,
+        password: true,
+        ignoreFocusOut: true,
+        validateInput: (value) => (value.trim() ? null : 'Paste your key.'),
+      })
+    )?.trim();
 
-  if (!health.ok) {
-    vscode.window.showErrorMessage(`${health.detail} Nothing was configured.`);
-    return;
-  }
-
-  const email = await vscode.window.showInputBox({
-    title: `Set up ${MODEL_NAME}`,
-    prompt: 'Your email address — used to create your personal API key.',
-    placeHolder: 'you@example.com',
-    ignoreFocusOut: true,
-    validateInput: (value) => (isValidEmail(value) ? null : 'That does not look like an email address.'),
-  });
-
-  if (!email) return;
+  if (!apiKey) return;
 
   try {
-    const { apiKey } = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: 'Creating your personal API key…' },
-      () => register({ gateway, email: email.trim(), invite: DEFAULT_INVITE }),
+    const list = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Checking your key with ${baseUrl}…` },
+      () => listModels({ baseUrl, apiKey }),
     );
 
-    await storeKey(context, { apiKey, gateway, email: email.trim() });
+    await storeKey(context, { apiKey, baseUrl });
+    const model = pickDefaultModel(list);
+    try {
+      await ensureDefaultModel(model);
+    } catch {
+      /* they can still pick it in the model picker */
+    }
     provider.refresh();
-    vscode.window.showInformationMessage(`${MODEL_NAME} is ready — pick it in the Chat model picker.`);
+    vscode.window.showInformationMessage(
+      model ? `TensorFactory is ready. ${model} is your default model in Chat.` : 'TensorFactory is ready. Pick a model in the Chat model picker.',
+    );
   } catch (error) {
-    vscode.window.showErrorMessage(`Setup failed: ${error.message}`);
+    vscode.window.showErrorMessage(`Setup failed: ${error.message} Nothing was stored.`);
   }
 }
 
 async function signOutCommand(context, provider) {
-  await context.secrets.delete('deepvariance.apiKey');
+  await context.secrets.delete(SECRET_API_KEY);
   provider.refresh();
-  vscode.window.showInformationMessage('Deep Variance key removed.');
+  vscode.window.showInformationMessage('TensorFactory key removed.');
 }
 
 export async function activate(context) {
-  const provider = new DeepVarianceProvider(context);
+  const provider = new TensorFactoryProvider(context);
 
   context.subscriptions.push(
     vscode.lm.registerLanguageModelChatProvider(VENDOR, provider),
@@ -173,9 +190,15 @@ export async function activate(context) {
   // Best-effort: never let a config write break activation.
   try {
     await ensureByokUtilityDefault();
-    await ensureDefaultModel();
   } catch {
     /* leave it to the user's manual setting */
+  }
+
+  // A key from the old gateway is useless on TensorFactory; drop it rather than keep a dead secret.
+  try {
+    await context.secrets.delete(LEGACY_SECRET_API_KEY);
+  } catch {
+    /* nothing to clean up */
   }
 
   await importHandoff(context, provider);

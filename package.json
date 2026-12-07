@@ -1,7 +1,7 @@
 {
   "name": "@deepvariance/vscode",
   "version": "0.1.8",
-  "description": "One-command setup for the Qwen3.6 27B coding assistant in VS Code's built-in Chat.",
+  "description": "One-command setup for TensorFactory in VS Code's built-in Chat.",
   "type": "module",
   "bin": {
     "deepvariance-vscode": "dist/cli.js"
