@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-import { DEFAULT_BASE_URL, KEYS_HINT, listModels, normalizeBaseUrl } from '../../src/api.js';
+import { DEFAULT_BASE_URL, KEYS_HINT, listModels, normalizeBaseUrl, redactKey } from '../../src/api.js';
 import { MAX_IMAGES_PER_PROMPT, toChatInformation } from '../../src/models.js';
 import { SECRET_API_KEY, STATE_BASE_URL, STATE_MODELS } from './constants.js';
 
@@ -202,7 +202,7 @@ export class TensorFactoryProvider {
       });
 
       if (!response.ok) {
-        const detail = await response.text();
+        const detail = redactKey(await response.text(), apiKey);
         if (response.status === 401) {
           throw new Error(`TensorFactory rejected your API key (401). Run "TensorFactory: Set Up" with a new key. ${KEYS_HINT}`);
         }

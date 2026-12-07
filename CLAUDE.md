@@ -21,8 +21,8 @@ Branch prefixes: `fix/`, `feature/`, `change/`.
 ## Before opening a PR
 
 ```bash
-npm test                    # CLI (35)
-cd extension && npm test    # provider (33)
+npm test                    # CLI (37)
+cd extension && npm test    # provider (34)
 ```
 
 If you touched `extension/`, bump `extension/package.json` and rebuild the committed `.vsix`

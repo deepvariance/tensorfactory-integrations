@@ -41,7 +41,7 @@ Last updated: **2026-12-07**.
 | Extension (vsix) | **0.4.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **35** · provider **33** |
+| Tests | CLI **37** · provider **34** |
 
 ---
 
@@ -132,7 +132,7 @@ means the key was rejected, and setup stops before anything is written.
 ### 4.3 The model list, and how the default is picked
 
 Read `items` (or `data` when `items` is absent). A chat model has `kind: "language"` (`"chat"` is
-read the same way, as `install.sh` does). Per entry:
+read the same way, as the TensorFactory curl installer `install.sh` does). Per entry:
 
 | Field | Read from | When absent |
 |---|---|---|
@@ -142,8 +142,8 @@ read the same way, as `install.sh` does). Per entry:
 
 **Default model:** the first id in `most_run` that is a chat model, and tool-capable once any entry
 carries a tools flag; otherwise the first such model; otherwise the first chat model. The rules live
-in `src/models.js` and match `install.sh`, so every installer picks the same default. Never hardcode a
-model list.
+in `src/models.js` and match `install.sh` (on its own branch until it merges), so every installer
+picks the same default. Never hardcode a model list.
 
 The CLI picks the default and passes it in the handoff; the extension writes it to
 `chat.defaultModel` (§5.5). The provider lists **every** chat model, reads the list once per
@@ -536,8 +536,8 @@ them.
 Verify: `node bin/cli.js --health --base-url https://new-host/v1`.
 
 **A model is added or removed**: nothing to change. The picker and the default come from
-`GET /v1/models` (§4.3). If the list's shape changes, change `src/models.js` and `install.sh` together
-so the installers keep picking the same default.
+`GET /v1/models` (§4.3). If the list's shape changes, change `src/models.js` and `install.sh` (once it
+has merged) together so the installers keep picking the same default.
 
 **Change the extension (provider, activation, manifest)** —
 1. Edit `extension/src/**`.

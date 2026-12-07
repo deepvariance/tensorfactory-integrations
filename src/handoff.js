@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -23,6 +23,8 @@ export function handoffPath(home = homedir()) {
 export async function writeHandoff({ apiKey, baseUrl, model, agents = false, path = handoffPath() }) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await writeFile(path, `${JSON.stringify({ apiKey, baseUrl, model, agents }, null, 2)}\n`, { mode: 0o600 });
+  // `mode` applies only when the file is created; a leftover file keeps whatever mode it had.
+  await chmod(path, 0o600);
   return path;
 }
 

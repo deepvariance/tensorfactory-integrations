@@ -9,6 +9,12 @@ export function normalizeBaseUrl(baseUrl) {
   return String(baseUrl).trim().replace(/\/+$/, '');
 }
 
+/** `text` with every copy of `apiKey` masked, so an error body that echoes the key never shows it. */
+export function redactKey(text, apiKey) {
+  const value = String(text ?? '');
+  return apiKey ? value.split(apiKey).join('[key]') : value;
+}
+
 /** The key from TENSORFACTORY_API_KEY, or '' when it is unset or blank. */
 export function keyFromEnv(env = process.env) {
   return String(env.TENSORFACTORY_API_KEY ?? '').trim();
@@ -58,7 +64,7 @@ export async function listModels({ baseUrl, apiKey, fetchImpl = fetch, timeoutMs
     throw new Error(`Could not reach ${url} (${reason}). Check the base URL and your network.`, { cause });
   }
 
-  const raw = await response.text();
+  const raw = redactKey(await response.text(), apiKey);
 
   if (response.status === 401 || response.status === 403) {
     throw new Error(`TensorFactory rejected the API key (HTTP ${response.status}). ${KEYS_HINT}`);

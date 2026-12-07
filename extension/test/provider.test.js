@@ -641,6 +641,27 @@ test('a 401 tells the user how to fix it', async () => {
   }
 });
 
+test('a chat error body that echoes the key is masked', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 500, text: async () => 'failed for tf-secret' });
+
+  try {
+    const provider = new TensorFactoryProvider(fakeContext({ key: 'tf-secret' }));
+    await assert.rejects(
+      provider.provideLanguageModelChatResponse(
+        { id: 'chat/coder', maxOutputTokens: 100 },
+        [{ role: USER, content: [new LanguageModelTextPart('hi')] }],
+        { tools: [] },
+        { report() {} },
+        { onCancellationRequested: () => ({ dispose() {} }) },
+      ),
+      (error) => /HTTP 500/.test(error.message) && !error.message.includes('tf-secret'),
+    );
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test('images are capped per request, keeping the most recent', () => {
   // The cap is per request, and a request carries the whole conversation.
   const img = (n) => new LanguageModelDataPart(Buffer.from([n]), 'image/png');

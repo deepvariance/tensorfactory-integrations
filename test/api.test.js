@@ -81,6 +81,14 @@ test('listModels: a rejected key says where to get one, and never echoes the key
   }
 });
 
+test('listModels: an error body that echoes the key is masked', async () => {
+  const fetchImpl = stubFetch({ status: 500, body: `upstream failed for ${KEY}` });
+  const error = await listModels({ baseUrl: BASE, apiKey: KEY, fetchImpl }).catch((e) => e);
+  assert.match(error.message, /HTTP 500/);
+  assert.match(error.message, /\[key\]/);
+  assert.ok(!error.message.includes(KEY), 'the key must never appear in a message');
+});
+
 test('listModels rejects a 2xx that is not a JSON object (no raw TypeError)', async () => {
   for (const body of ['null', 'not json', '42']) {
     await assert.rejects(listModels({ baseUrl: BASE, apiKey: KEY, fetchImpl: stubFetch({ body }) }), /non-JSON|no model list/);
