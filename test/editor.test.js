@@ -31,17 +31,21 @@ const skip = process.platform === 'win32' ? 'POSIX shell stand-in' : false;
 
 test('uninstallExtension removes the old extension when it is installed', { skip }, async () => {
   const editor = await fakeEditor(['ms-python.python', 'DeepVariance.deepvariance-vscode']);
-  assert.equal(uninstallExtension(editor.bin, OLD), true);
+  assert.equal(uninstallExtension(editor.bin, OLD), 'removed');
   assert.deepEqual(await editor.calls(), ['--list-extensions', `--uninstall-extension ${OLD}`]);
 });
 
 test('uninstallExtension does nothing when the old extension is absent', { skip }, async () => {
   const editor = await fakeEditor(['ms-python.python']);
-  assert.equal(uninstallExtension(editor.bin, OLD), false);
+  assert.equal(uninstallExtension(editor.bin, OLD), 'absent');
   assert.deepEqual(await editor.calls(), ['--list-extensions']);
 });
 
-test('uninstallExtension reports false, without throwing, when the editor refuses', { skip }, async () => {
+test('uninstallExtension reports failed, without throwing, when the editor refuses', { skip }, async () => {
   const editor = await fakeEditor([OLD], { failUninstall: true });
-  assert.equal(uninstallExtension(editor.bin, OLD), false);
+  assert.equal(uninstallExtension(editor.bin, OLD), 'failed');
+});
+
+test('uninstallExtension reports failed when the editor cannot list its extensions', () => {
+  assert.equal(uninstallExtension('/nonexistent/code', OLD), 'failed');
 });

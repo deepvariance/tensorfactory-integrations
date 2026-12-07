@@ -41,7 +41,7 @@ Last updated: **2026-12-07**.
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **43** · provider **44** |
+| Tests | CLI **44** · provider **44** |
 
 ---
 
@@ -103,7 +103,8 @@ the models from the picker. Only the handoff file is transient.
 **Identifiers are TensorFactory's since 0.3.0 / 0.5.0.** npm `@tensorfactory/vscode`, bin
 `tensorfactory-vscode`, extension id `tensorfactory.tensorfactory-vscode`, vendor `tensorfactory`,
 commands `tensorfactory.*`. A new extension id is a new extension to VS Code, so the CLI moves people
-off the old one: it uninstalls `deepvariance.deepvariance-vscode` when present, and swaps that id for
+off the old one: after installing the new one it uninstalls `deepvariance.deepvariance-vscode`
+when present (and prints the command if that fails), and swaps that id for
 the new one in `argv.json`'s `enable-proposed-api`. The old `deepvariance.*` commands still run the new
 ones for one release (registered in code only, and skipped when the old extension still owns them).
 No setting holds the old id, so settings.json needs no rewrite. The old extension's SecretStorage

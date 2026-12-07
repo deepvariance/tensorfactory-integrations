@@ -167,13 +167,17 @@ async function main() {
   try {
     // The extension IS the model provider, so it stays installed. Only the key handoff is
     // transient: the extension moves it into SecretStorage and deletes the file.
-    // Releases before the rename installed under another id; left in place it would show a second,
-    // dead provider in the model picker.
-    const removedOld = uninstallExtension(editor.bin, OLD_EXTENSION_ID);
     installVsix(editor.bin, vsixPath());
     await writeHandoff({ apiKey, baseUrl, model, agents });
+    // Releases before the rename installed under another id; left in place it shows a second, dead
+    // provider in the model picker. Removed only once the new one is in, so a failed install never
+    // leaves the user with neither.
+    const old = uninstallExtension(editor.bin, OLD_EXTENSION_ID);
     s.stop(`Installed the TensorFactory provider into ${editor.name}`);
-    if (removedOld) log.info('Removed the old DeepVariance extension it replaces');
+    if (old === 'removed') log.info('Removed the old DeepVariance extension it replaces');
+    if (old === 'failed') {
+      log.warn(`Couldn't check for or remove the old DeepVariance extension. If ${editor.name} lists it, uninstall it: ${editor.bin} --uninstall-extension ${OLD_EXTENSION_ID}`);
+    }
   } catch (error) {
     s.stop('Could not install the TensorFactory provider', 1);
     cancel(error.message);

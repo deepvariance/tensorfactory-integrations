@@ -21,7 +21,7 @@ Branch prefixes: `fix/`, `feature/`, `change/`.
 ## Before opening a PR
 
 ```bash
-npm test                    # CLI (43)
+npm test                    # CLI (44)
 cd extension && npm test    # provider (44)
 ```
 

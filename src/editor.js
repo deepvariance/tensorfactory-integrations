@@ -76,16 +76,15 @@ export function installVsix(bin, path) {
 }
 
 /**
- * Removes an extension if the editor has it. Best-effort: a failure leaves it installed and setup
- * goes on.
- * @returns {boolean} true when it was installed and is now removed
+ * Removes an extension if the editor has it. Never throws.
+ * @returns {'removed'|'absent'|'failed'} 'failed' when it is (or may be) still installed
  */
 export function uninstallExtension(bin, id) {
   const list = run(bin, ['--list-extensions']);
-  if (list.status !== 0) return false;
+  if (list.status !== 0) return 'failed';
   const installed = (list.stdout || '').split(/\r?\n/).some((line) => line.trim().toLowerCase() === id.toLowerCase());
-  if (!installed) return false;
-  return run(bin, ['--uninstall-extension', id], 60_000).status === 0;
+  if (!installed) return 'absent';
+  return run(bin, ['--uninstall-extension', id], 60_000).status === 0 ? 'removed' : 'failed';
 }
 
 /** Where the user would install VS Code from, if they have none. */
