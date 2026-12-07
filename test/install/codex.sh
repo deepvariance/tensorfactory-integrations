@@ -14,6 +14,7 @@ check "model and its context" sh -c "grep -q '^model = \"openai/gpt-oss-20b\"\$'
 check "responses API" grep -q '^wire_api = "responses"$' "$C"
 check "no harness line (Codex has none)" sh -c "! grep -q '^harness' '$C'"
 check "key read by a command" grep -q "^args = \\[\"$CONF/tensorfactory/api_key\"\\]\$" "$C"
+check "the auth command's file holds the key" sh -c "f=\$(sed -n 's/^args = \\[\"\\(.*\\)\"\\]\$/\\1/p' '$C'); [ \"\$(cat \"\$f\")\" = '$KEY' ]"
 check "user's settings kept" grep -q '^approval_policy = "on-request"$' "$C"
 check "key not written" sh -c "! grep -q '$KEY' '$C'"
 check "key never printed" no_key_in_output
@@ -23,6 +24,16 @@ check "second run changes nothing" [ "$before" = "$(snapshot "$C")" ]
 tf codex --uninstall
 check "uninstall: byte-identical" same "$C" "$FIX/codex/config.toml"
 check "uninstall: nothing of ours left" nothing_left
+
+# the user adds a table after setup: both our blocks go, their table stays
+new_home; paths; seed
+tf codex
+printf '\n[history]\npersistence = "none"\n' >> "$C"
+tf codex --uninstall
+check "edited: our blocks gone" sh -c "! grep -q tensorfactory '$C'"
+check "edited: their table kept" grep -q '^persistence = "none"$' "$C"
+check "edited: their first settings kept" grep -q '^approval_policy = "on-request"$' "$C"
+check "edited: still TOML" toml_ok "$C"
 
 # CODEX_HOME moves the config
 new_home; C=$HOME/elsewhere/config.toml
@@ -48,6 +59,19 @@ check "table key: installed" grep -q '^model_provider = "tensorfactory"$' "$C"
 check "table key: parses as TOML" toml_ok "$C"
 tf codex --uninstall
 check "table key: put back" grep -q '^model = "gpt-6.1-sol"$' "$C"
+
+# --model still reads the list for that model's context
+new_home; paths; cp "$FIX/api/models-final.json" "$HOME/api/v1/models"
+tf codex --model qwen/qwen3-8b
+check "--model: its listed context" sh -c "grep -q '^model = \"qwen/qwen3-8b\"\$' '$C' && grep -q '^model_context_window = 40960\$' '$C'"
+
+# --model with no list, or a broken one: installs with the default context
+for list in none broken; do
+  new_home; paths
+  if [ $list = none ]; then rm "$HOME/api/v1/models"; else echo 'not json' > "$HOME/api/v1/models"; fi
+  if tf codex --model qwen/qwen3-8b; then ok "--model, $list list: installs"; else fail "--model, $list list: installs" "it stopped"; fi
+  check "--model, $list list: default context" grep -q '^model_context_window = 32768$' "$C"
+done
 
 new_home; paths
 tf codex

@@ -86,29 +86,35 @@ get_key() {
 }
 
 # The default model: the most-run chat model from /v1/models, else the first chat model listed. Never a fixed list.
+# With --model the list is still read, for that model's context and prices; if it can't be, the defaults stand.
 CONTEXT='' PRICE_IN='' PRICE_OUT=''
-pick_model() {
-  [ -n "$MODEL" ] && return
-  have curl || die "curl is needed to read the model list (or pass --model <id>)."
-  have jq || die "jq is needed to read the model list (or pass --model <id>)."
+read_models() {
+  have curl && have jq || return 1
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
-  curl -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" \
-    || die "couldn't read $BASE_URL/models. Check the key and your connection."
-  # Once the list says which models call tools (capabilities.tools, or a flat tools), only those qualify: agents need tools.
-  # The context size is context_length, or capabilities.context in older lists.
-  MODEL=$(jq -r '
-    def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
-    def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
-    [(.items // .data // [])[] | select((.kind // "") == "language" or (.kind // "") == "chat")] as $all
-    | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end | map(.id)) as $ok
-    | ([(.most_run // [])[] | select(. as $m | $ok | index($m))] + $ok)[0] // empty' "$TMP/models.json")
-  [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
+  curl -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null
+}
+pick_model() {
+  if [ -n "$MODEL" ]; then read_models || return 0
+  else
+    have curl || die "curl is needed to read the model list (or pass --model <id>)."
+    have jq || die "jq is needed to read the model list (or pass --model <id>)."
+    read_models || die "couldn't read $BASE_URL/models. Check the key and your connection."
+    # Once the list says which models call tools (capabilities.tools, or a flat tools), only those qualify: agents need tools.
+    # The context size is context_length, or capabilities.context in older lists.
+    MODEL=$(jq -r '
+      def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
+      def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
+      [(.items // .data // [])[] | select((.kind // "") == "language" or (.kind // "") == "chat")] as $all
+      | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end | map(.id)) as $ok
+      | ([(.most_run // [])[] | select(. as $m | $ok | index($m))] + $ok)[0] // empty' "$TMP/models.json")
+    [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
+  fi
   PRICE_IN=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | .price_per_million_tokens_usd.input
-    | numbers][0] // empty' "$TMP/models.json")
+    | numbers][0] // empty' "$TMP/models.json" 2>/dev/null) || :
   PRICE_OUT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | .price_per_million_tokens_usd.output
-    | numbers][0] // empty' "$TMP/models.json")
+    | numbers][0] // empty' "$TMP/models.json" 2>/dev/null) || :
   CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (.context_length // (try .capabilities.context catch null))
-    | numbers | floor | select(. > 0)][0] // empty' "$TMP/models.json")
+    | numbers | floor | select(. > 0)][0] // empty' "$TMP/models.json" 2>/dev/null) || :
 }
 # Model ids and the URL go into JSON and YAML as text, so only plain characters are allowed.
 safe() { case $2 in ''|*[!A-Za-z0-9._:/@%+=~-]*) die "$1 '$2' has characters I won't write into a settings file.";; esac; }
