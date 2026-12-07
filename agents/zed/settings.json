@@ -1,0 +1,27 @@
+{
+  "language_models": {
+    "openai_compatible": {
+      "tensorfactory": {
+        "api_url": "BASE_URL",
+        "available_models": [
+          {
+            "name": "MODEL",
+            "display_name": "MODEL (TensorFactory)",
+            "max_tokens": CONTEXT_TOKENS,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
+            "capabilities": {
+              "tools": true,
+              "images": false,
+              "parallel_tool_calls": false,
+              "prompt_cache_key": false,
+              "max_tokens_parameter": true
+            }
+          }
+        ]
+      }
+    }
+  },
+  "agent": {
+    "default_model": { "provider": "tensorfactory", "model": "MODEL" }
+  }
+}

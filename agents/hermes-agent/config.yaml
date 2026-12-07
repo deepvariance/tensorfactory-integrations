@@ -1,0 +1,8 @@
+# Hermes Agent on TensorFactory, for ~/.hermes/config.yaml.
+# Replace BASE_URL and MODEL; CONTEXT_TOKENS takes a plain number (64000 or more).
+model:
+  default: MODEL
+  provider: custom
+  base_url: BASE_URL
+  key_env: TENSORFACTORY_API_KEY
+  context_length: CONTEXT_TOKENS

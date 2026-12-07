@@ -1,0 +1,19 @@
+[
+  {
+    "name": "TensorFactory",
+    "vendor": "customendpoint",
+    "apiKey": "${input:tensorfactoryApiKey}",
+    "apiType": "chat-completions",
+    "models": [
+      {
+        "id": "MODEL",
+        "name": "MODEL",
+        "url": "BASE_URL/chat/completions",
+        "toolCalling": true,
+        "vision": false,
+        "contextWindow": CONTEXT_TOKENS,
+        "maxOutputTokens": MAX_OUTPUT_TOKENS
+      }
+    ]
+  }
+]

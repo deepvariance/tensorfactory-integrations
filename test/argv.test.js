@@ -8,7 +8,7 @@ import { enableProposedApi, stripComments, withProposedApi } from '../src/argv.j
 
 const EXT = 'deepvariance.deepvariance-vscode';
 
-// This is what VS Code actually ships in ~/.vscode/argv.json — JSON with comments.
+// This is what VS Code actually ships in ~/.vscode/argv.json: JSON with comments.
 const SHIPPED = `// This configuration file allows you to pass permanent command line arguments.
 // PLEASE DO NOT CHANGE WITHOUT UNDERSTANDING THE IMPACT
 {

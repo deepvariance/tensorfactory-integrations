@@ -1,0 +1,12 @@
+model_provider = "tensorfactory"
+model = "MODEL"
+harness = ""
+
+[model_providers.tensorfactory]
+name = "TensorFactory"
+base_url = "BASE_URL"
+wire_api = "chat"
+
+[model_providers.tensorfactory.auth]
+command = "cat"
+args = ["KEY_FILE"]

@@ -1,0 +1,14 @@
+# Codex CLI on TensorFactory. Merge into ~/.codex/config.toml: top-level keys go above the first table.
+# Replace BASE_URL, MODEL and CONTEXT_TOKENS (a plain number). The key comes from TENSORFACTORY_API_KEY.
+model_provider = "tensorfactory"
+model = "MODEL"
+model_context_window = CONTEXT_TOKENS
+# TensorFactory refuses hosted tools such as web search with a 400.
+web_search = "disabled"
+# model_catalog_json = "/path/to/codex-model-catalog.json"
+
+[model_providers.tensorfactory]
+name = "TensorFactory"
+base_url = "BASE_URL"
+env_key = "TENSORFACTORY_API_KEY"
+wire_api = "responses"
