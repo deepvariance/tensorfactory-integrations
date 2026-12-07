@@ -4,8 +4,7 @@
 
 # Copilot in VS Code (Custom Endpoint)
 
-This adds TensorFactory models to VS Code's chat through its Custom Endpoint provider, by hand. For a one-command
-setup, the TensorFactory extension in this repo does it for you: see the [repo README](../../README.md).
+This adds TensorFactory models to VS Code's chat through its Custom Endpoint provider, by hand.
 
 Values: `BASE_URL` is `https://tensorfactory.ai/v1`, `MODEL` is a chat model id from
 https://tensorfactory.ai/v1/models, `CONTEXT_TOKENS` is its `context_length`. The list gives no output limit; pick
