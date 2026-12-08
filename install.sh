@@ -345,6 +345,7 @@ login() {
 login_poll() {
   while [ "$(date +%s)" -lt "$deadline" ]; do
     sleep "$wait_s"
+    [ "$(date +%s)" -lt "$deadline" ] || break
     post_json cli/token "$TMP/token-req.json" "$TMP/token.json" > /dev/null
     if jq -e '(.api_key | type) == "string" and (.api_key | length) > 0' "$TMP/token.json" > /dev/null 2>&1; then
       key_ok_file; own_key; jq -j .api_key "$TMP/token.json" | save_key
@@ -368,9 +369,10 @@ login_poll() {
 revoke_key() {
   # only the key that sign-in saved: if the file now holds another key, it isn't ours to turn off
   [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO" && [ -s "$KEY_FILE" ] || return 0
-  [ "$(sed -n 's/^sum=//p' "$KEY_INFO")" = "$(sum_of "$KEY_FILE")" ] || return 0
+  cp "$KEY_FILE" "$TMP/key-revoke"   # check and send the same bytes
+  [ "$(sed -n 's/^sum=//p' "$KEY_INFO")" = "$(sum_of "$TMP/key-revoke")" ] || { rm -f "$TMP/key-revoke"; return 0; }
   n=$(sed -n 's/^key_name=//p' "$KEY_INFO")
-  { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth-revoke"
+  { printf 'Authorization: Bearer '; cat "$TMP/key-revoke"; printf '\n'; } > "$TMP/auth-revoke"; rm -f "$TMP/key-revoke"
   s=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -A "$UA" -H "@$TMP/auth-revoke" "$BASE_URL/keys/self" 2>/dev/null) || s=000
   rm -f "$TMP/auth-revoke"
   case $s in
