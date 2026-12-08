@@ -346,7 +346,8 @@ login_poll() {
   while [ "$(date +%s)" -lt "$deadline" ]; do
     sleep "$wait_s"
     [ "$(date +%s)" -lt "$deadline" ] || break
-    post_json cli/token "$TMP/token-req.json" "$TMP/token.json" > /dev/null
+    http=$(post_json cli/token "$TMP/token-req.json" "$TMP/token.json")
+    if [ "$http" = 429 ]; then wait_s=$((wait_s + 5)); continue; fi   # rate_limited: back off, keep waiting
     if jq -e '(.api_key | type) == "string" and (.api_key | length) > 0' "$TMP/token.json" > /dev/null 2>&1; then
       key_ok_file; own_key; jq -j .api_key "$TMP/token.json" | save_key
       jq -r '"source=login", "key_id=\(.key_id // "")", "key_name=\(.key_name // "")"' "$TMP/token.json" > "$KEY_INFO"

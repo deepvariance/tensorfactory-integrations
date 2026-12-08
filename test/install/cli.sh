@@ -118,6 +118,16 @@ wait
 check "login: waits until approved" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
 TF_LOGIN_INTERVAL=0
 
+# rate limited while polling: back off and keep waiting (a 429 has no file:// form, so a fake curl answers it once)
+cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
+cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
+# shellcheck disable=SC2016  # the fake curl's script, expanded when it runs
+printf '#!/bin/sh\ncase "$*" in *cli/token*) if [ ! -e "$HOME/limited" ]; then : > "$HOME/limited"; for a; do case $p in -o) printf "{\\"error\\":{\\"code\\":\\"rate_limited\\"}}" > "$a";; esac; p=$a; done; printf 429; exit 0; fi;; esac\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"
+chmod +x "$HOME/bin/curl"; keys '\n\n\n\ny'
+tf
+check "rate limited: was limited once" [ -e "$HOME/limited" ]
+check "rate limited: still signs in" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
+
 # denied in the browser: nothing changes
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-denied.json" "$HOME/api/v1/cli/token"
