@@ -1,2 +1,3 @@
 src/tensorfactory/install.sh
 dist/
+__pycache__/

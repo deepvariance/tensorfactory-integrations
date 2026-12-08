@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_BASE_URL = "https://tensorfactory.ai/v1"
+DEFAULT_BASE_URL = "https://api.tensorfactory.ai/v1"
 USER_AGENT = "tensorfactory-python/0.1.0"
 
 
@@ -34,7 +34,7 @@ class TensorFactory:
     """Client for the API.
 
     api_key: defaults to TENSORFACTORY_API_KEY, then the key install.sh saved.
-    base_url: defaults to TENSORFACTORY_BASE_URL, then https://tensorfactory.ai/v1.
+    base_url: defaults to TENSORFACTORY_BASE_URL, then https://api.tensorfactory.ai/v1.
     """
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = 120):
