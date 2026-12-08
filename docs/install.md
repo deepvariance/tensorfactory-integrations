@@ -7,7 +7,7 @@ curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrat
 | Run it with | It does |
 |---|---|
 | nothing | asks which tools to set up (needs a terminal) |
-| `opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush` |
+| `opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`, `omp`, `hermes`, `openclaw`, `droid` |
 | `--yes` | sets up every tool it finds, without asking (for scripts and CI) |
 | `--model <id>` | starts with this model instead of the default |
 | `<tool> --uninstall` | puts that tool's files back the way they were |

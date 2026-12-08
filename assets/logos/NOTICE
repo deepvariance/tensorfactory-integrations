@@ -10,3 +10,5 @@ Tool logos, used only to show which tools these guides support. Each belongs to 
 - crush.png: https://github.com/charmbracelet/crush/blob/main/internal/ui/notification/crush-icon-solo.png (resized to 96 px)
 - cline.png: https://github.com/cline/cline/blob/main/apps/vscode/assets/icons/icon.svg (converted to PNG)
 - vscode.png: https://github.com/microsoft/vscode/blob/main/resources/linux/code.png
+- hermes.png: https://github.com/NousResearch/hermes-agent/blob/main/apps/desktop/assets/icon.png (resized to 96 px)
+- openclaw.png: https://github.com/openclaw/openclaw/blob/main/apps/android/fastlane/metadata/android/en-US/images/icon.png (resized to 96 px)

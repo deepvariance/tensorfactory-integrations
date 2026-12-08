@@ -1,0 +1,4 @@
+{
+  "model": "claude-sonnet-5",
+  "customModels": [{"model": "llama3", "displayName": "Local", "baseUrl": "http://127.0.0.1:11434/v1", "provider": "generic-chat-completion-api"}]
+}

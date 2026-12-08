@@ -17,14 +17,14 @@ Configs use three placeholders, explained in the [quickstart](quickstart/README.
 | [GitHub Copilot CLI](agents/copilot-cli/) | by hand | Untested |
 | [Crush](agents/crush/) | one command | Verified |
 | [Cursor](agents/cursor/) | by hand | Untested |
-| [Factory Droid](agents/factory-droid/) | by hand | Untested |
+| [Factory Droid](agents/factory-droid/) | one command | Untested |
 | [Goose](agents/goose/) | one command | Verified |
-| [Hermes Agent](agents/hermes-agent/) | by hand | Untested |
+| [Hermes Agent](agents/hermes-agent/) | one command | Untested |
 | [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) | by hand | Untested |
 | [Kilo Code (VS Code and CLI)](agents/kilo/) | one command | Verified |
 | [oh-my-pi (`omp`)](agents/oh-my-pi/) | one command | Untested |
 | [Open Interpreter](agents/interpreter/) | one command | Verified |
-| [OpenClaw](agents/openclaw/) | by hand | Untested |
+| [OpenClaw](agents/openclaw/) | one command | Untested |
 | [OpenCode](agents/opencode/) | one command | Verified |
 | [Pi](agents/pi/) | one command | Verified |
 | [Qwen Code](agents/qwen/) | one command | Verified |

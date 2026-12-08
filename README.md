@@ -40,10 +40,13 @@ confirm, and every file it touches is backed up first. [All options](docs/instal
   </tr>
   <tr>
     <td align="center" width="120"><a href="agents/oh-my-pi/">oh-my-pi</a></td>
+    <td align="center" width="120"><a href="agents/hermes-agent/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/hermes.png" alt="" height="36"><br>Hermes Agent</a></td>
+    <td align="center" width="120"><a href="agents/openclaw/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/openclaw.png" alt="" height="36"><br>OpenClaw</a></td>
+    <td align="center" width="120"><a href="agents/factory-droid/">Factory Droid</a></td>
   </tr>
 </table>
 
-VS Code has its own setup: `npx @tensorfactory/vscode`. Guides for 9 more coding agents, 10 SDKs and 6 chat apps are in
+VS Code has its own setup: `npx @tensorfactory/vscode`. Guides for 6 more coding agents, 10 SDKs and 6 chat apps are in
 [GUIDES.md](GUIDES.md).
 
 ## Your API key

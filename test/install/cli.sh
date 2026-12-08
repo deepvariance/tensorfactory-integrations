@@ -133,6 +133,11 @@ keys ' \n\nyy'
 tf
 check "install: a failed download is not called installed" not_in 'Installed OpenCode' "$HOME/out"
 check "install: says the installer stopped" says "installer stopped"
+# more tools than the 12-row window: the last row can still be picked
+cli_home; keys 'jjjjjjjjjjjjjj \n\nyn'
+tf
+check "long list: the last row (Factory Droid) set up" [ -s "$HOME/.factory/settings.json" ]
+check "long list: the window scrolled" grep -q 'Factory Droid' "$HOME/tty-out"
 cli_home; keys ' jjjjjjjjjj \n\nyn'
 tf
 check "no method here: says where to look" says 'see agents/'
