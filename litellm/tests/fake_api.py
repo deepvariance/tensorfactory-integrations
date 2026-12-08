@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
@@ -17,6 +18,8 @@ class FakeAPI:
 
     def __init__(self, finish: str = "done", running_polls: int = 1, post_error: tuple[int, str] | None = None):
         self.finish, self.running_polls, self.post_error = finish, running_polls, post_error
+        self.finish_by_run: dict[str, str] = {}  # a run's own end, by id ("gen-1", ...), over `finish`
+        self.cancel_answer: tuple[int, str] = (200, "cancelled")  # the cancel's HTTP status and the run's status after
         self.requests: list[httpx.Request] = []
         self.runs: dict[str, dict] = {}
         self.downloaded: set[str] = set()
@@ -24,6 +27,14 @@ class FakeAPI:
     @property
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
+
+    @property
+    def async_transport(self) -> httpx.MockTransport:
+        """The same API for async clients. Each request yields to the event loop, as a real one does."""
+        async def ahandle(req: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(0.005)
+            return self.handle(req)
+        return httpx.MockTransport(ahandle)
 
     def bodies(self) -> list[dict]:
         return [json.loads(r.content) for r in self.requests if r.method == "POST" and r.url.path == "/v1/generations"]
@@ -39,15 +50,19 @@ class FakeAPI:
             self.runs[gid] = {"polls": 0, "body": json.loads(req.content)}
             return httpx.Response(202, json=self._gen(gid, "queued"))
         if req.method == "POST" and path.endswith("/cancel"):
-            return httpx.Response(200, json=self._gen(path.split("/")[-2], "cancelled"))
+            code, status = self.cancel_answer
+            if code >= 400:
+                return httpx.Response(code, json={"error": {"type": "unavailable", "message": "Try again."}})
+            return httpx.Response(200, json=self._gen(path.split("/")[-2], status))
         if req.method == "GET" and path.startswith("/v1/generations/"):
             gid = path.split("/")[-1]
             run = self.runs[gid]
             run["polls"] += 1
-            if self.finish == "never" or run["polls"] <= self.running_polls:
+            finish = self.finish_by_run.get(gid, self.finish)
+            if finish == "never" or run["polls"] <= self.running_polls:
                 time.sleep(0.02)
                 return httpx.Response(200, json=self._gen(gid, "running"))
-            return httpx.Response(200, json=self._gen(gid, self.finish))
+            return httpx.Response(200, json=self._gen(gid, finish))
         if req.method == "GET" and path.startswith("/v1/files/outputs/"):
             if path in self.downloaded:
                 return httpx.Response(410, json={"error": {"type": "expired", "message": "Gone."}})

@@ -70,6 +70,7 @@ jobs:
   litellm:
     # The LiteLLM image provider (litellm/): offline tests against a stand-in API, on the LiteLLM tested and the newest.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       matrix:
         litellm: ["==1.112.3", ""]

@@ -74,13 +74,15 @@ def _sniff(data: bytes) -> str:
 
 def _as_image(value: Any) -> str:
     """One input image as the API takes it: a link, data URL or upload id as given; a file, path or bytes inline."""
+    if isinstance(value, tuple):  # (name, content[, mime]), the shape OpenAI's SDK sends files in
+        value = value[1]
+    if isinstance(value, os.PathLike):
+        value = os.fspath(value)
     if isinstance(value, str):
         if not os.path.isfile(value):
             return value  # an https link, a data: URL or an upload's asset_id
         with open(value, "rb") as f:
             value = f.read()
-    elif isinstance(value, tuple):  # (name, content[, mime]), the shape OpenAI's SDK sends files in
-        value = value[1]
     if hasattr(value, "read"):
         value = value.read()
     if isinstance(value, (bytes, bytearray)):
@@ -193,13 +195,19 @@ class TensorFactoryImages(CustomLLM):
         while gen.get("status") not in FINAL:
             left = deadline - time.monotonic()
             if left <= 0:
-                c.post(f"{base}/generations/{gen['id']}/cancel")
-                raise _late(gen["id"])
+                raise _late(gen["id"], self._cancel(c, base, gen["id"]))
             gen = _json(c.get(f"{base}/generations/{gen['id']}", params={"wait": _wait(left)}))
         url = _done_url(gen)
         if fmt == "url":
             return _image(gen, fmt, None)  # the link works once: whoever reads the response downloads it
         return _image(gen, fmt, _content(c.send(_download(c, url, gen["id"]))))
+
+    @staticmethod
+    def _cancel(c: httpx.Client, base: str, gen_id: str) -> httpx.Response | Exception:
+        try:
+            return c.post(f"{base}/generations/{gen_id}/cancel")
+        except httpx.HTTPError as e:
+            return e
 
     def _generate(self, model: str, prompt: str | None, images: list[Any], api_key: str | None,
                   api_base: str | None, params: dict[str, Any], timeout: Any, out: ImageResponse) -> ImageResponse:
@@ -222,16 +230,26 @@ class TensorFactoryImages(CustomLLM):
 
     # ---------- async ----------
 
-    async def _arun(self, c: httpx.AsyncClient, base: str, body: dict[str, Any], fmt: str,
-                    deadline: float) -> ImageObject:
+    @staticmethod
+    async def _acancel(c: httpx.AsyncClient, base: str, gen_id: str) -> httpx.Response | Exception:
+        try:
+            return await c.post(f"{base}/generations/{gen_id}/cancel")
+        except httpx.HTTPError as e:
+            return e
+
+    async def _arun(self, c: httpx.AsyncClient, base: str, body: dict[str, Any], fmt: str, deadline: float,
+                    open_runs: set[str]) -> ImageObject:
+        """One run, as _run. Its id stays in open_runs until it ends, so a failed sibling can cancel it."""
         r = await c.post(f"{base}/generations", json=body, headers={"Idempotency-Key": str(uuid.uuid4())})
         gen = _json(r)
+        open_runs.add(gen["id"])
         while gen.get("status") not in FINAL:
             left = deadline - time.monotonic()
             if left <= 0:
-                await c.post(f"{base}/generations/{gen['id']}/cancel")
-                raise _late(gen["id"])
+                open_runs.discard(gen["id"])
+                raise _late(gen["id"], await self._acancel(c, base, gen["id"]))
             gen = _json(await c.get(f"{base}/generations/{gen['id']}", params={"wait": _wait(left)}))
+        open_runs.discard(gen["id"])
         url = _done_url(gen)
         if fmt == "url":
             return _image(gen, fmt, None)
@@ -241,8 +259,17 @@ class TensorFactoryImages(CustomLLM):
                          api_base: str | None, params: dict[str, Any], timeout: Any,
                          out: ImageResponse) -> ImageResponse:
         base, headers, body, n, fmt, deadline = self._setup(model, prompt, images, api_key, api_base, params, timeout)
+        open_runs: set[str] = set()
         async with httpx.AsyncClient(headers=headers, timeout=WAIT_S + 30, transport=self._async_transport) as c:
-            out.data = list(await asyncio.gather(*(self._arun(c, base, body, fmt, deadline) for _ in range(n))))
+            tasks = [asyncio.ensure_future(self._arun(c, base, body, fmt, deadline, open_runs)) for _ in range(n)]
+            try:
+                out.data = list(await asyncio.gather(*tasks))
+            except BaseException:  # one run failed (or the call was cancelled): stop the others, here and on the API
+                for t in tasks:
+                    t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await asyncio.gather(*(self._acancel(c, base, gid) for gid in open_runs))
+                raise
         out.created = int(time.time())
         return out
 
@@ -262,8 +289,20 @@ def _wait(left: float) -> int:
     return max(1, min(WAIT_S, int(left)))
 
 
-def _late(gen_id: str) -> CustomLLMError:
-    return _fail(408, f"run {gen_id} didn't finish in time and was cancelled (a cancelled run costs nothing)")
+def _cancelled(gen_id: str, answer: httpx.Response | Exception) -> str:
+    """What a cancel request did, from the API's answer: the run's state after it, or why it didn't go through."""
+    status = answer.json().get("status") if isinstance(answer, httpx.Response) and answer.status_code < 400 else None
+    if status == "cancelled":
+        return f"run {gen_id} was cancelled (a cancelled run costs nothing)"
+    if status in FINAL:
+        return f"run {gen_id} ended {status} as it was being cancelled"
+    why = f"{type(answer).__name__}" if isinstance(answer, Exception) else f"HTTP {answer.status_code}"
+    return (f"run {gen_id} may still be running and charged: the cancel didn't go through ({why}). "
+            f"Cancel it with POST /v1/generations/{gen_id}/cancel")
+
+
+def _late(gen_id: str, answer: httpx.Response | Exception) -> CustomLLMError:
+    return _fail(408, f"didn't finish in time: {_cancelled(gen_id, answer)}")
 
 
 def _json(r: httpx.Response) -> dict[str, Any]:

@@ -65,7 +65,7 @@ Then `POST /v1/images/generations` and `POST /v1/images/edits` on the proxy reac
 | `prompt` | `prompt` |
 | `image` (one to three files, bytes, paths or https links) | `image`, `image_2`, `image_3`; files are sent inline |
 | `size` | `aspect_ratio` and `resolution`, for the sizes in the table below only; anything else is refused before a request |
-| `n` (1 to 10) | that many runs, each charged on its own |
+| `n` (1 to 10) | that many runs, each charged on its own. If one fails, the others still running are cancelled |
 | `response_format` | `b64_json` (default) downloads the image; `url` returns the link without opening it |
 | `seed`, `mode`, `steps`, `aspect_ratio`, `resolution`, `output_format`, `transparent_background`, `mask`, `end_user` and the camera-angle and outpaint fields | sent as they are |
 | `quality`, `style`, `user` | not sent (`user` is not sent as `end_user`: it is often an email) |
@@ -81,7 +81,7 @@ the photo's shape.
 A result link works for one download and lapses 10 minutes after the run, so with `response_format="url"` fetch it
 straight away. Each image carries the run's `id`, `seed`, `mode`, `price_usd`, `width` and `height` in
 `provider_specific_fields`. A run that doesn't end within LiteLLM's `timeout` (600 seconds by default) is cancelled, and
-a cancelled or failed run costs nothing.
+a cancelled or failed run costs nothing. If the cancel doesn't go through, the error says so and names the run.
 
 ## Tests
 

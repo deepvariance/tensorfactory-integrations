@@ -21,7 +21,7 @@ def api(monkeypatch):
     monkeypatch.delenv("TENSORFACTORY_API_KEY", raising=False)
     monkeypatch.delenv("TENSORFACTORY_BASE_URL", raising=False)
     fake = FakeAPI()
-    tf.register(tf.TensorFactoryImages(transport=fake.transport, async_transport=fake.transport))
+    tf.register(tf.TensorFactoryImages(transport=fake.transport, async_transport=fake.async_transport))
     return fake
 
 
@@ -104,9 +104,19 @@ def test_failed_run_is_raised(api):
 
 def test_late_run_is_cancelled(api):
     api.finish = "never"
-    with pytest.raises(Exception, match="cancelled"):
+    with pytest.raises(Exception, match="was cancelled"):
         litellm.image_generation(model=GEN, prompt="a cat", api_key="k", timeout=0.3)
     assert [r.url.path for r in api.requests if r.url.path.endswith("/cancel")] == ["/v1/generations/gen-1/cancel"]
+
+
+@pytest.mark.parametrize("answer,words", [
+    ((503, ""), "may still be running and charged: the cancel didn't go through"),
+    ((200, "done"), "ended done as it was being cancelled"),
+])
+def test_late_run_says_what_the_cancel_did(api, answer, words):
+    api.finish, api.cancel_answer = "never", answer
+    with pytest.raises(Exception, match=words):
+        litellm.image_generation(model=GEN, prompt="a cat", api_key="k", timeout=0.3)
 
 
 def test_edit_takes_files_and_kwargs(api, tmp_path):
@@ -120,6 +130,14 @@ def test_edit_takes_files_and_kwargs(api, tmp_path):
     assert body["image_3"].startswith("data:image/jpeg;base64,")
     assert (body["aspect_ratio"], body["resolution"], body["seed"], body["mode"]) == ("16:9", "1K", 4, "fast")
     assert set(body) <= ALLOWED  # none of LiteLLM's own call keys (api_key, litellm_call_id, ...) get through
+
+
+def test_edit_reads_a_pathlib_path(api, tmp_path):
+    png = tmp_path / "mug.png"
+    png.write_bytes(PNG)
+    litellm.image_edit(model=EDIT, image=[png, ("m.png", png)], prompt="red mug", api_key="k")
+    body = api.bodies()[0]
+    assert body["image"] == body["image_2"] == "data:image/png;base64," + base64.b64encode(PNG).decode()
 
 
 def test_edit_passes_links_as_they_are(api):
@@ -151,6 +169,13 @@ async def test_async_edit(api):
     r = await litellm.aimage_edit(model=EDIT, image=PNG, prompt="red", api_key="k", response_format="url")
     assert r.data[0].url and not api.downloaded
     assert set(api.bodies()[0]) <= ALLOWED
+
+
+async def test_async_one_failure_cancels_the_others(api):
+    api.finish_by_run = {"gen-1": "never", "gen-2": "failed"}
+    with pytest.raises(Exception, match="real_person"):
+        await litellm.aimage_generation(model=GEN, prompt="a cat", api_key="k", n=2)
+    assert [r.url.path for r in api.requests if r.url.path.endswith("/cancel")] == ["/v1/generations/gen-1/cancel"]
 
 
 async def test_async_late_run_is_cancelled(api):
