@@ -7,19 +7,17 @@ Guides take model ids and context sizes from this table. The list changes, so ch
 curl -s https://tensorfactory.ai/v1/models
 ```
 
-The list held 22 models on that date. These 12 are the chat models (the ones with a `context_length`).
+The list held 22 models on that date. The table shows its chat models (the ones with a `context_length`), less three
+older ones being retired. Models added since, such as Mistral Large 4, are only in the live list.
 
 | Model id | Context (tokens) | Tools | Inputs |
 |---|---|---|---|
 | `google/gemma-4-26b-a4b-it` | 32,768 | yes | text |
-| `openai/gpt-oss-20b` | 32,768 | yes | text |
-| `qwen/qwen3-8b` | 32,768 | yes | text |
 | `z-ai/glm-5.3` | 1,048,576 | yes | text |
 | `qwen/qwen4-35b-a3b` | 262,144 | yes | text |
 | `moonshotai/kimi-k3` | 1,048,576 | yes | text, image |
 | `deepseek/deepseek-v4-pro` | 1,048,576 | yes | text |
 | `deepseek/deepseek-v4.1-flash` | 1,048,576 | yes | text, image |
-| `meta-llama/llama-3.3-70b-instruct` | 131,072 | yes | text |
 | `thinkingmachines/inkling-2-mini` | 1,048,576 | yes | text, image |
 | `tencent/hy4-flash` | 1,048,576 | yes | text, image |
 | `nvidia/nemotron-3.5-super-vl` | 262,144 | yes | text, image |
@@ -48,7 +46,8 @@ Start Codex with that profile: `codex --profile tensorfactory` (from Codex 0.134
   `codex-rs/models-manager/src/model_info.rs`, tag `rust-v0.174.0`). The `base_instructions` text is Codex's own
   fallback prompt, `codex-rs/models-manager/prompt.md` at that tag, from
   [openai/codex](https://github.com/openai/codex) under the Apache-2.0 license, with its six em dashes changed to a
-  colon or semicolon (the repo's style rule). Codex refuses a catalog entry without it. The file's `_notice` field says it is modified (Codex ignores the field; 0.172.0 still loads all 12 models). Its license is
+  colon or semicolon (the repo's style rule). Codex refuses a catalog entry without it. The file's `_notice` field says it is modified (Codex ignores the field; 0.172.0 loaded every model in it). Its license is
   [`LICENSE-codex`](LICENSE-codex) and its attribution [`NOTICE`](NOTICE); keep both with the file if you copy it.
-- Codex CLI 0.172.0 loaded the file on 2026-12-07 (`codex debug models`) and listed all 12 ids with their context.
+- Codex CLI 0.172.0 loaded the file on 2026-12-07 (`codex debug models`) and listed all 12 ids it then held with their context; the
+  three retired ones have been taken out since.
   No chat has run through it yet.

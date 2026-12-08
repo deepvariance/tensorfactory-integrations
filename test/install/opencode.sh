@@ -7,7 +7,7 @@
 new_home; F=$CONF/opencode/opencode.json
 mkdir -p "$CONF/opencode"; cp "$FIX/opencode/opencode.json" "$CONF/opencode/"
 tf opencode
-check "default model is the most-run chat model" jq_is "$F" .model tensorfactory/openai/gpt-oss-20b
+check "default model is the most-run chat model" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
 check "provider points at the endpoint" jq_is "$F" .provider.tensorfactory.options.baseURL "file://$HOME/api/v1"
 check "key is a file reference, not the key" jq_is "$F" .provider.tensorfactory.options.apiKey "{file:$CONF/tensorfactory/api_key}"
 check "user's own provider kept" jq_is "$F" .provider.ollama.options.baseURL http://localhost:11434/v1
@@ -22,8 +22,8 @@ check "uninstall: nothing of ours left" nothing_left
 
 # no config at all: the file goes away again
 new_home; F=$CONF/opencode/opencode.json
-tf opencode --model qwen/qwen3-8b
-check "--model wins" jq_is "$CONF/opencode/opencode.json" .model tensorfactory/qwen/qwen3-8b
+tf opencode --model qwen/qwen4-35b-a3b
+check "--model wins" jq_is "$CONF/opencode/opencode.json" .model tensorfactory/qwen/qwen4-35b-a3b
 tf opencode --uninstall
 check "fresh: file removed again" absent "$CONF/opencode/opencode.json"
 check "fresh: nothing of ours left" nothing_left
@@ -47,16 +47,16 @@ check "jsonc left untouched" same "$CONF/opencode/opencode.jsonc" "$HOME/orig"
 
 # the list marks which models call tools: a most-run model without tools is passed over
 new_home; F=$CONF/opencode/opencode.json
-jq '.items |= map(if .id == "openai/gpt-oss-20b" then .capabilities = {tools: false} elif .id == "qwen/qwen3-8b" then .capabilities = {tools: true} else . end)' \
+jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .capabilities = {tools: false} elif .id == "qwen/qwen4-35b-a3b" then .capabilities = {tools: true} else . end)' \
   "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf opencode
-check "tool-capable model preferred" jq_is "$F" .model tensorfactory/qwen/qwen3-8b
+check "tool-capable model preferred" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
 # an OpenAI-shaped list ({data: [...]}) works too
 new_home; F=$CONF/opencode/opencode.json
 jq '{data: [.items[] | select(.kind == "language")]}' "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf opencode
-check "OpenAI-shaped list" jq_is "$F" .model tensorfactory/qwen/qwen3-8b
+check "OpenAI-shaped list" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
 # a list with no chat model is refused, nothing written
 new_home; F=$CONF/opencode/opencode.json
@@ -69,7 +69,7 @@ check "no chat model: key not kept" nothing_left
 new_home; F=$CONF/opencode/opencode.json
 mkdir -p "$CONF/tensorfactory"; printf 'own-key' > "$CONF/tensorfactory/api_key"; chmod 644 "$CONF/tensorfactory/api_key"
 unset TENSORFACTORY_API_KEY
-tf opencode --model qwen/qwen3-8b
+tf opencode --model qwen/qwen4-35b-a3b
 check "user's key tightened" [ -n "$(find "$CONF/tensorfactory/api_key" -perm 600)" ]
 tf opencode --uninstall
 check "user's key kept" grep -q own-key "$CONF/tensorfactory/api_key"
