@@ -8,3 +8,5 @@ extension/README.md
 skills-lock.json
 extension/LICENSE
 *.tgz
+__pycache__/
+litellm/uv.lock
