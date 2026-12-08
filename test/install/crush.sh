@@ -15,7 +15,7 @@ run_rc "$R" > "$HOME/rc.out"
 check "crushrc runs in bash" bash -n "$R"
 check "provider added with the key from the file" grep -q -- "--api-key $KEY\$" "$HOME/rc.out"
 check "chat completions provider" grep -q -- '--type completions' "$HOME/rc.out"
-check "large model set" grep -q '^model large tensorfactory/openai/gpt-oss-20b$' "$HOME/rc.out"
+check "large model set" grep -q '^model large tensorfactory/deepseek/deepseek-v4.1-flash$' "$HOME/rc.out"
 check "user's lines kept" grep -q '^option set auto-update false$' "$R"
 check "key not written" sh -c "! grep -q '$KEY' '$R'"
 check "key never printed" no_key_in_output
@@ -33,7 +33,7 @@ tf crush
 check "legacy: no crushrc created" absent "$R"
 check "legacy: provider in JSON" jq_is "$J" .providers.tensorfactory.type openai-compat
 check "legacy: key by command" jq_is "$J" .providers.tensorfactory.api_key "\$(cat '$CONF/tensorfactory/api_key')"
-check "legacy: large model" jq_is "$J" .models.large.model openai/gpt-oss-20b
+check "legacy: large model" jq_is "$J" .models.large.model deepseek/deepseek-v4.1-flash
 check "legacy: user's options kept" jq_is "$J" .options.debug false
 tf crush --uninstall
 check "legacy: byte-identical" same "$J" "$FIX/crush/crush.json"

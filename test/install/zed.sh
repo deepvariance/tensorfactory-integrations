@@ -12,7 +12,7 @@ tf zed
 read_jsonc "$F" > "$HOME/z.json"
 check "result still parses" jq -e . "$HOME/z.json" > /dev/null
 check "provider url" jq_is "$HOME/z.json" .language_models.openai_compatible.tensorfactory.api_url "file://$HOME/api/v1"
-check "model listed" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].name' openai/gpt-oss-20b
+check "model listed" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].name' deepseek/deepseek-v4.1-flash
 check "agent default model" jq_is "$HOME/z.json" .agent.default_model.provider tensorfactory
 check "user's settings kept" jq_is "$HOME/z.json" .ui_font_size 16
 check "key not written to settings" sh -c "! grep -q '$KEY' '$F'"
@@ -67,7 +67,7 @@ check "markers out of order: file left as it is" same "$F" "$HOME/broken"
 
 # the model list gives the context size: Zed uses it
 new_home; F=$CONF/zed/settings.json
-jq '.items |= map(if .id == "openai/gpt-oss-20b" then .capabilities = {tools: true, context: 131072} else . end)' \
+jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .capabilities = {tools: true, context: 131072} else . end)' \
   "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf zed
 read_jsonc "$F" > "$HOME/z.json"
@@ -78,7 +78,7 @@ new_home; F=$CONF/zed/settings.json
 cp "$FIX/api/models-final.json" "$HOME/api/v1/models"
 tf zed
 read_jsonc "$F" > "$HOME/z.json"
-check "final shape: tool-capable model picked" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].name' qwen/qwen3-8b
+check "final shape: tool-capable model picked" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].name' qwen/qwen4-35b-a3b
 check "final shape: context_length used" jq_is "$HOME/z.json" '.language_models.openai_compatible.tensorfactory.available_models[0].max_tokens' 40960
 
 done_tests

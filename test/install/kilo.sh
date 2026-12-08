@@ -7,7 +7,7 @@ new_home
 mkdir -p "$CONF/kilo"; cp "$FIX/kilo/kilo.json" "$CONF/kilo/"
 F=$CONF/kilo/kilo.json
 tf kilo
-check "model set" jq_is "$F" .model tensorfactory/openai/gpt-oss-20b
+check "model set" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
 check "provider uses the openai-compatible package" jq_is "$F" .provider.tensorfactory.npm @ai-sdk/openai-compatible
 check "key is a file reference" jq_is "$F" .provider.tensorfactory.options.apiKey "{file:$CONF/tensorfactory/api_key}"
 check "user's setting kept" jq_is "$F" .autoupdate true
