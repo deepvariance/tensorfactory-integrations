@@ -8,8 +8,8 @@ Merge [openclaw.json5](openclaw.json5) into `~/.openclaw/openclaw.json` (JSON5; 
 active path). Merge the keys into your existing objects; do not replace the file. Then
 `export TENSORFACTORY_API_KEY=<your key>`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model id from `GET https://tensorfactory.ai/v1/models`, written as is
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model id from `GET https://api.tensorfactory.ai/v1/models`, written as is
 - `CONTEXT_TOKENS`: that model's `context_length`, as a plain number
 - `MAX_OUTPUT_TOKENS`: the answer cap you want, as a plain number. The model list gives no output limit. Without it
   OpenClaw uses 32768, or half the window when `contextWindow` is below 65,536.

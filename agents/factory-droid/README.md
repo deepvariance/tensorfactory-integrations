@@ -8,8 +8,8 @@ Add the entry in [settings.json](settings.json) to the `customModels` array in `
 `export TENSORFACTORY_API_KEY=<your key>`; Droid reads `${TENSORFACTORY_API_KEY}` from the environment. Pick the model
 under Custom Models in `/model`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model id from `GET https://tensorfactory.ai/v1/models`
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model id from `GET https://api.tensorfactory.ai/v1/models`
 - `MAX_OUTPUT_TOKENS`: the answer cap you want, as a plain number. The model list gives no output limit; the API writes
   up to 4,096 tokens when a call sends none.
 - `CONTEXT_TOKENS`: that model's `context_length` minus `MAX_OUTPUT_TOKENS`, as a plain number. Factory says to subtract

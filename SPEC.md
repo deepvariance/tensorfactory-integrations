@@ -33,7 +33,7 @@ Last updated: **2026-12-07**.
 
 | | |
 |---|---|
-| API | `https://tensorfactory.ai/v1` (override: `--base-url`, `TENSORFACTORY_BASE_URL`) |
+| API | `https://api.tensorfactory.ai/v1` (override: `--base-url`, `TENSORFACTORY_BASE_URL`) |
 | Key | the user's own, from the API keys page of the TensorFactory console (`TENSORFACTORY_API_KEY`, or typed in) |
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
@@ -115,7 +115,7 @@ and the CLI hands the key over again. CI publishes only once `TF_NPM_TRUSTED_PUB
 
 ## 4. API contract
 
-TensorFactory is an OpenAI-compatible API at `https://tensorfactory.ai/v1`. The base URL ends in
+TensorFactory is an OpenAI-compatible API at `https://api.tensorfactory.ai/v1`. The base URL ends in
 `/v1`; every path below is relative to it.
 
 ### 4.1 Endpoints

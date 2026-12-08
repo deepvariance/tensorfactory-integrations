@@ -22,7 +22,7 @@ Configs use three placeholders, explained in the [quickstart](quickstart/README.
 | [Hermes Agent](agents/hermes-agent/) | by hand | Untested |
 | [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) | by hand | Untested |
 | [Kilo Code (VS Code and CLI)](agents/kilo/) | one command | Verified |
-| [oh-my-pi (`omp`)](agents/oh-my-pi/) | by hand | Untested |
+| [oh-my-pi (`omp`)](agents/oh-my-pi/) | one command | Untested |
 | [Open Interpreter](agents/interpreter/) | one command | Verified |
 | [OpenClaw](agents/openclaw/) | by hand | Untested |
 | [OpenCode](agents/opencode/) | one command | Verified |

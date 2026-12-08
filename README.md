@@ -38,9 +38,12 @@ confirm, and every file it touches is backed up first. [All options](docs/instal
     <td align="center" width="120"><a href="agents/crush/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/crush.png" alt="" height="36"><br>Crush</a></td>
     <td align="center" width="120"><a href="docs/vscode.md"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/vscode.png" alt="" height="36"><br>VS Code</a></td>
   </tr>
+  <tr>
+    <td align="center" width="120"><a href="agents/oh-my-pi/">oh-my-pi</a></td>
+  </tr>
 </table>
 
-VS Code has its own setup: `npx @tensorfactory/vscode`. Guides for 10 more coding agents, 10 SDKs and 6 chat apps are in
+VS Code has its own setup: `npx @tensorfactory/vscode`. Guides for 9 more coding agents, 10 SDKs and 6 chat apps are in
 [GUIDES.md](GUIDES.md).
 
 ## Your API key
