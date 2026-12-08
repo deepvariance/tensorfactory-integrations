@@ -110,7 +110,7 @@ tty_open() {
 }
 raw_on() { if [ -n "$TTY_SAVED" ]; then stty -icanon -echo min 1 time 0 <&3 2>/dev/null || :; printf '\033[?25l' >&4; fi; }
 raw_off() { if [ -n "$TTY_SAVED" ]; then stty "$TTY_SAVED" <&3 2>/dev/null || :; printf '\033[?25h' >&4; fi; }
-tty_restore() { if [ -n "$TTY_OPEN" ]; then raw_off; fi; }
+tty_restore() { if [ -n "$TTY_OPEN" ]; then raw_off; if [ -t 3 ]; then stty echo <&3 2>/dev/null || :; fi; fi; }
 LIVE=''
 COLOR=''
 if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && [ -t 1 ]; then COLOR=1; fi
@@ -324,10 +324,12 @@ login() {
     "$TMP/login.json" > /dev/null 2>&1 || return 1
   code=$(jq -r .user_code "$TMP/login.json")
   url=$(jq -r '.verification_uri_complete // .verification_uri' "$TMP/login.json")
-  case $url in https://*|http://localhost[:/]*|http://127.0.0.1[:/]*) ;; *) return 1 ;; esac
+  # Open only TensorFactory's own sign-in page, or one on the API's host (a test server)
+  origin=$(printf '%s' "$BASE_URL" | sed -n 's|^\(https\{0,1\}://[^/]*\).*|\1|p')
+  case $url in https://tensorfactory.ai/*) ;; *) [ -n "$origin" ] && case $url in "$origin"/*) true ;; *) false ;; esac || return 1 ;; esac
   case $url$code in *[!A-Za-z0-9._~:/?\&=%+-]*) return 1 ;; esac
   wait_s=$(jq -r '.interval // 5 | floor' "$TMP/login.json"); wait_s=${TF_LOGIN_INTERVAL:-$wait_s}
-  left=$(jq -r '.expires_in // 600 | floor' "$TMP/login.json")
+  deadline=$(( $(date +%s) + $(jq -r '.expires_in // 600 | floor' "$TMP/login.json") ))
   jq '{device_code}' "$TMP/login.json" > "$TMP/token-req.json"
   say ''
   say "  Your code: $(bold "$code")"
@@ -341,13 +343,13 @@ login() {
 }
 # login_poll: ask every few seconds until the key comes back, the user says no, or the code expires
 login_poll() {
-  while [ "$left" -gt 0 ]; do
-    sleep "$wait_s"; left=$((left - wait_s - 1))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep "$wait_s"
     post_json cli/token "$TMP/token-req.json" "$TMP/token.json" > /dev/null
     if jq -e '(.api_key | type) == "string" and (.api_key | length) > 0' "$TMP/token.json" > /dev/null 2>&1; then
       key_ok_file; own_key; jq -j .api_key "$TMP/token.json" | save_key
       jq -r '"source=login", "key_id=\(.key_id // "")", "key_name=\(.key_name // "")"' "$TMP/token.json" > "$KEY_INFO"
-      printf 'when=%s\n' "$(date -u +%Y-%m-%d)" >> "$KEY_INFO"
+      printf 'when=%s\nsum=%s\n' "$(date -u +%Y-%m-%d)" "$(sum_of "$KEY_FILE")" >> "$KEY_INFO"
       rm -f "$TMP/token.json"
       say "  $(tick) Signed in. Saved a new key, \"$(sed -n 's/^key_name=//p' "$KEY_INFO")\", to $(tilde "$KEY_FILE")"
       LOGIN_RC=0; return 0
@@ -364,7 +366,9 @@ login_poll() {
 }
 # revoke_key: a key this script got from a browser sign-in is turned off on TensorFactory when it goes
 revoke_key() {
+  # only the key that sign-in saved: if the file now holds another key, it isn't ours to turn off
   [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO" && [ -s "$KEY_FILE" ] || return 0
+  [ "$(sed -n 's/^sum=//p' "$KEY_INFO")" = "$(sum_of "$KEY_FILE")" ] || return 0
   n=$(sed -n 's/^key_name=//p' "$KEY_INFO")
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth-revoke"
   s=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -A "$UA" -H "@$TMP/auth-revoke" "$BASE_URL/keys/self" 2>/dev/null) || s=000

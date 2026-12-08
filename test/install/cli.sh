@@ -134,6 +134,25 @@ check "no route: falls back to a pasted key" [ "$(cat "$CONF/tensorfactory/api_k
 check "no route: tool set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
 check "no route: pasted key never printed" not_in tf_pasted_key "$HOME/out" "$HOME/tty-out"
 
+# a sign-in page on another host is never opened: paste a key instead
+cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
+jq '.verification_uri = "https://sign-in.example/cli" | .verification_uri_complete = "https://sign-in.example/cli?code=WXYZ-2345"' \
+  "$API/cli-login.json" > "$HOME/api/v1/cli/login"
+cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
+keys '\n\n\ntf_pasted_key\n\ny'
+tf
+check "other host: browser not opened" absent "$HOME/opened"
+check "other host: falls back to a pasted key" [ "$(cat "$CONF/tensorfactory/api_key")" = tf_pasted_key ]
+
+# a key swapped in by hand after sign-in is never turned off by uninstall
+cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
+cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
+keys '\n\n\n\ny'
+tf
+printf 'tf_my_own_key' > "$CONF/tensorfactory/api_key"
+tf uninstall --yes
+check "swapped key: uninstall doesn't try to turn it off" not_in 'still active\|Turned off' "$HOME/out"
+
 # login needs a terminal
 cli_home
 check "login without a terminal fails" fails login
