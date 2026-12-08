@@ -573,17 +573,22 @@ install_goose() {
 # when none is set. Both are YAML, so our lines go in as a marked block; anything unusual is refused, not guessed at.
 OMP_DIR=${TF_OMP_DIR:-$HOME/.omp/agent}
 yml_of() { if [ -e "$1.yaml" ] && [ ! -e "$1.yml" ]; then echo "$1.yaml"; else echo "$1.yml"; fi; }
+# yml_plain <file>: no document markers and no quoted, anchored, tagged or merged top-level keys (a missing file is plain)
+yml_plain() { ! { [ -e "$1" ] && grep -Eq '^(---|[.][.][.])([[:space:]]|$)|^["'"'"'&*!?<]|^[^#[:space:]][^:]*:[[:space:]]*[&*!]' "$1"; }; }
+# yml_indent <file> <top-level key>: the indent of that key's first child line, or two spaces
+yml_indent() {
+  i=$(awk -v k="$2:" 'f && /^[[:space:]]+[^[:space:]#]/ { match($0, /^[[:space:]]+/); print substr($0, 1, RLENGTH); exit }
+    index($0, k) == 1 { f = 1; next } f && /^[^[:space:]#]/ { exit }' "$1" 2>/dev/null)  || i=''
+  printf '%s' "${i:-  }"
+}
 install_omp() {
   safe_path "$KEY_FILE"
   m=$(yml_of "$OMP_DIR/models")
   by_hand="Add TensorFactory by hand: see agents/oh-my-pi/README.md."
+  yml_plain "$m" || die "$m uses YAML I won't edit by line (document markers, anchors, tags or quoted keys). $by_hand"
   if has_key "$m" '^[[:space:]]+tensorfactory:'; then die "$m already has a tensorfactory provider. $by_hand"; fi
   if has_key "$m" '^providers:[[:space:]]*[^[:space:]#]'; then die "$m writes providers on one line, so I won't touch it. $by_hand"; fi
-  if has_key "$m" '^providers:'; then   # indent like the first provider under it (two spaces when there is none)
-    ind=$(awk 'f && /^[[:space:]]+[^[:space:]#]/ { match($0, /^[[:space:]]+/); print substr($0, 1, RLENGTH); exit }
-      /^providers:/ { f = 1; next } f && /^[^[:space:]#]/ { exit }' "$m")
-  fi
-  ind=${ind:-  }
+  ind=$(yml_indent "$m" providers)
   case $ind in *"	"*) die "$m is indented with tabs, so I won't touch it. $by_hand" ;; esac
   { printf '%stensorfactory:\n' "$ind"
     printf '%s  baseUrl: %s\n%s  api: openai-completions\n' "$ind" "$BASE_URL" "$ind"
@@ -597,11 +602,16 @@ install_omp() {
     { echo 'providers:'; cat "$TMP/omp"; } | append_block "$m"
   fi
   c=$(yml_of "$OMP_DIR/config")
-  if has_key "$c" '^modelRoles:[[:space:]]*[^[:space:]#]' || has_key "$c" '^[[:space:]]+default:'; then
-    OMP_HINT="oh-my-pi already has a default model; start it with: omp --model tensorfactory/$MODEL"
-  elif has_key "$c" '^modelRoles:'; then
-    printf '  default: tensorfactory/%s\n' "$MODEL" > "$TMP/ompc"
-    mark_insert "$c" "$TMP/ompc" '^modelRoles:' "  # $BEGIN_MARK" "  # $END_MARK"
+  OMP_HINT="oh-my-pi already has a default model; start it with: omp --model tensorfactory/$MODEL"
+  ind=$(yml_indent "$c" modelRoles)
+  if ! yml_plain "$c" || has_key "$c" '^modelRoles:[[:space:]]*[^[:space:]#]'; then return 0; fi
+  case $ind in *"	"*) return 0 ;; esac
+  if awk -v k="modelRoles:" -v d="${ind}default:" 'index($0, k) == 1 { f = 1; next } f && /^[^[:space:]#]/ { f = 0 }
+      f && index($0, d) == 1 { found = 1 } END { exit !found }' "$c" 2>/dev/null; then return 0; fi
+  OMP_HINT=''
+  if has_key "$c" '^modelRoles:'; then
+    printf '%sdefault: tensorfactory/%s\n' "$ind" "$MODEL" > "$TMP/ompc"
+    mark_insert "$c" "$TMP/ompc" '^modelRoles:' "$ind# $BEGIN_MARK" "$ind# $END_MARK"
   else
     printf 'modelRoles:\n  default: tensorfactory/%s\n' "$MODEL" | append_block "$c"
   fi

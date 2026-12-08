@@ -1,4 +1,4 @@
-- Not run yet against the live API. The installer's config ran with oh-my-pi 19.4.7 against a local stand-in API on 2026-12-08: it read the key from the key file, sent the chat model with tools, and picked the default model. The installer's file edits are tested in `test/install/omp.sh` (36 cases).
+- Not run yet against the live API. The installer's config ran with oh-my-pi 19.4.7 against a local stand-in API on 2026-12-08: it read the key from the key file, sent the chat model with tools, and picked the default model. The installer's file edits are tested in `test/install/omp.sh` (48 cases).
 - Official docs: https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md (checked 2026-12-07)
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 

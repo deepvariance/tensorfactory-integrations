@@ -79,4 +79,26 @@ fails omp
 check "own tensorfactory provider: refused" says "already has a tensorfactory provider"
 check "own tensorfactory provider: untouched" same "$M" "$HOME/m0"
 
+# modelRoles indented four spaces: our line matches it
+new_home; paths; mkdir -p "$D"; printf 'modelRoles:\n    smol: ollama/qwen-small\n' > "$C"
+tf omp
+check "four-space roles: valid YAML" [ "$(yv "$C" modelRoles smol)" = ollama/qwen-small ]
+check "four-space roles: default set" [ "$(yv "$C" modelRoles default)" = "tensorfactory/$(model)" ]
+# a default: under another key doesn't count as a default model
+new_home; paths; mkdir -p "$D"; printf 'retry:\n  default: 3\nmodelRoles:\n  smol: x/y\n' > "$C"
+tf omp
+check "other default: ours still set" [ "$(yv "$C" modelRoles default)" = "tensorfactory/$(model)" ]
+check "other default: theirs kept" [ "$(yv "$C" retry default)" = 3 ]
+# YAML it won't edit by line: models.yml stops setup; config.yml only skips the default
+for body in '"providers":\n  ollama:\n    api: x\n' '---\nproviders:\n  ollama:\n    api: x\n' 'base: &b\n  api: x\nproviders:\n  ollama: *b\n'; do
+  new_home; paths; mkdir -p "$D"; printf '%b' "$body" > "$M"; cp "$M" "$HOME/m0"
+  fails omp
+  check "unusual models.yml: refused" says "YAML I won't edit by line"
+  check "unusual models.yml: untouched" same "$M" "$HOME/m0"
+done
+new_home; paths; mkdir -p "$D"; printf 'theme: dark\n...\n' > "$C"; cp "$C" "$HOME/c0"
+tf omp
+check "unusual config.yml: untouched" same "$C" "$HOME/c0"
+check "unusual config.yml: hint instead" says 'omp --model tensorfactory/'
+
 done_tests
