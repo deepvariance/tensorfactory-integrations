@@ -1,0 +1,4 @@
+theme: dark
+modelRoles:
+  smol: ollama/qwen-small
+defaultThinkingLevel: medium
