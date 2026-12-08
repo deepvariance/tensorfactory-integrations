@@ -77,6 +77,59 @@ check "wizard: the picker flags a model without tool calls" grep -q 'gpt-oss-20b
 check "wizard: unticked tool left alone" absent "$CONF/$OC"
 check "wizard: ticked tool set up with the other model" grep -q 'tensorfactory/openai/gpt-oss-20b' "$CONF/crush/crushrc"
 
+# a ticked tool that isn't installed: its own installer runs only on y (a fake curl serves a fake installer)
+fake_installer() {  # $1 the tool, $2 part of its installer's URL: a fake curl serves a fake installer for that URL
+  cat > "$HOME/bin/curl" <<EOF
+#!/bin/sh
+case "\$*" in
+  *$2*)
+    : > "\$HOME/installer-ran"; out=''; prev=''
+    for a; do [ "\$prev" = -o ] && out=\$a; prev=\$a; done
+    script='printf "#!/bin/sh\\nexit 0\\n" > "\$HOME/bin/$1"; chmod +x "\$HOME/bin/$1"'
+    if [ -n "\$out" ]; then printf '%s\n' "\$script" > "\$out"; else printf '%s\n' "\$script"; fi
+    exit 0 ;;
+esac
+exec /usr/bin/curl "\$@"
+EOF
+  chmod +x "$HOME/bin/curl"
+}
+cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\nyy'
+tf
+check "install: shows the tool's own command" says 'curl -fsSL https://opencode.ai/v2/install | bash'
+check "install: the installer ran on y" [ -e "$HOME/installer-ran" ]
+check "install: the tool is there now" [ -x "$HOME/bin/opencode" ]
+check "install: says so" says 'Installed OpenCode'
+check "install: settings set up too" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny\n'
+tf
+check "install: Enter means no" absent "$HOME/installer-ran"
+check "install: skipped, settings still set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+cli_home; fake_installer opencode opencode.ai/v2/install
+tf opencode
+check "named tool: never installs" absent "$HOME/installer-ran"
+check "named tool: hints at its installer" says "OpenCode isn't installed on this computer. Its own installer: curl"
+cli_home; fake_tool codex; fake_installer opencode opencode.ai/v2/install
+tf --yes
+check "--yes: never installs" absent "$HOME/installer-ran"
+cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny'
+tf
+check "install: end of input means no" absent "$HOME/installer-ran"
+cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\n\n'; TF_PLAIN=1; export TF_PLAIN
+tf
+check "install: numbered mode, Enter means no" absent "$HOME/installer-ran"
+cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\ny\n'; TF_PLAIN=1; export TF_PLAIN
+tf
+check "install: numbered mode, y installs" [ -e "$HOME/installer-ran" ]
+unset TF_PLAIN
+cli_home; printf '#!/bin/sh\ncase "$*" in *opencode.ai/v2/install*) exit 22 ;; esac\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+keys ' \n\nyy'
+tf
+check "install: a failed download is not called installed" not_in 'Installed OpenCode' "$HOME/out"
+check "install: says the installer stopped" says "installer stopped"
+cli_home; keys ' jjjjjjjjjj \n\nyn'
+tf
+check "no method here: says where to look" says 'see agents/'
+
 # say no, or quit: nothing changes
 cli_home; fake_tool opencode; keys '\n\nn'
 tf
