@@ -782,6 +782,18 @@ install_cmd() {
     crush) if have brew; then echo 'brew install charmbracelet/tap/crush'; elif have npm; then echo 'npm install -g @charmland/crush'; fi ;;
   esac
 }
+# run_installer <command>: "curl ... <url> | sh|bash" downloads first, so a failed download fails (sh has no pipefail);
+# any other command (npm, brew) runs as written
+run_installer() {
+  case $1 in
+    curl\ *'|'\ sh|curl\ *'|'\ bash)
+      u=''; for w in ${1%%|*}; do case $w in https://*) u=$w ;; esac; done
+      [ -n "$u" ] || return 1
+      curl -fsSL -A "$UA" "$u" -o "$TMP/installer" || return 1
+      "${1##*| }" "$TMP/installer" ;;
+    *) sh -c "$1" ;;
+  esac
+}
 # offer_install <tool>: show the tool's own installer and run it on a clear yes. Its settings are set up either way.
 offer_install() {
   c=$(install_cmd "$1") || c=''
@@ -790,7 +802,7 @@ offer_install() {
   say "  $n isn't installed. Its own installer runs:"
   say "    $(bold "$c")"
   if ! ask_no "  Install $n now?"; then say "  $(dim "Skipped. Install it later with the command above.")"; return 0; fi
-  set +e; sh -c "$c" < /dev/null; rc=$?; set -e
+  set +e; run_installer "$c" < /dev/null; rc=$?; set -e
   if [ "$rc" -eq 0 ]; then say "  $(tick) Installed $n"
   else say "  $(cross) $n's installer stopped (exit $rc). Its settings are set up anyway; run the command above to try again."; fi
 }

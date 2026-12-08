@@ -78,9 +78,19 @@ check "wizard: unticked tool left alone" absent "$CONF/$OC"
 check "wizard: ticked tool set up with the other model" grep -q 'tensorfactory/openai/gpt-oss-20b' "$CONF/crush/crushrc"
 
 # a ticked tool that isn't installed: its own installer runs only on y (a fake curl serves a fake installer)
-fake_installer() {  # $1 the tool; the fake installer's URL part is $2
-  # shellcheck disable=SC2016  # the fake curl's script, expanded when it runs
-  printf '#!/bin/sh\ncase "$*" in *%s*) printf "#!/bin/sh\\\\nprintf \\"#!/bin/sh\\\\\\\\nexit 0\\\\\\\\n\\" > \\"\\$HOME/bin/%s\\"; chmod +x \\"\\$HOME/bin/%s\\"\\\\n"; : > "$HOME/installer-ran"; exit 0 ;; esac\nexec /usr/bin/curl "$@"\n' "$2" "$1" "$1" > "$HOME/bin/curl"
+fake_installer() {  # $1 the tool, $2 part of its installer's URL: a fake curl serves a fake installer for that URL
+  cat > "$HOME/bin/curl" <<EOF
+#!/bin/sh
+case "\$*" in
+  *$2*)
+    : > "\$HOME/installer-ran"; out=''; prev=''
+    for a; do [ "\$prev" = -o ] && out=\$a; prev=\$a; done
+    script='printf "#!/bin/sh\\nexit 0\\n" > "\$HOME/bin/$1"; chmod +x "\$HOME/bin/$1"'
+    if [ -n "\$out" ]; then printf '%s\n' "\$script" > "\$out"; else printf '%s\n' "\$script"; fi
+    exit 0 ;;
+esac
+exec /usr/bin/curl "\$@"
+EOF
   chmod +x "$HOME/bin/curl"
 }
 cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\nyy'
@@ -101,6 +111,21 @@ check "named tool: hints at its installer" says "OpenCode isn't installed on thi
 cli_home; fake_tool codex; fake_installer opencode opencode.ai/v2/install
 tf --yes
 check "--yes: never installs" absent "$HOME/installer-ran"
+cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny'
+tf
+check "install: end of input means no" absent "$HOME/installer-ran"
+cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\n\n'; TF_PLAIN=1; export TF_PLAIN
+tf
+check "install: numbered mode, Enter means no" absent "$HOME/installer-ran"
+cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\ny\n'; TF_PLAIN=1; export TF_PLAIN
+tf
+check "install: numbered mode, y installs" [ -e "$HOME/installer-ran" ]
+unset TF_PLAIN
+cli_home; printf '#!/bin/sh\ncase "$*" in *opencode.ai/v2/install*) exit 22 ;; esac\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+keys ' \n\nyy'
+tf
+check "install: a failed download is not called installed" not_in 'Installed OpenCode' "$HOME/out"
+check "install: says the installer stopped" says "installer stopped"
 cli_home; keys ' jjjjjjjjjj \n\nyn'
 tf
 check "no method here: says where to look" says 'see agents/'
