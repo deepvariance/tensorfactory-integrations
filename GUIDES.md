@@ -1,34 +1,54 @@
 # Guides
 
-Every guide gives the setup first and its test record at the bottom. **Verified** means a recorded run on
-2026-12-07 made a file through the tool with the config `install.sh` writes; **Untested** means no run is on record yet.
-Configs use three placeholders, explained in the [quickstart](quickstart/README.md).
+Every guide gives the setup first and its test record at the bottom. Configs use three placeholders, explained in the
+[quickstart](quickstart/README.md). Every SDK and chat app below is untested so far.
+
+## What Verified means
+
+A recorded run on 2026-12-07 used the config `install.sh` writes and had the tool make a file through its own file tool,
+on two models (`deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`). That shows the tool reaches TensorFactory and
+that one tool call works. It does not yet cover streaming, long contexts or multi-step tasks. **Untested** means no run
+is on record.
+
+**AntSeed only** means the guide reaches TensorFactory through [AntSeed](quickstart/antseed.md), a network you join by
+running its buyer on your machine, instead of with a TensorFactory API key. Those tools speak only Anthropic's API, and
+TensorFactory did not serve that API when these guides were written.
 
 ## Coding agents
 
-| Tool | Setup | Status |
-|---|---|---|
-| [Aider](agents/aider/) | one command | Verified |
-| [Claude Code (AntSeed only)](agents/claude-code/) | by hand | Untested |
-| [Cline (VS Code and CLI)](agents/cline/) | one command | Verified |
-| [Codex CLI](agents/codex/) | one command | Untested |
-| [Continue](agents/continue/) | by hand | Untested |
-| [Copilot in VS Code (by hand)](agents/copilot-vscode/) | by hand | Untested |
-| [GitHub Copilot CLI](agents/copilot-cli/) | by hand | Untested |
-| [Crush](agents/crush/) | one command | Verified |
-| [Cursor](agents/cursor/) | by hand | Untested |
-| [Factory Droid](agents/factory-droid/) | one command | Untested |
-| [Goose](agents/goose/) | one command | Verified |
-| [Hermes Agent](agents/hermes-agent/) | one command | Untested |
-| [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) | by hand | Untested |
-| [Kilo Code (VS Code and CLI)](agents/kilo/) | one command | Verified |
-| [oh-my-pi (`omp`)](agents/oh-my-pi/) | one command | Untested |
-| [Open Interpreter](agents/interpreter/) | one command | Verified |
-| [OpenClaw](agents/openclaw/) | one command | Untested |
-| [OpenCode](agents/opencode/) | one command | Verified |
-| [Pi](agents/pi/) | one command | Verified |
-| [Qwen Code](agents/qwen/) | one command | Verified |
-| [Zed](agents/zed/) | one command | Untested |
+Verified: each has a recorded run, and `install.sh` sets each one up.
+
+| Tool | Setup |
+|---|---|
+| [Aider](agents/aider/) | one command |
+| [Cline (VS Code and CLI)](agents/cline/) | one command |
+| [Crush](agents/crush/) | one command |
+| [Goose](agents/goose/) | one command |
+| [Kilo Code (VS Code and CLI)](agents/kilo/) | one command |
+| [Open Interpreter](agents/interpreter/) | one command |
+| [OpenCode](agents/opencode/) | one command |
+| [Pi](agents/pi/) | one command |
+| [Qwen Code](agents/qwen/) | one command |
+
+<details>
+<summary>Untested: 12 more coding agents (Codex CLI and Zed are set up by <code>install.sh</code>; the rest by hand)</summary>
+
+| Tool | Setup |
+|---|---|
+| [Claude Code (AntSeed only)](agents/claude-code/) | by hand |
+| [Codex CLI](agents/codex/) | one command |
+| [Continue](agents/continue/) | by hand |
+| [Copilot in VS Code (by hand)](agents/copilot-vscode/) | by hand |
+| [GitHub Copilot CLI](agents/copilot-cli/) | by hand |
+| [Cursor](agents/cursor/) | by hand |
+| [Factory Droid](agents/factory-droid/) | by hand |
+| [Hermes Agent](agents/hermes-agent/) | by hand |
+| [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) | by hand |
+| [oh-my-pi (`omp`)](agents/oh-my-pi/) | by hand |
+| [OpenClaw](agents/openclaw/) | by hand |
+| [Zed](agents/zed/) | one command |
+
+</details>
 
 ## SDKs
 
