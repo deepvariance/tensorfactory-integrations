@@ -6,8 +6,8 @@
 
 This adds TensorFactory models to VS Code's chat through its Custom Endpoint provider, by hand.
 
-Values: `BASE_URL` is `https://tensorfactory.ai/v1`, `MODEL` is a chat model id from
-https://tensorfactory.ai/v1/models, `CONTEXT_TOKENS` is its `context_length`. The list gives no output limit; pick
+Values: `BASE_URL` is `https://api.tensorfactory.ai/v1`, `MODEL` is a chat model id from
+https://api.tensorfactory.ai/v1/models, `CONTEXT_TOKENS` is its `context_length`. The list gives no output limit; pick
 `MAX_OUTPUT_TOKENS` yourself (a call that sends none may write up to 4,096 tokens).
 
 1. Run **Chat: Manage Language Models**, select **Add Models**, then **Custom Endpoint**.

@@ -8,8 +8,8 @@ There is no config file: AI Assistant takes these values in its settings.
 
 1. Open **Settings | Tools | AI Assistant | Providers & API keys**. Under Third-party AI providers, select the
    OpenAI-compatible provider.
-2. URL: `https://tensorfactory.ai/v1`. API key: your `tf_...` key.
-3. Turn on **Tool calling** (every chat model in https://tensorfactory.ai/v1/models reports `tools: true`).
+2. URL: `https://api.tensorfactory.ai/v1`. API key: your `tf_...` key.
+3. Turn on **Tool calling** (every chat model in https://api.tensorfactory.ai/v1/models reports `tools: true`).
 4. Click **Test Connection**, then **Apply**.
 5. Open AI Chat and pick a model: the provider's models show in their own section of the model selector.
 

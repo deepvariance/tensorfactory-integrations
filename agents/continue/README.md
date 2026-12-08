@@ -11,9 +11,9 @@ Continue calls TensorFactory's Chat Completions API through its `openai` provide
 Open Continue's `config.yaml` from Continue's settings and add the `models` entry from [config.yaml](config.yaml),
 or use the whole file if you have no config yet. Replace the placeholders:
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
 - `API_KEY`: your key (`tf_...`), from API keys in the TensorFactory console
-- `MODEL`: a chat model id from `GET https://tensorfactory.ai/v1/models`
+- `MODEL`: a chat model id from `GET https://api.tensorfactory.ai/v1/models`
 - `CONTEXT_TOKENS`: that model's `context_length` in the same list
 - `MAX_OUTPUT_TOKENS`: the longest reply you want. A request without `max_tokens` gets up to 4,096 tokens.
 

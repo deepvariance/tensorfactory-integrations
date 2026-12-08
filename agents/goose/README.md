@@ -35,9 +35,9 @@ Not run yet as a hand-made file. [tensorfactory.json](tensorfactory.json) has th
 2. Export your key: `export TENSORFACTORY_API_KEY=API_KEY`.
 3. Pick it in `goose configure`, or set `GOOSE_PROVIDER: tensorfactory` and `GOOSE_MODEL: "MODEL"` in `~/.config/goose/config.yaml`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1` (the file adds `/chat/completions`: the example in Goose's docs gives the full URL)
+- `BASE_URL`: `https://api.tensorfactory.ai/v1` (the file adds `/chat/completions`: the example in Goose's docs gives the full URL)
 - `API_KEY`: your TensorFactory API key (`tf_...`)
-- `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
+- `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
 - `CONTEXT_TOKENS`: that model's `context_length` in the same list
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).

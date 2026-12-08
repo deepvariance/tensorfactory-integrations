@@ -27,7 +27,7 @@ TensorFactory seller.
    wants. The proxy listens on localhost only and needs no real key, so put any dummy value in `API_KEY`.
 
 4. Type the model id. The proxy's model list shows the whole network, not our peer, so do not pick from it. AntSeed
-   ids are the seller's own and differ from the ids in `GET https://tensorfactory.ai/v1/models`. The free model, from our notes
+   ids are the seller's own and differ from the ids in `GET https://api.tensorfactory.ai/v1/models`. The free model, from our notes
    dated 2026-12-07, is `gemma-4-26b-a4b-it`.
 
 5. For paid models, deposit USDC:

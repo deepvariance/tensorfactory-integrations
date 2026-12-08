@@ -1,10 +1,10 @@
 # Models
 
-The chat models the TensorFactory API lists, read from `GET https://tensorfactory.ai/v1/models` on 2026-12-07.
+The chat models the TensorFactory API lists, read from `GET https://api.tensorfactory.ai/v1/models` on 2026-12-07.
 Guides take model ids and context sizes from this table. The list changes, so check it before you rely on a row:
 
 ```sh
-curl -s https://tensorfactory.ai/v1/models
+curl -s https://api.tensorfactory.ai/v1/models
 ```
 
 The list held 22 models on that date. The table shows its chat models (the ones with a `context_length`), less three

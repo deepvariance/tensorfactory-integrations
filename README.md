@@ -22,9 +22,9 @@ Every config here uses the same placeholders. Replace them with your own values.
 
 | Placeholder | Value |
 |---|---|
-| `BASE_URL` | `https://tensorfactory.ai/v1` |
+| `BASE_URL` | `https://api.tensorfactory.ai/v1` |
 | `API_KEY` | your key (`tf_...`), from API keys in the TensorFactory console |
-| `MODEL` | a chat model id from `GET https://tensorfactory.ai/v1/models` (no key needed) |
+| `MODEL` | a chat model id from `GET https://api.tensorfactory.ai/v1/models` (no key needed) |
 
 Some tools also take `CONTEXT_TOKENS` (the model's `context_length` in that list) and `MAX_OUTPUT_TOKENS`. The
 [quickstart](quickstart/README.md) has a curl test, the API's limits and billing; [models](models/README.md) lists the
@@ -103,7 +103,7 @@ npx @tensorfactory/vscode --health   # is TensorFactory up?
 
 | | |
 |---|---|
-| `--base-url <url>` | Use a different API base (default `https://tensorfactory.ai/v1`), or set `TENSORFACTORY_BASE_URL` |
+| `--base-url <url>` | Use a different API base (default `https://api.tensorfactory.ai/v1`), or set `TENSORFACTORY_BASE_URL` |
 | `--yes` | Don't ask anything (needs `TENSORFACTORY_API_KEY`) |
 | `--health` | Check the API and exit |
 
