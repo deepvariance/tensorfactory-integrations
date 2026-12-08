@@ -14,7 +14,7 @@ Call the API from Python:
 from tensorfactory import TensorFactory
 
 tf = TensorFactory()  # TENSORFACTORY_API_KEY, or the key the setup saved
-print(tf.ask("qwen/qwen3-8b", "Say hi in five words."))
+print(tf.ask("qwen/qwen4-35b-a3b", "Say hi in five words."))
 ```
 
 `tf.models()` lists the models, and `tf.chat(model, messages, **params)` returns the full response.
