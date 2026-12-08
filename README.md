@@ -15,7 +15,7 @@ endpoint. This repo connects that endpoint to the tools you already use.</p>
 
 > **Beta.** Models and availability may change. Not for production use.
 
-<!-- hero: a real recording of install.sh goes here -->
+<!-- hero: a real recording of install.sh goes here; record it with assets/demo.tape and a demo key -->
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh
@@ -25,10 +25,13 @@ It finds your coding tools, signs you in, and sets each one up with a TensorFact
 confirm, and every file it touches is backed up first. [All options](docs/install.md)
 
 It edits your tools' config files and saves a key file, so read it before you run it: [install.sh](install.sh). Or
-download it, read it, then run it:
+take a pinned copy from a [release](https://github.com/deepvariance/tensorfactory-integrations/releases), check it,
+read it, then run it:
 
 ```sh
-curl -fsSLo install.sh https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh
+curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.0/install.sh
+curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.0/SHA256SUMS
+shasum -a 256 -c SHA256SUMS   # on Linux: sha256sum -c SHA256SUMS
 less install.sh
 sh install.sh
 ```
@@ -71,5 +74,6 @@ put every file back the way it was.
 
 ## Help
 
-[Report a bug or ask a question](https://github.com/deepvariance/tensorfactory-integrations/issues), read the
-[TensorFactory docs](https://tensorfactory.ai/docs), or [contribute](CONTRIBUTING.md). MIT licensed.
+[Report a bug or ask a question](https://github.com/deepvariance/tensorfactory-integrations/issues),
+[report a security issue privately](SECURITY.md), read the [TensorFactory docs](https://tensorfactory.ai/docs), or
+[contribute](CONTRIBUTING.md). MIT licensed.
