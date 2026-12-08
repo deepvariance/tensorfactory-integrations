@@ -8,7 +8,7 @@ Open WebUI sends chat requests from its own server, so a Docker install can reac
 1. Open Settings > Connections (admin section) and click Add Connection under the OpenAI API connections.
 2. URL: `BASE_URL` (`https://tensorfactory.ai/v1`). API Key: `API_KEY` (`tf_...`).
 3. Under Model IDs, type `MODEL` (a chat model id from `https://tensorfactory.ai/v1/models`, for example
-   `qwen/qwen3-8b`) and click +.
+   `qwen/qwen4-35b-a3b`) and click +.
 4. Click Verify Connection, then Save. Saving alone does not test the connection.
 5. Pick the model in the chat's model selector.
 

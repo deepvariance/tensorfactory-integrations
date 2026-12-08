@@ -9,12 +9,12 @@ new_home; seed
 tf cline
 P=$D/settings/providers.json
 check "provider is openai-compatible" jq_is "$P" '.providers["openai-compatible"].settings.baseUrl' "file://$HOME/api/v1"
-check "model set" jq_is "$P" '.providers["openai-compatible"].settings.model' openai/gpt-oss-20b
+check "model set" jq_is "$P" '.providers["openai-compatible"].settings.model' deepseek/deepseek-v4.1-flash
 check "key stored for Cline" jq_is "$P" '.providers["openai-compatible"].settings.apiKey' "$KEY"
 check "chosen provider switched" jq_is "$P" .lastUsedProvider openai-compatible
 check "user's provider kept" jq_is "$P" .providers.anthropic.settings.apiKey user-own-key
 check "extension act mode switched" jq_is "$D/globalState.json" .actModeApiProvider openai
-check "extension plan model set" jq_is "$D/globalState.json" .planModeOpenAiModelId openai/gpt-oss-20b
+check "extension plan model set" jq_is "$D/globalState.json" .planModeOpenAiModelId deepseek/deepseek-v4.1-flash
 check "extension key set" jq_is "$D/secrets.json" .openAiApiKey "$KEY"
 check "extension's other state kept" jq_is "$D/globalState.json" .welcomeViewCompleted true
 check "key never printed" no_key_in_output

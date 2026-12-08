@@ -12,7 +12,7 @@ model form, so there is no config file here.
    | Field | Value |
    |---|---|
    | Name | `TensorFactory MODEL`, or any name you will recognize |
-   | Model ID | `MODEL`, a chat model id from `https://tensorfactory.ai/v1/models` (for example `qwen/qwen3-8b`) |
+   | Model ID | `MODEL`, a chat model id from `https://tensorfactory.ai/v1/models` (for example `qwen/qwen4-35b-a3b`) |
    | Context Length | `CONTEXT_TOKENS`, the model's `context_length` in that list |
 
 3. On the Authentication tab:

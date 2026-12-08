@@ -11,10 +11,10 @@ tf pi
 check "provider speaks chat completions" jq_is "$M" .providers.tensorfactory.api openai-completions
 check "key read by a command, not stored" jq_is "$M" .providers.tensorfactory.apiKey "!cat '$CONF/tensorfactory/api_key'"
 check "the command gives the key" [ "$(sh -c "$(jq -r '.providers.tensorfactory.apiKey | ltrimstr("!")' "$M")")" = "$KEY" ]
-check "model and context" jq_is "$M" '.providers.tensorfactory.models[0] | "\(.id) \(.contextWindow)"' "openai/gpt-oss-20b 32768"
+check "model and context" jq_is "$M" '.providers.tensorfactory.models[0] | "\(.id) \(.contextWindow)"' "deepseek/deepseek-v4.1-flash 32768"
 check "user's provider kept" jq_is "$M" .providers.ollama.apiKey ollama
 check "default provider" jq_is "$S" .defaultProvider tensorfactory
-check "default model" jq_is "$S" .defaultModel openai/gpt-oss-20b
+check "default model" jq_is "$S" .defaultModel deepseek/deepseek-v4.1-flash
 check "user's theme kept" jq_is "$S" .theme dark
 check "key never printed" no_key_in_output
 before=$(snapshot "$M" "$S")

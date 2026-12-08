@@ -8,13 +8,13 @@ seed() { cp "$FIX/aider/aider.conf.yml" "$C"; cp "$FIX/aider/model.metadata.json
 
 new_home; paths; seed
 tf aider
-check "model with the openai/ prefix" grep -q '^model: openai/openai/gpt-oss-20b$' "$C"
+check "model with the openai/ prefix" grep -q '^model: openai/deepseek/deepseek-v4.1-flash$' "$C"
 check "base URL set" grep -q "^openai-api-base: file://$HOME/api/v1\$" "$C"
 check "env-file points at our key file" grep -q "^env-file: $E\$" "$C"
 check "user's settings kept" grep -q '^dark-mode: true$' "$C"
 check "env file holds the key" grep -q "^OPENAI_API_KEY=$KEY\$" "$E"
 check "env file is private" [ -n "$(find "$E" -perm 600)" ]
-check "context in the metadata" jq_is "$M" '.["openai/openai/gpt-oss-20b"].max_input_tokens' 32768
+check "context in the metadata" jq_is "$M" '.["openai/deepseek/deepseek-v4.1-flash"].max_input_tokens' 32768
 check "user's metadata kept" jq_is "$M" '.["openai/other"].max_input_tokens' 1000
 check "key not in the config" sh -c "! grep -q '$KEY' '$C'"
 check "key never printed" no_key_in_output
@@ -29,10 +29,10 @@ check "uninstall: nothing of ours left" nothing_left
 
 # prices from the model list go into the metadata
 new_home; paths
-jq '.items |= map(if .id == "openai/gpt-oss-20b" then .price_per_million_tokens_usd = {input: 0.05, output: 0.25} else . end)' \
+jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .price_per_million_tokens_usd = {input: 0.05, output: 0.25} else . end)' \
   "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf aider
-check "price per token from the list" jq_is "$M" '.["openai/openai/gpt-oss-20b"].output_cost_per_token == 2.5e-07' true
+check "price per token from the list" jq_is "$M" '.["openai/deepseek/deepseek-v4.1-flash"].output_cost_per_token == 2.5e-07' true
 tf aider --uninstall
 check "fresh: config removed again" absent "$C"
 check "fresh: metadata removed again" absent "$M"
@@ -50,7 +50,7 @@ tf aider
 jq '.["openai/mine"] = {mode: "chat"}' "$M" > "$HOME/x" && cat "$HOME/x" > "$M"
 tf aider --uninstall
 check "edited: their entry kept" jq_is "$M" '.["openai/mine"].mode' chat
-check "edited: our entry gone" jq_is "$M" '.["openai/openai/gpt-oss-20b"] // "gone"' gone
+check "edited: our entry gone" jq_is "$M" '.["openai/deepseek/deepseek-v4.1-flash"] // "gone"' gone
 check "edited: config restored" same "$C" "$FIX/aider/aider.conf.yml"
 
 # a key path with a # in it is refused: YAML would read it as a comment

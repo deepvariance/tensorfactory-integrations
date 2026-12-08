@@ -8,12 +8,12 @@ seed() { mkdir -p "$HOME/.qwen"; cp "$FIX/qwen/settings.json" "$S"; }
 
 new_home; paths; seed
 tf qwen
-check "our model first" jq_is "$S" '.modelProviders.openai[0].id' openai/gpt-oss-20b
+check "our model first" jq_is "$S" '.modelProviders.openai[0].id' deepseek/deepseek-v4.1-flash
 check "key named, not stored" jq_is "$S" '.modelProviders.openai[0].envKey' TENSORFACTORY_API_KEY
 check "base URL" jq_is "$S" '.modelProviders.openai[0].baseUrl' "file://$HOME/api/v1"
 check "user's model kept" jq_is "$S" '.modelProviders.openai[1].id' gpt-5
 check "auth type openai" jq_is "$S" .security.auth.selectedType openai
-check "default model" jq_is "$S" .model.name openai/gpt-oss-20b
+check "default model" jq_is "$S" .model.name deepseek/deepseek-v4.1-flash
 check "user's theme kept" jq_is "$S" .ui.theme GitHub
 check "key not written" sh -c "! grep -q '$KEY' '$S'"
 check "key never printed" no_key_in_output
