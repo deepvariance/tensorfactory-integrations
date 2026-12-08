@@ -32,6 +32,12 @@ model_list:
       api_key: API_KEY
 ```
 
+## Images
+
+LiteLLM's `image_generation` and `image_edit` go through a small provider module in this repository,
+[`litellm/`](../../litellm/): `pip install` it, call `tensorfactory_litellm.register()`, then use models as
+`tensorfactory/qwen-image/text-to-image` and `tensorfactory/qwen-image/edit`. Its README has the proxy setup.
+
 ## Status
 
 Not run yet

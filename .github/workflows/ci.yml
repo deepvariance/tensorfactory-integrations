@@ -67,6 +67,19 @@ jobs:
           uvx --from packages/python/dist/tensorfactory-0.1.0-py3-none-any.whl tensorfactory status | grep -q 'Set it up with: tensorfactory'
           npm exec -y --package="$PWD/packages/npm/dist/tensorfactory-0.1.0.tgz" -- tensorfactory status | grep -q 'Set it up with: npx tensorfactory'
 
+  litellm:
+    # The LiteLLM image provider (litellm/): offline tests against a stand-in API, on the LiteLLM tested and the newest.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        litellm: ["==1.112.3", ""]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Offline tests
+        working-directory: litellm
+        run: uv run --python 3.12 --with "litellm${{ matrix.litellm }}" --extra test pytest -q -W ignore::UserWarning
   package:
     runs-on: ubuntu-latest
     steps:

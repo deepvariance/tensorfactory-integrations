@@ -1,0 +1,29 @@
+[project]
+name = "tensorfactory-litellm"
+version = "0.1.0"
+description = "TensorFactory images in LiteLLM: image_generation and image_edit through the tensorfactory/ provider"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["litellm>=1.112", "httpx>=0.27"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.urls]
+Homepage = "https://github.com/deepvariance/tensorfactory-integrations"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tensorfactory_litellm"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
