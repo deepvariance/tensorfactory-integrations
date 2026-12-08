@@ -160,6 +160,20 @@ ask_yes() {
   case $a in ''|y|Y|yes) return 0 ;; *) return 1 ;; esac
 }
 
+# ask_no <question>: true only on y (Enter means no)
+ask_no() {
+  tty_open
+  ask_out "$1 [y/N] "
+  if [ -n "$KEYS" ]; then
+    raw_on; a=$(key); raw_off
+    case $a in y|Y) ask_out "yes
+"; return 0 ;; *) ask_out "no
+"; return 1 ;; esac
+  fi
+  IFS= read -r a <&3 || a=n
+  case $a in y|Y|yes) return 0 ;; *) return 1 ;; esac
+}
+
 # ---------- menus ----------
 # Items are M_LABEL_<n>, M_NOTE_<n>, M_ON_<n> (ticked), M_LOCK_<n> (shown, can't be ticked), n = 1..M_N.
 # menu <multi|single> <title>: sets PICKS to the chosen numbers (multi) or the one number (single); false on quit.
@@ -750,6 +764,37 @@ found() {
     *) return 1 ;;
   esac
 }
+# install_cmd <tool>: the tool's own install command, from its official docs (read 2026-12-08), for what this computer
+# has; nothing when it needs something missing. The sources are in docs/installers.md. Only run on a yes, never with --yes.
+install_cmd() {
+  case $1 in
+    opencode) have bash && echo 'curl -fsSL https://opencode.ai/v2/install | bash' ;;
+    cline) have npm && echo 'npm i -g cline' ;;
+    kilo) have bash && echo 'curl -fsSL https://kilo.ai/cli/install | bash' ;;
+    zed) echo 'curl -f https://zed.dev/install.sh | sh' ;;
+    goose) have bash && echo 'curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash' ;;
+    aider) echo 'curl -LsSf https://aider.chat/install.sh | sh' ;;
+    pi) echo 'curl -fsSL https://pi.dev/install.sh | sh' ;;
+    interpreter) echo 'curl -fsSL https://www.openinterpreter.com/install | sh' ;;
+    codex) echo 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' ;;
+    qwen) if have npm; then echo 'npm install -g @qwen-code/qwen-code@latest'
+          elif have bash; then echo 'curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash'; fi ;;
+    crush) if have brew; then echo 'brew install charmbracelet/tap/crush'; elif have npm; then echo 'npm install -g @charmland/crush'; fi ;;
+  esac
+}
+# offer_install <tool>: show the tool's own installer and run it on a clear yes. Its settings are set up either way.
+offer_install() {
+  c=$(install_cmd "$1") || c=''
+  n=$(name_of "$1")
+  if [ -z "$c" ]; then say "  $(dim "$n isn't installed, and I can't install it here: see agents/$1/ for how.")"; return 0; fi
+  say "  $n isn't installed. Its own installer runs:"
+  say "    $(bold "$c")"
+  if ! ask_no "  Install $n now?"; then say "  $(dim "Skipped. Install it later with the command above.")"; return 0; fi
+  set +e; sh -c "$c" < /dev/null; rc=$?; set -e
+  if [ "$rc" -eq 0 ]; then say "  $(tick) Installed $n"
+  else say "  $(cross) $n's installer stopped (exit $rc). Its settings are set up anyway; run the command above to try again."; fi
+}
+
 found_not_set_up() { for t in $TOOLS; do if ! set_up "$t" && found "$t" > /dev/null; then printf '%s ' "$t"; fi; done; }
 
 # ---------- one tool ----------
@@ -942,6 +987,7 @@ wizard() {
   say ''
   ask_yes "Set up $names with $MODEL?" || { say "Stopped. Nothing changed."; return 0; }
   say ''
+  for t in $CHOSEN; do if ! found "$t" > /dev/null; then offer_install "$t"; fi; done
   ok_n=0 fail_n=0
   for t in $CHOSEN; do
     try_tool "$t" > "$TMP/log" 2>&1
@@ -1016,5 +1062,11 @@ get_key
 pick_model
 safe "the model id" "$MODEL"
 fails=0
-for t in $TOOL_LIST; do try_tool "$t"; [ "$RC" -eq 0 ] || fails=$((fails + 1)); done
+for t in $TOOL_LIST; do
+  here=''; if found "$t" > /dev/null; then here=1; fi   # before setup: setup makes the config folder
+  try_tool "$t"; [ "$RC" -eq 0 ] || fails=$((fails + 1))
+  if [ "$RC" -eq 0 ] && [ -z "$here" ] && c=$(install_cmd "$t"); then
+    say "$(name_of "$t") isn't installed on this computer. Its own installer: $c"
+  fi
+done
 [ "$fails" -eq 0 ] || exit 1

@@ -77,6 +77,34 @@ check "wizard: the picker flags a model without tool calls" grep -q 'gpt-oss-20b
 check "wizard: unticked tool left alone" absent "$CONF/$OC"
 check "wizard: ticked tool set up with the other model" grep -q 'tensorfactory/openai/gpt-oss-20b' "$CONF/crush/crushrc"
 
+# a ticked tool that isn't installed: its own installer runs only on y (a fake curl serves a fake installer)
+fake_installer() {  # $1 the tool; the fake installer's URL part is $2
+  # shellcheck disable=SC2016  # the fake curl's script, expanded when it runs
+  printf '#!/bin/sh\ncase "$*" in *%s*) printf "#!/bin/sh\\\\nprintf \\"#!/bin/sh\\\\\\\\nexit 0\\\\\\\\n\\" > \\"\\$HOME/bin/%s\\"; chmod +x \\"\\$HOME/bin/%s\\"\\\\n"; : > "$HOME/installer-ran"; exit 0 ;; esac\nexec /usr/bin/curl "$@"\n' "$2" "$1" "$1" > "$HOME/bin/curl"
+  chmod +x "$HOME/bin/curl"
+}
+cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\nyy'
+tf
+check "install: shows the tool's own command" says 'curl -fsSL https://opencode.ai/v2/install | bash'
+check "install: the installer ran on y" [ -e "$HOME/installer-ran" ]
+check "install: the tool is there now" [ -x "$HOME/bin/opencode" ]
+check "install: says so" says 'Installed OpenCode'
+check "install: settings set up too" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny\n'
+tf
+check "install: Enter means no" absent "$HOME/installer-ran"
+check "install: skipped, settings still set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+cli_home; fake_installer opencode opencode.ai/v2/install
+tf opencode
+check "named tool: never installs" absent "$HOME/installer-ran"
+check "named tool: hints at its installer" says "OpenCode isn't installed on this computer. Its own installer: curl"
+cli_home; fake_tool codex; fake_installer opencode opencode.ai/v2/install
+tf --yes
+check "--yes: never installs" absent "$HOME/installer-ran"
+cli_home; keys ' jjjjjjjjjj \n\nyn'
+tf
+check "no method here: says where to look" says 'see agents/'
+
 # say no, or quit: nothing changes
 cli_home; fake_tool opencode; keys '\n\nn'
 tf
