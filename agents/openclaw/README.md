@@ -5,7 +5,7 @@ OpenClaw calls TensorFactory's Chat Completions API (`api: "openai-completions"`
 ## Set it up
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- openclaw
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- openclaw
 ```
 
 The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. Add
@@ -21,7 +21,7 @@ OpenClaw reads the key from `TENSORFACTORY_API_KEY`: the script prints the line 
 ## Take it out
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- openclaw --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- openclaw --uninstall
 ```
 
 This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory lines come

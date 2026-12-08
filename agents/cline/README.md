@@ -3,7 +3,7 @@
 ## One command
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- cline
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- cline
 ```
 
 It writes `~/.cline/data/settings/providers.json` (an OpenAI-compatible provider with your key, the base URL and a
@@ -11,7 +11,7 @@ model, made the one Cline uses) and, only if Cline already created them, switche
 `globalState.json` and `secrets.json`. Reload VS Code or restart `cline` afterwards. To undo it, run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- cline --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- cline --uninstall
 ```
 
 Each file goes back as it was, and edits you made since setup stay.

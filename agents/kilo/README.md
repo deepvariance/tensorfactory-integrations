@@ -3,7 +3,7 @@
 ## One command
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- kilo
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- kilo
 ```
 
 It adds a `tensorfactory` provider to `~/.config/kilo/kilo.json` and makes it the default `model`. The extension
@@ -11,7 +11,7 @@ and the `kilo` CLI both read that file. The key is read from `~/.config/tensorfa
 comments (JSONC) is left alone, and the script says so. To undo it, run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- kilo --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- kilo --uninstall
 ```
 
 Each file goes back as it was, and edits you made since setup stay.

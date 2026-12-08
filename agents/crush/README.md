@@ -3,7 +3,7 @@
 ## Set it up
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- crush
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- crush
 ```
 
 It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
@@ -18,7 +18,7 @@ If you once picked a model inside Crush, it may still start with that one. Pick 
 ## Take it out
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- crush --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- crush --uninstall
 ```
 
 This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory settings come out and your changes stay.

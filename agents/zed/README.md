@@ -3,7 +3,7 @@
 ## One command
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- zed
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- zed
 ```
 
 It adds a marked block to `~/.config/zed/settings.json`: a `tensorfactory` OpenAI-compatible provider, and the
@@ -13,7 +13,7 @@ has a `language_models` section, the script leaves it alone and says so. Zed rea
 profile, then restart Zed. To undo it, run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- zed --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- zed --uninstall
 ```
 
 Each file goes back as it was, and edits you made since setup stay.
