@@ -65,6 +65,8 @@ class TensorFactory:
             raise TensorFactoryError(e.code, str(msg), parsed) from None
         except urllib.error.URLError as e:
             raise TensorFactoryError(0, f"couldn't reach {self.base_url}: {e.reason}") from None
+        except (OSError, ValueError) as e:  # timeouts, dropped connections, a body that isn't JSON
+            raise TensorFactoryError(0, f"no usable answer from {self.base_url}: {e}") from None
 
     def models(self) -> list[dict[str, Any]]:
         """The models you can call, as GET /models lists them."""

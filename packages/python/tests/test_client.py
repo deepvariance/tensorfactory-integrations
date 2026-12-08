@@ -26,6 +26,9 @@ class Api(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
+        if self.path.endswith("/slow"):
+            import time
+            time.sleep(1)
         SEEN.append((self.path, self.headers.get("Authorization"), None))
         self._send(200, {"data": [{"id": "m1"}]})
 
@@ -99,6 +102,12 @@ class ClientTest(unittest.TestCase):
             else:
                 os.environ["XDG_CONFIG_HOME"] = old
         self.assertIn("tensorfactory login", str(e.exception))
+
+    def test_timeout_is_an_api_error(self):
+        tf = TensorFactory(api_key="k", base_url=self.url, timeout=0.2)
+        with self.assertRaises(TensorFactoryError) as e:
+            tf._request("GET", "/slow")
+        self.assertEqual(e.exception.status, 0)
 
     def test_unreachable(self):
         with self.assertRaises(TensorFactoryError) as e:
