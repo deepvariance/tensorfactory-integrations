@@ -147,7 +147,7 @@ read the same way, as the TensorFactory curl installer `install.sh` does). Per e
 
 **Default model:** the first id in `most_run` that is a chat model, and tool-capable once any entry
 carries a tools flag; otherwise the first such model; otherwise the first chat model. The rules live
-in `src/models.js` and match `install.sh` (on its own branch until it merges), so every installer
+in `src/models.js` and match `install.sh`, so every installer
 picks the same default. Never hardcode a model list.
 
 The CLI picks the default and passes it in the handoff; the extension writes it to
