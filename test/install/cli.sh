@@ -77,6 +77,13 @@ check "wizard: the picker flags a model without tool calls" grep -q 'gpt-oss-20b
 check "wizard: unticked tool left alone" absent "$CONF/$OC"
 check "wizard: ticked tool set up with the other model" grep -q 'tensorfactory/openai/gpt-oss-20b' "$CONF/crush/crushrc"
 
+# found tools come first: with only Crush here, Enter sets up Crush; the rest just say "not installed"
+cli_home; fake_tool crush; keys '\n\ny'
+tf
+check "order: found tool first and ticked" grep -q 'provider add tensorfactory' "$CONF/crush/crushrc"
+check "order: Crush is the first row" [ "$(grep -m1 '\[' "$HOME/tty-out" | grep -c Crush)" = 1 ]
+check "order: the rest say not installed" grep -q 'OpenCode *not installed' "$HOME/tty-out"
+
 # say no, or quit: nothing changes
 cli_home; fake_tool opencode; keys '\n\nn'
 tf

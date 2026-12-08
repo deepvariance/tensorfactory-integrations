@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://github.com/openai/openai-python (checked 2026-12-07)
-Full guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # OpenAI Python SDK
 
 Set `BASE_URL` to `https://tensorfactory.ai/v1`, read `API_KEY` from an env var on your server, and set `MODEL` to a
@@ -33,3 +29,9 @@ whole conversation each time), and answers 400 to hosted tools such as `web_sear
 ([reference](https://tensorfactory.ai/docs/reference/api/operations/createresponse/)). Without `max_tokens` (or
 `max_output_tokens`) a call may write up to 4,096 tokens. With `stream=True` on chat, add
 `stream_options={"include_usage": True}` to get token counts in the last chunk.
+
+## Status
+
+Not run yet
+Docs: https://github.com/openai/openai-python (checked 2026-12-07)
+Full guide: https://tensorfactory.ai/docs/guides/serverless/

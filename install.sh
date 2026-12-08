@@ -907,18 +907,22 @@ doctor() {
 # ---------- the guided setup ----------
 wizard() {
   WIZARD=1
-  say "$(bold 'TensorFactory setup')"
-  say "$(dim 'Point your coding tools at TensorFactory. Nothing changes until you confirm.')"
+  say "$(bold 'TensorFactory setup')  $(dim 'nothing changes until you confirm')"
   say ''
+  # found tools first and ticked, then the ones already set up, then the rest
+  ORDER=''
+  for t in $TOOLS; do if ! set_up "$t" && found "$t" > /dev/null; then ORDER="$ORDER $t"; fi; done
+  for t in $TOOLS; do if set_up "$t"; then ORDER="$ORDER $t"; fi; done
+  for t in $TOOLS; do case "$ORDER " in *" $t "*) ;; *) ORDER="$ORDER $t" ;; esac; done
   menu_reset
-  for t in $TOOLS; do
+  for t in $ORDER; do
     if set_up "$t"; then menu_add "$(name_of "$t")" 'already set up' '' 1
-    elif why=$(found "$t"); then menu_add "$(name_of "$t")" "found: $why" 1 ''
-    else menu_add "$(name_of "$t")" 'not found here (its settings will be ready when you install it)' '' ''; fi
+    elif why=$(found "$t"); then menu_add "$(name_of "$t")" "$why" 1 ''
+    else menu_add "$(name_of "$t")" 'not installed' '' ''; fi
   done
   menu multi 'Which tools should use TensorFactory?' || exit 1
   CHOSEN=''
-  for i in $PICKS; do CHOSEN="$CHOSEN $(echo "$TOOLS" | cut -d' ' -f"$i")"; done
+  for i in $PICKS; do CHOSEN="$CHOSEN $(echo "$ORDER" | cut -d' ' -f"$((i + 1))")"; done
   if [ -z "$CHOSEN" ]; then say "Nothing picked, so nothing changed. Run me again any time."; return 0; fi
   say ''
   get_key

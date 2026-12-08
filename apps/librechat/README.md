@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/custom_endpoint (checked 2026-12-07)
-TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # LibreChat
 
 LibreChat calls the API from its server with a key from its environment, so a Docker install can reach
@@ -20,3 +16,9 @@ Keep `fetch: false`. `/v1/models` also lists image, video and speech models, and
 (left out, LibreChat uses the conversation's model). Set `titleConvo: false` to skip that call.
 
 Add credit to your account before the first call: without it the API answers 402 `insufficient_credit`. Limits: https://tensorfactory.ai/docs/reference/limits/
+
+## Status
+
+Not run yet
+Docs: https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/custom_endpoint (checked 2026-12-07)
+TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

@@ -1,7 +1,3 @@
-- Not run yet.
-- Official docs: https://www.jetbrains.com/help/ai-assistant/use-custom-models.html (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # JetBrains AI Assistant
 
 There is no config file: AI Assistant takes these values in its settings.
@@ -20,5 +16,11 @@ suggests a JetBrains AI subscription alongside them to keep every feature. If yo
 an admin may limit or turn off your own providers.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Not run yet.
+- Official docs: https://www.jetbrains.com/help/ai-assistant/use-custom-models.html (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

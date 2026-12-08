@@ -1,7 +1,3 @@
-- Not run yet. This config has not run with Copilot CLI.
-- Official docs: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models (checked 2026-12-07; the old `use-byok-models` address redirects there)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # GitHub Copilot CLI
 
 Copilot CLI calls TensorFactory's Chat Completions API (`openai` provider type, the default wire API).
@@ -38,5 +34,11 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 ## Take it out
 
 Remove the `tensorfactory` entries from `providers` and `models`, then restart the CLI.
+
+## Status
+
+- Not run yet. This config has not run with Copilot CLI.
+- Official docs: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models (checked 2026-12-07; the old `use-byok-models` address redirects there)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

@@ -1,7 +1,3 @@
-- Verified on 2026-12-07 with Cline (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Cline's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The record does not say whether the CLI or the extension ran.
-- Official docs: https://docs.cline.bot/provider-config/openai-compatible (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Cline (VS Code extension and CLI)
 
 ## One command
@@ -35,5 +31,11 @@ from https://tensorfactory.ai/v1/models (one with a `context_length`).
 than replacing it, or you lose your other providers.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Verified on 2026-12-07 with Cline (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Cline's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The record does not say whether the CLI or the extension ran.
+- Official docs: https://docs.cline.bot/provider-config/openai-compatible (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

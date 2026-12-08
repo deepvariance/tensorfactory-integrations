@@ -1,7 +1,3 @@
-- Not run yet. This config has not run with oh-my-pi.
-- Official docs: https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # oh-my-pi (`omp`)
 
 `omp` calls TensorFactory's Chat Completions API (`api: openai-completions`). It is a different tool from Pi, which
@@ -36,5 +32,11 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 ## Take it out
 
 Remove the `tensorfactory` provider from `models.yml`.
+
+## Status
+
+- Not run yet. This config has not run with oh-my-pi.
+- Official docs: https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

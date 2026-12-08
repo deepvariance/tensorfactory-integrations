@@ -1,7 +1,3 @@
-- Verified on 2026-12-07 with Crush (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Crush's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/crush.sh` (17 cases).
-- Official docs: https://crush.charm.land/providers/custom (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Crush
 
 ## Set it up
@@ -10,7 +6,7 @@
 curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- crush
 ```
 
-The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model from your account's model list. Add `--model <id>` to choose one yourself. It needs `curl` and `jq`.
+It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
 
 ## What it changes
 
@@ -39,5 +35,11 @@ Not run yet as a hand-made file. [crushrc](crushrc) uses the commands from Crush
 The type is `completions`, which Crush's docs give for OpenAI-compatible providers that are not OpenAI.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Verified on 2026-12-07 with Crush (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Crush's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/crush.sh` (17 cases).
+- Official docs: https://crush.charm.land/providers/custom (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

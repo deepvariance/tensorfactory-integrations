@@ -1,8 +1,3 @@
-- Not run yet. This config has not run with Claude Code.
-- Official docs: https://code.claude.com/docs/en/llm-gateway-connect (checked 2026-12-07)
-- TensorFactory guide: none for this path. https://tensorfactory.ai/docs/guides/assistants/claude-code/ adds
-  TensorFactory's MCP tools to Claude Code, not a model.
-
 # Claude Code
 
 Claude Code speaks only Anthropic's Messages API. No `/v1/messages` operation is in TensorFactory's
@@ -43,5 +38,12 @@ Remove those keys from the `env` block.
 
 A Claude Code 2.1.337 agent run through AntSeed, with every slot pinned, passed in TensorFactory's own research on
 2026-12-07. It was not a run of this file, so it is not a verification.
+
+## Status
+
+- Not run yet. This config has not run with Claude Code.
+- Official docs: https://code.claude.com/docs/en/llm-gateway-connect (checked 2026-12-07)
+- TensorFactory guide: none for this path. https://tensorfactory.ai/docs/guides/assistants/claude-code/ adds
+  TensorFactory's MCP tools to Claude Code, not a model.
 
 [All tools](../../README.md)

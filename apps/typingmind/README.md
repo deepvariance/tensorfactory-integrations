@@ -1,7 +1,3 @@
-Not run yet
-Docs: not linked (TypingMind's custom model page for local AI is out of date: it says custom models take no API key. The fields below follow TypingMind's current form, checked 2026-12-07)
-TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # TypingMind
 
 TypingMind runs in your browser, and the API sends no CORS headers, so a direct browser call fails. Turn on TypingMind's
@@ -34,3 +30,9 @@ model form, so there is no config file here.
 5. Click Test & Save, then pick the model above the chat input.
 
 Add credit to your account before the first call: without it the API answers 402 `insufficient_credit`. Limits: https://tensorfactory.ai/docs/reference/limits/
+
+## Status
+
+Not run yet
+Docs: not linked (TypingMind's custom model page for local AI is out of date: it says custom models take no API key. The fields below follow TypingMind's current form, checked 2026-12-07)
+TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://mastra.ai/models (checked 2026-12-07)
-Full guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Mastra
 
 Use an AI SDK OpenAI provider with a custom `baseURL`, and call `provider.chat(...)` so it uses Chat Completions. Set
@@ -29,3 +25,9 @@ const agent = new Agent({
 
 Always pass `apiKey`: if it is undefined, `createOpenAI()` falls back to `OPENAI_API_KEY` and sends that key to
 `BASE_URL`.
+
+## Status
+
+Not run yet
+Docs: https://mastra.ai/models (checked 2026-12-07)
+Full guide: https://tensorfactory.ai/docs/guides/serverless/

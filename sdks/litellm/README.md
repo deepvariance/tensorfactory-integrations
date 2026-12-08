@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://docs.litellm.ai/docs/providers/openai_compatible (checked 2026-12-07)
-Full guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # LiteLLM
 
 Put `openai/` in front of the model id so LiteLLM calls `/chat/completions`, and give an `api_base` that ends in
@@ -35,3 +31,9 @@ model_list:
       api_base: BASE_URL
       api_key: API_KEY
 ```
+
+## Status
+
+Not run yet
+Docs: https://docs.litellm.ai/docs/providers/openai_compatible (checked 2026-12-07)
+Full guide: https://tensorfactory.ai/docs/guides/serverless/

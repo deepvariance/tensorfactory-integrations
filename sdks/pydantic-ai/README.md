@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://pydantic.dev/docs/ai/models/compatible-apis/ (checked 2026-12-07)
-Full guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Pydantic AI
 
 Use `OpenAIChatModel` with `OpenAICompatibleProvider`. Set `BASE_URL` to `https://tensorfactory.ai/v1`, read `API_KEY`
@@ -27,3 +23,9 @@ print(agent.run_sync("Say OK.").output)
 
 Keep the provider name `tensorfactory` fixed: Pydantic AI records it in each response and uses it to decide which
 data from earlier responses goes back to the service.
+
+## Status
+
+Not run yet
+Docs: https://pydantic.dev/docs/ai/models/compatible-apis/ (checked 2026-12-07)
+Full guide: https://tensorfactory.ai/docs/guides/serverless/

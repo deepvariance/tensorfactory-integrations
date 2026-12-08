@@ -1,7 +1,3 @@
-- Verified on 2026-12-07 with Qwen Code (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Qwen Code's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/qwen.sh` (18 cases).
-- Official docs: https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/ (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Qwen Code
 
 ## Set it up
@@ -10,7 +6,7 @@
 curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- qwen
 ```
 
-The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model from your account's model list. Add `--model <id>` to choose one yourself. It needs `curl` and `jq`.
+It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
 
 ## What it changes
 
@@ -37,5 +33,11 @@ Not run yet as a hand-made file. [settings.json](settings.json) has the same fie
 With no `wireApi`, Qwen Code uses Chat Completions, which TensorFactory serves at `/v1/chat/completions`.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Verified on 2026-12-07 with Qwen Code (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Qwen Code's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/qwen.sh` (18 cases).
+- Official docs: https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/ (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

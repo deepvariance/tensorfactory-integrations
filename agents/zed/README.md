@@ -1,7 +1,3 @@
-- Not run yet. Zed was not run in the C9 production run (2026-12-07); only the installer's file edits are tested (`test/install/zed.sh`, 22 cases).
-- Official docs: https://zed.dev/docs/ai/use-api-access (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Zed
 
 ## One command
@@ -37,5 +33,11 @@ default Zed sends `max_completion_tokens`). This comes from both docs and is not
 3. Restart Zed and pick the model in the Agent panel.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Not run yet. Zed was not run in the C9 production run (2026-12-07); only the installer's file edits are tested (`test/install/zed.sh`, 22 cases).
+- Official docs: https://zed.dev/docs/ai/use-api-access (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

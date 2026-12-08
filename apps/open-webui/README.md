@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/starting-with-openai-compatible (checked 2026-12-07)
-TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Open WebUI
 
 Open WebUI sends chat requests from its own server, so a Docker install can reach `https://tensorfactory.ai` directly.
@@ -23,3 +19,9 @@ compose file). These are ConfigVar variables: Open WebUI stores them on first la
 change the connection in the admin panel after that.
 
 Add credit to your account before the first call: without it the API answers 402 `insufficient_credit`. Limits: https://tensorfactory.ai/docs/reference/limits/
+
+## Status
+
+Not run yet
+Docs: https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/starting-with-openai-compatible (checked 2026-12-07)
+TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

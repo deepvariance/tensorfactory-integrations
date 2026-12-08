@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://docs.jan.ai/desktop/remote-models/custom-endpoint (checked 2026-12-07)
-TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Jan (desktop)
 
 Jan is set up in its settings, so there is no config file here. The API sends no CORS headers, and whether Jan sends
@@ -26,3 +22,9 @@ custom-provider requests from its native side or its web view has not been teste
    on Tools under Capabilities.
 
 Add credit to your account before the first call: without it the API answers 402 `insufficient_credit`. Limits: https://tensorfactory.ai/docs/reference/limits/
+
+## Status
+
+Not run yet
+Docs: https://docs.jan.ai/desktop/remote-models/custom-endpoint (checked 2026-12-07)
+TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

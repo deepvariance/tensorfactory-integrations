@@ -1,8 +1,3 @@
-- Not run yet. No chat has gone through the config that `install.sh codex` writes, or through `config.toml` here.
-- Official docs: https://learn.chatgpt.com/docs/config-file/config-reference (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/reference/api/operations/createresponse/ (the site's Codex page,
-  https://tensorfactory.ai/docs/guides/assistants/codex/, adds TensorFactory's MCP tools to Codex, not a model)
-
 # Codex CLI
 
 Codex speaks only the Responses API. TensorFactory serves it at `POST /v1/responses`, billed like chat
@@ -61,5 +56,12 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 
 - `test/install/codex.sh`: 36 cases pass (run locally 2026-12-07, TOML parse checks included). They check the file edits only, not a chat.
 - The production run of 2026-12-07 passed with a hand-made Codex config, not this one.
+
+## Status
+
+- Not run yet. No chat has gone through the config that `install.sh codex` writes, or through `config.toml` here.
+- Official docs: https://learn.chatgpt.com/docs/config-file/config-reference (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/reference/api/operations/createresponse/ (the site's Codex page,
+  https://tensorfactory.ai/docs/guides/assistants/codex/, adds TensorFactory's MCP tools to Codex, not a model)
 
 [All tools](../../README.md)
