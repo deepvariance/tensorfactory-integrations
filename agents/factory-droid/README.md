@@ -4,12 +4,39 @@ Droid calls TensorFactory's Chat Completions API through its `generic-chat-compl
 
 ## Set it up
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- droid
+```
+
+The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. Add
+`--model <id>` to choose one yourself. It needs `curl` and `jq`.
+
+## What it changes
+
+- `~/.factory/settings.json`: adds one entry to `customModels`. Its window is the model's context minus 8,192 tokens
+  for the answer. When that is under Droid's 250,000-token compaction default and you have set no limit, the script
+  sets `compactionTokenLimit` to 80% of the window.
+
+Droid reads the key from `TENSORFACTORY_API_KEY`: the script prints the line to add to your shell profile. Pick the
+model under Custom Models in `/model`.
+
+## Take it out
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- droid --uninstall
+```
+
+This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory lines come
+out and your changes stay.
+
+## Set it up by hand
+
 Add the entry in [settings.json](settings.json) to the `customModels` array in `~/.factory/settings.json`. Then
 `export TENSORFACTORY_API_KEY=<your key>`; Droid reads `${TENSORFACTORY_API_KEY}` from the environment. Pick the model
 under Custom Models in `/model`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model id from `GET https://tensorfactory.ai/v1/models`
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model id from `GET https://api.tensorfactory.ai/v1/models`
 - `MAX_OUTPUT_TOKENS`: the answer cap you want, as a plain number. The model list gives no output limit; the API writes
   up to 4,096 tokens when a call sends none.
 - `CONTEXT_TOKENS`: that model's `context_length` minus `MAX_OUTPUT_TOKENS`, as a plain number. Factory says to subtract
@@ -27,13 +54,13 @@ Replace a placeholder only where it is a whole value. `TENSORFACTORY_API_KEY` co
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
 
-## Take it out
+## Take it out by hand
 
 Remove the entry from `customModels`.
 
 ## Status
 
-- Not run yet. This config was assembled from Factory's field list and has not been parsed or run by Droid.
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/droid.sh`, 19 cases); Droid itself has not loaded them.
 - Official docs: https://docs.factory.com/cli/byok/overview (checked 2026-12-07; it now redirects to https://docs.factory.com/model-independence/byok)
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 

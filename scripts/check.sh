@@ -1,7 +1,9 @@
 #!/bin/sh
 # Usage: scripts/check.sh [repo-root]. Level 1 (static): every config under agents/, sdks/ and apps/ parses
 # (.json, .jsonc, .toml, .yaml, .yml; CONTEXT_TOKENS and MAX_OUTPUT_TOKENS read as 1), and every tool README has a
-# "## Status" section whose first line starts with "Verified on " or "Not run yet" (a leading "- " is allowed). Needs Python 3.11+ (tomllib), and PyYAML or Ruby for YAML.
+# "## Status" section whose first line starts with "Verified on " or "Not run yet" (a leading "- " is allowed). No tracked
+# text file names the old API host (tensorfactory.ai/v1, now api.tensorfactory.ai/v1) or a retired model. Needs Python
+# 3.11+ (tomllib), and PyYAML or Ruby for YAML.
 
 set -u
 ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -115,6 +117,15 @@ for d in "$ROOT"/agents/*/ "$ROOT"/sdks/*/ "$ROOT"/apps/*/; do
     *) fail "${rel}README.md" "no \"## Status\" section starting with \"Verified on\" or \"Not run yet\"" ;;
   esac
 done
+
+# old API host and retired models, in tracked text files (git grep -I skips binaries such as the .vsix)
+if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  checked=$((checked + 1))
+  old=$(git -C "$ROOT" grep -InE '(^|[^.a-z])tensorfactory\.ai/v1|openai/gpt-oss-20b|qwen/qwen3-8b|meta-llama/llama-3\.3-70b' \
+    -- . ':!scripts/check.sh' || :)
+  if [ -n "$old" ]; then printf '%s\n' "$old" | sed 's/^/     /'; fail "repo" "the old API host or a retired model is named (above)"
+  else printf 'ok   no old API host or retired model\n'; fi
+fi
 
 printf '%s checked, %s failed\n' "$checked" "$fails"
 [ "$fails" -eq 0 ]

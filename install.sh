@@ -6,15 +6,16 @@
 # shellcheck disable=SC2016  # the single-quoted strings are jq filters, expanded by jq
 set -eu
 
-BASE_URL=${TENSORFACTORY_BASE_URL:-https://tensorfactory.ai/v1}
+BASE_URL=${TENSORFACTORY_BASE_URL:-https://api.tensorfactory.ai/v1}
 CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key
 KEY_INFO=$TF_DIR/key-info
-TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush"
+TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp hermes openclaw droid"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
 UA='TensorFactory-installer/2'
+ME=${TF_CMD:-install.sh}   # how hints name this command (the npm and Python wrappers set tensorfactory)
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'tensorfactory: %s\n' "$*" >&2; exit 1; }
@@ -25,7 +26,8 @@ name_of() {
   case $1 in
     opencode) echo OpenCode ;; cline) echo Cline ;; kilo) echo 'Kilo Code' ;; zed) echo Zed ;; goose) echo Goose ;;
     aider) echo Aider ;; pi) echo Pi ;; interpreter) echo 'Open Interpreter' ;; codex) echo 'Codex CLI' ;;
-    qwen) echo 'Qwen Code' ;; crush) echo Crush ;; *) echo "$1" ;;
+    qwen) echo 'Qwen Code' ;; crush) echo Crush ;; omp) echo 'oh-my-pi' ;;
+    hermes) echo 'Hermes Agent' ;; openclaw) echo OpenClaw ;; droid) echo 'Factory Droid' ;; *) echo "$1" ;;
   esac
 }
 
@@ -33,14 +35,14 @@ usage() {
   cat <<EOF
 Set up TensorFactory in your coding tools, check it, or take it out again.
 
-  install.sh                          ask which tools to set up (needs a terminal)
-  install.sh <tool>... [--model <id>] set up these tools
-  install.sh --yes                    set up every tool found on this computer, without asking
-  install.sh <tool> --uninstall       put that tool's files back the way they were
-  install.sh uninstall                take TensorFactory out of every tool
-  install.sh status                   show where TensorFactory is set up
-  install.sh doctor                   check the setup and offer to repair it
-  install.sh login                    sign in with your browser and save a new API key
+  $ME                          ask which tools to set up (needs a terminal)
+  $ME <tool>... [--model <id>] set up these tools
+  $ME --yes                    set up every tool found on this computer, without asking
+  $ME <tool> --uninstall       put that tool's files back the way they were
+  $ME uninstall                take TensorFactory out of every tool
+  $ME status                   show where TensorFactory is set up
+  $ME doctor                   check the setup and offer to repair it
+  $ME login                    sign in with your browser and save a new API key
 
 Tools: $TOOLS
 The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
@@ -439,7 +441,8 @@ safe_path() { case $1 in *[\'\"\\\$\`#]*|*[![:print:]]*) die "the path $1 has ch
 # ---------- files, backups and the manifest ----------
 # manifest lines: <path> <tab> absent|<backup file> <tab> <checksum after install> <tab> kind
 # kind: "json <paths>" (the JSON key paths install set), "mark" (marked text blocks) or "own" (a file wholly ours).
-# A path entry {"in": <path>, "id": <id>} means one element of the array at <path>: the element whose .id is <id>.
+# A path entry {"in": <path>, "id": <id>} means one element of the array at <path>: the element whose .id is <id>
+# (or whose field named by "key" is <id>).
 remember() {  # $1 path, $2 kind: back the file up before the first change
   case $1 in *"	"*|*"
 "*) die "$1: I can't track a path with a tab or line break in it." ;; esac
@@ -569,6 +572,102 @@ install_goose() {
   put "$c" < "$TMP/g"
 }
 
+# oh-my-pi: a provider in ~/.omp/agent/models.yml (its key read from the key file), and the default model in config.yml
+# when none is set. Both are YAML, so our lines go in as a marked block; anything unusual is refused, not guessed at.
+OMP_DIR=${TF_OMP_DIR:-$HOME/.omp/agent}
+yml_of() { if [ -e "$1.yaml" ] && [ ! -e "$1.yml" ]; then echo "$1.yaml"; else echo "$1.yml"; fi; }
+# yml_plain <file>: no document markers and no quoted, anchored, tagged or merged top-level keys (a missing file is plain)
+yml_plain() { ! { [ -e "$1" ] && grep -Eq '^(---|[.][.][.])([[:space:]]|$)|^["'"'"'&*!?<]|^[^#[:space:]][^:]*:[[:space:]]*[&*!]' "$1"; }; }
+# yml_indent <file> <top-level key>: the indent of that key's first child line, or two spaces
+yml_indent() {
+  i=$(awk -v k="$2:" 'f && /^[[:space:]]+[^[:space:]#]/ { match($0, /^[[:space:]]+/); print substr($0, 1, RLENGTH); exit }
+    index($0, k) == 1 { f = 1; next } f && /^[^[:space:]#]/ { exit }' "$1" 2>/dev/null)  || i=''
+  printf '%s' "${i:-  }"
+}
+install_omp() {
+  safe_path "$KEY_FILE"
+  m=$(yml_of "$OMP_DIR/models")
+  by_hand="Add TensorFactory by hand: see agents/oh-my-pi/README.md."
+  yml_plain "$m" || die "$m uses YAML I won't edit by line (document markers, anchors, tags or quoted keys). $by_hand"
+  if has_key "$m" '^[[:space:]]+tensorfactory:'; then die "$m already has a tensorfactory provider. $by_hand"; fi
+  if has_key "$m" '^providers:[[:space:]]*[^[:space:]#]'; then die "$m writes providers on one line, so I won't touch it. $by_hand"; fi
+  ind=$(yml_indent "$m" providers)
+  case $ind in *"	"*) die "$m is indented with tabs, so I won't touch it. $by_hand" ;; esac
+  { printf '%stensorfactory:\n' "$ind"
+    printf '%s  baseUrl: %s\n%s  api: openai-completions\n' "$ind" "$BASE_URL" "$ind"
+    printf "%s  apiKey: \"!cat '%s'\"\n" "$ind" "$KEY_FILE"
+    printf '%s  models:\n%s    - id: %s\n%s      contextWindow: %s\n%s      maxTokens: 8192\n' \
+      "$ind" "$ind" "$MODEL" "$ind" "${CONTEXT:-32768}" "$ind"
+    printf '%s      compat:\n%s        maxTokensField: max_tokens\n' "$ind" "$ind"; } > "$TMP/omp"
+  if has_key "$m" '^providers:'; then
+    mark_insert "$m" "$TMP/omp" '^providers:' "$ind# $BEGIN_MARK" "$ind# $END_MARK"
+  else
+    { echo 'providers:'; cat "$TMP/omp"; } | append_block "$m"
+  fi
+  c=$(yml_of "$OMP_DIR/config")
+  OMP_HINT="oh-my-pi already has a default model; start it with: omp --model tensorfactory/$MODEL"
+  ind=$(yml_indent "$c" modelRoles)
+  if ! yml_plain "$c" || has_key "$c" '^modelRoles:[[:space:]]*[^[:space:]#]'; then return 0; fi
+  case $ind in *"	"*) return 0 ;; esac
+  if awk -v k="modelRoles:" -v d="${ind}default:" 'index($0, k) == 1 { f = 1; next } f && /^[^[:space:]#]/ { f = 0 }
+      f && index($0, d) == 1 { found = 1 } END { exit !found }' "$c" 2>/dev/null; then return 0; fi
+  OMP_HINT=''
+  if has_key "$c" '^modelRoles:'; then
+    printf '%sdefault: tensorfactory/%s\n' "$ind" "$MODEL" > "$TMP/ompc"
+    mark_insert "$c" "$TMP/ompc" '^modelRoles:' "$ind# $BEGIN_MARK" "$ind# $END_MARK"
+  else
+    printf 'modelRoles:\n  default: tensorfactory/%s\n' "$MODEL" | append_block "$c"
+  fi
+}
+
+# Hermes Agent: a model block in ~/.hermes/config.yaml and the key in ~/.hermes/.env, where Hermes keeps provider keys.
+# Hermes refuses a context under 64,000 tokens at startup, so such a model is refused here first.
+HERMES_DIR=${HERMES_HOME:-$HOME/.hermes}
+install_hermes() {
+  [ "${CONTEXT:-32768}" -ge 64000 ] || die "Hermes needs a model with at least 64,000 tokens of context; $MODEL has ${CONTEXT:-32768}. Pick another with --model <id>."
+  c=$HERMES_DIR/config.yaml
+  if has_key "$c" '^model:'; then die "$c already has a model block. Pick TensorFactory with: hermes model (values in agents/hermes-agent/README.md)"; fi
+  yml_plain "$c" || die "$c uses YAML I won't edit by line. Add TensorFactory by hand: see agents/hermes-agent/README.md."
+  printf 'model:\n  default: %s\n  provider: custom\n  base_url: %s\n  key_env: TENSORFACTORY_API_KEY\n  context_length: %s\n' \
+    "$MODEL" "$BASE_URL" "${CONTEXT:-32768}" | append_block "$c"
+  e=$HERMES_DIR/.env
+  if has_key "$e" '^[[:space:]]*(export[[:space:]]+)?TENSORFACTORY_API_KEY='; then   # theirs: leave it, but say if others can read it
+    if [ -n "$(find "$e" \( -perm -004 -o -perm -040 \))" ]; then HERMES_HINT="$e holds your key and others can read it: chmod 600 $e"; fi
+    return 0
+  fi
+  { printf 'TENSORFACTORY_API_KEY='; cat "$KEY_FILE"; printf '\n'; } | append_block "$e"
+  chmod 600 "$e"
+}
+
+# OpenClaw: a provider and the default model in ~/.openclaw/openclaw.json (plain JSON only: a JSON5 file is refused).
+OPENCLAW_DIR=${OPENCLAW_STATE_DIR:-$HOME/.openclaw}
+install_openclaw() {
+  jq_set "$OPENCLAW_DIR/openclaw.json" '[["models","providers","tensorfactory"],["agents","defaults","model","primary"]]' '
+    .models.providers.tensorfactory = {baseUrl: $base, apiKey: "${TENSORFACTORY_API_KEY}", api: "openai-completions",
+      models: [{id: $model, name: ($model + " (TensorFactory)"), contextWindow: $context, maxTokens: 8192}]}
+    | .agents.defaults.model.primary = ("tensorfactory/" + $model)'
+}
+
+# Factory Droid: one entry in customModels of ~/.factory/settings.json. Its window leaves room for the answer, and when
+# that is under Droid's 250,000-token compaction default (and no limit is set), the limit is lowered to 80% of it.
+FACTORY_DIR=$HOME/.factory
+install_droid() {
+  f=$FACTORY_DIR/settings.json
+  [ "${CONTEXT:-32768}" -gt 16384 ] || die "Droid needs a model with more than 16,384 tokens of context; $MODEL has ${CONTEXT:-32768}. Pick another with --model <id>."
+  paths=$(jq -nc --arg m "$MODEL" '[{in: ["customModels"], key: "model", id: $m}]')
+  limit=$(( ${CONTEXT:-32768} - 8192 ))
+  if [ "$limit" -lt 250000 ] && ! { [ -s "$f" ] && jq -e 'has("compactionTokenLimit")' "$f" > /dev/null 2>&1; }; then
+    paths=$(printf '%s' "$paths" | jq -c '. + [["compactionTokenLimit"]]')
+    compact=$((limit * 4 / 5))
+  else compact=''; fi
+  jq_set "$f" "$paths" '
+    .customModels = ([(.customModels // [])[] | select(.model != $model)]
+      + [{model: $model, displayName: ($model + " (TensorFactory)"), baseUrl: $base, apiKey: "${TENSORFACTORY_API_KEY}",
+          provider: "generic-chat-completion-api", maxOutputTokens: 8192, maxContextLimit: $limit}])
+    | if $compact != "" then .compactionTokenLimit = ($compact | tonumber) else . end' \
+    --argjson limit "$limit" --arg compact "$compact"
+}
+
 # cat_nl <file>: print the file (if any), ending it with a line break when its last line has none
 cat_nl() { if [ -s "$1" ]; then cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; fi; }
 # append_block <file>: add stdin to the end of the file as a marked block (comment prefix "#")
@@ -681,11 +780,11 @@ undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths ins
     def back($p): if had($p) then setpath($p; $old[0] | getpath($p)) else delpaths([$p]) end;
     def prune($p): reduce range(($p | length) - 1; 0; -1) as $i (.;
       if (try getpath($p[:$i]) catch null) == {} and (had($p[:$i]) | not) then delpaths([$p[:$i]]) else . end);
-    def drop($p; $id):   # take our element out of the array, put back the one it replaced, keep what the user added
-      ([$old[0] | try getpath($p)[] catch empty | select(type == "object" and .id == $id)]) as $was
-      | ([try getpath($p)[] catch empty | select((type == "object" and .id == $id) | not)]) as $rest
+    def drop($p; $k; $id):   # take our element out of the array, put back the one it replaced, keep what the user added
+      ([$old[0] | try getpath($p)[] catch empty | select(type == "object" and .[$k] == $id)]) as $was
+      | ([try getpath($p)[] catch empty | select((type == "object" and .[$k] == $id) | not)]) as $rest
       | if had($p) or ($rest | length) > 0 then setpath($p; $was + $rest) else delpaths([$p]) end;
-    reduce $paths[] as $e (.; if ($e | type) == "object" then drop($e.in; $e.id) | prune($e.in) else back($e) | prune($e) end)
+    reduce $paths[] as $e (.; if ($e | type) == "object" then drop($e.in; $e.key // "id"; $e.id) | prune($e.in) else back($e) | prune($e) end)
   ' "$1" > "$TMP/out.json" && put "$1" < "$TMP/out.json"
 }
 undo_mark() {  # remove every marked block; refuse when a begin and end don't pair up
@@ -761,6 +860,10 @@ found() {
     codex) cmd_or_dir codex "${CODEX_HOME:-$HOME/.codex}" ;;
     qwen) cmd_or_dir qwen "${QWEN_HOME:-$HOME/.qwen}" ;;
     crush) cmd_or_dir crush "$CRUSH_DIR" ;;
+    omp) cmd_or_dir omp "$OMP_DIR" ;;
+    hermes) cmd_or_dir hermes "$HERMES_DIR" ;;
+    openclaw) cmd_or_dir openclaw "$OPENCLAW_DIR" ;;
+    droid) cmd_or_dir droid "$FACTORY_DIR" ;;
     *) return 1 ;;
   esac
 }
@@ -780,6 +883,10 @@ install_cmd() {
     qwen) if have npm; then echo 'npm install -g @qwen-code/qwen-code@latest'
           elif have bash; then echo 'curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash'; fi ;;
     crush) if have brew; then echo 'brew install charmbracelet/tap/crush'; elif have npm; then echo 'npm install -g @charmland/crush'; fi ;;
+    omp) echo 'curl -fsSL https://omp.sh/install | sh' ;;
+    hermes) have bash && echo 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash' ;;
+    openclaw) have bash && echo 'curl -fsSL https://openclaw.ai/install.sh | bash' ;;
+    droid) echo 'curl -fsSL https://app.factory.ai/cli | sh' ;;
   esac
 }
 # run_installer <command>: "curl ... <url> | sh|bash" downloads first, so a failed download fails (sh has no pipefail);
@@ -815,15 +922,19 @@ tool_hints() {
   case $TOOL in
     opencode|kilo) say "Your key is read from $KEY_FILE." ;;
     cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
-    pi|interpreter|codex|crush) say "Your key is read from $KEY_FILE each time." ;;
+    pi|interpreter|codex|crush|omp) say "Your key is read from $KEY_FILE each time." ;;
     aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
-    zed|goose|qwen)
+    hermes) say "Hermes reads the key from $HERMES_DIR/.env."; [ -z "$HERMES_HINT" ] || say "$HERMES_HINT" ;;
+    zed|goose|qwen|openclaw|droid)
       say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
       say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
       [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
   esac
+  [ -z "$OMP_HINT" ] || say "$OMP_HINT"
+  [ "$TOOL" != droid ] || say "Pick it in Droid under Custom Models in /model."
+  [ "$TOOL" != omp ] || say "The first time, oh-my-pi sends a few short test requests to learn how the model's thinking switches on and off."
   [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
-  [ -n "${WIZARD:-}" ] || say "Undo it any time: install.sh $TOOL --uninstall"
+  [ -n "${WIZARD:-}" ] || say "Undo it any time: $ME $TOOL --uninstall"
 }
 # run_tool <tool>: set it up in a subshell. A setup that stops halfway is rolled back, so it leaves every file as it
 # found it, and the other tools in this run go on.
@@ -838,7 +949,7 @@ run_tool() {
     trap 'if [ -n "$INSTALLING" ]; then INSTALLING=""; seal; uninstall > /dev/null 2>&1 || true; fi' EXIT
     trap 'exit 1' INT TERM
     mkdir -p "$STATE"; : > "$MANIFEST"
-    GOOSE_HINT=''
+    GOOSE_HINT='' OMP_HINT='' HERMES_HINT=''
     INSTALLING=1
     "install_$TOOL"
     seal
@@ -882,12 +993,12 @@ test_call() {
   if jq -e '(.choices | type) == "array"' "$TMP/answer.json" > /dev/null 2>&1; then return 0; fi
   msg=$(jq -r '(.error.message // .error // .message // empty) | tostring' "$TMP/answer.json" 2>/dev/null | head -c 200) || msg=''
   case $s:$msg in
-    401:*|*:*[Ii]nvalid*key*|*:*[Uu]nauthori*) CALL_FIX="The key was refused. Sign in again with: install.sh login" ;;
+    401:*|*:*[Ii]nvalid*key*|*:*[Uu]nauthori*) CALL_FIX="The key was refused. Sign in again with: $ME login" ;;
     402:*|*:*[Cc]redit*|*:*[Bb]alance*) CALL_FIX="Your account is out of credit. Add credit on the Billing page of the console." ;;
-    404:*|*:*[Mm]odel*) CALL_FIX="The model $MODEL didn't answer. Pick another one: install.sh uninstall, then install.sh" ;;
-    429:*) CALL_FIX="Too many requests just now. Wait a minute and run: install.sh doctor" ;;
-    000:*) CALL_FIX="Couldn't reach $BASE_URL. Check your connection and run: install.sh doctor" ;;
-    *) CALL_FIX="TensorFactory answered ${s}${msg:+: $msg}. Run install.sh doctor again in a minute." ;;
+    404:*|*:*[Mm]odel*) CALL_FIX="The model $MODEL didn't answer. Pick another one: $ME uninstall, then $ME" ;;
+    429:*) CALL_FIX="Too many requests just now. Wait a minute and run: $ME doctor" ;;
+    000:*) CALL_FIX="Couldn't reach $BASE_URL. Check your connection and run: $ME doctor" ;;
+    *) CALL_FIX="TensorFactory answered ${s}${msg:+: $msg}. Run $ME doctor again in a minute." ;;
   esac
   return 1
 }
@@ -912,7 +1023,7 @@ status() {
     elif why=$(found "$t"); then say "    $(paint 33 '·') $(printf '%-17s' "$n") found ($why), not set up"
     else say "    $(dim "- $(printf '%-17s' "$n") not found")"; fi
   done
-  [ -n "$(installed_tools)" ] || say "Set it up with: install.sh"
+  [ -n "$(installed_tools)" ] || say "Set it up with: $ME"
 }
 doctor() {
   problems=0 fixes=''
@@ -922,7 +1033,7 @@ doctor() {
     if [ -z "$(find "$KEY_FILE" -perm 0600)" ]; then chmod 600 "$KEY_FILE"; say "  $(tick) Key file: made it readable only by you"
     else say "  $(tick) Key file: $(tilde "$KEY_FILE"), readable only by you"; fi
   else
-    say "  $(cross) No key saved. Fix: install.sh login"; problems=$((problems + 1))
+    say "  $(cross) No key saved. Fix: $ME login"; problems=$((problems + 1))
   fi
   if [ -s "$KEY_FILE" ] && read_models; then say "  $(tick) $BASE_URL answers"
   elif [ -s "$KEY_FILE" ]; then say "  $(cross) Couldn't read $BASE_URL/models. Check your connection."; problems=$((problems + 1)); fi
@@ -940,7 +1051,7 @@ doctor() {
     if [ -n "$bad" ]; then say "  $(cross) $n: $bad"; problems=$((problems + 1)); fixes="$fixes $t"
     else say "  $(tick) $n${m:+: $m}"; [ -z "$changed" ] || say "    $(dim "you edited $changed since setup, which is fine")"; fi
   done
-  [ -n "$(installed_tools)" ] || say "  $(dim 'No tool is set up yet. Set one up with: install.sh')"
+  [ -n "$(installed_tools)" ] || say "  $(dim "No tool is set up yet. Set one up with: $ME")"
   if [ -s "$KEY_FILE" ] && [ -n "$models_ok" ] && [ -n "$(installed_tools)" ]; then
     first=$(installed_tools | cut -d' ' -f1)
     MODEL=$(sed -n 's/^model=//p' "$TF_DIR/installs/$first/info" 2>/dev/null)
@@ -954,7 +1065,7 @@ doctor() {
       state_of "$t"; KEEP_KEY=1; uninstall > /dev/null; KEEP_KEY=''; MODEL=''; pick_model
       try_tool "$t" > /dev/null
       if [ "$RC" -eq 0 ]; then say "  $(tick) $(name_of "$t") set up again with $MODEL"; problems=$((problems - 1))
-      else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: install.sh $t"; fi
+      else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: $ME $t"; fi
     fi
   done
   if [ "$problems" -eq 0 ]; then say "All good."; return 0; fi
@@ -1020,7 +1131,7 @@ wizard() {
     else say "$(cross) The test call failed. $CALL_FIX"; fi
   fi
   say ''
-  say "$(dim 'See it any time: install.sh status    Check it: install.sh doctor    Undo it all: install.sh uninstall')"
+  say "$(dim "See it any time: $ME status    Check it: $ME doctor    Undo it all: $ME uninstall")"
   [ "$fail_n" -eq 0 ]
 }
 
@@ -1043,7 +1154,7 @@ case $CMD in
     fi
     rm -f "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"; KEY_CREATED=''
     for f in "$TMP"/old/* "$TMP"/old/.[!.]*; do if [ -e "$f" ]; then cp -p "$f" "$TF_DIR/"; fi; done
-    [ "$LOGIN_RC" = 2 ] || say "Browser sign-in isn't available right now. Set TENSORFACTORY_API_KEY, or run install.sh and paste a key."
+    [ "$LOGIN_RC" = 2 ] || say "Browser sign-in isn't available right now. Set TENSORFACTORY_API_KEY, or run $ME and paste a key."
     exit 1 ;;
   uninstall) MODE=uninstall ;;
 esac
@@ -1065,7 +1176,7 @@ fi
 if [ -z "$TOOL_LIST" ]; then
   if [ -n "$YES" ]; then
     TOOL_LIST=$(found_not_set_up)
-    [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: install.sh <tool>"
+    [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: $ME <tool>"
     say "Found: $TOOL_LIST"
   elif can_ask; then
     safe "the URL" "$BASE_URL"; wizard; exit $?

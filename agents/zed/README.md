@@ -20,8 +20,8 @@ Each file goes back as it was, and edits you made since setup stay.
 
 ## By hand
 
-Values: `BASE_URL` is `https://tensorfactory.ai/v1`, `MODEL` is a chat model id from
-https://tensorfactory.ai/v1/models, `CONTEXT_TOKENS` is its `context_length`. The list gives no output limit; pick
+Values: `BASE_URL` is `https://api.tensorfactory.ai/v1`, `MODEL` is a chat model id from
+https://api.tensorfactory.ai/v1/models, `CONTEXT_TOKENS` is its `context_length`. The list gives no output limit; pick
 `MAX_OUTPUT_TOKENS` yourself (a call that sends none may write up to 4,096 tokens). The file sets
 `max_tokens_parameter` so Zed sends the limit as `max_tokens`, the field TensorFactory's chat reference documents (by
 default Zed sends `max_completion_tokens`). This comes from both docs and is not tested.

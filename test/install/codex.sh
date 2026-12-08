@@ -10,7 +10,7 @@ new_home; paths; seed
 tf codex
 check "parses as TOML" toml_ok "$C"
 check "root keys before the first table" sh -c "awk '/^\\[/ { exit } /^model_provider = \"tensorfactory\"\$/ { f = 1 } END { exit !f }' '$C'"
-check "model and its context" sh -c "grep -q '^model = \"openai/gpt-oss-20b\"\$' '$C' && grep -q '^model_context_window = 32768\$' '$C'"
+check "model and its context" sh -c "grep -q '^model = \"deepseek/deepseek-v4.1-flash\"\$' '$C' && grep -q '^model_context_window = 32768\$' '$C'"
 check "responses API" grep -q '^wire_api = "responses"$' "$C"
 check "no harness line (Codex has none)" sh -c "! grep -q '^harness' '$C'"
 check "key read by a command" grep -q "^args = \\[\"$CONF/tensorfactory/api_key\"\\]\$" "$C"
@@ -62,8 +62,8 @@ check "table key: put back" grep -q '^model = "gpt-6.1-sol"$' "$C"
 
 # --model still reads the list for that model's context
 new_home; paths; cp "$FIX/api/models-final.json" "$HOME/api/v1/models"
-tf codex --model qwen/qwen3-8b
-check "--model: its listed context" sh -c "grep -q '^model = \"qwen/qwen3-8b\"\$' '$C' && grep -q '^model_context_window = 40960\$' '$C'"
+tf codex --model qwen/qwen4-35b-a3b
+check "--model: its listed context" sh -c "grep -q '^model = \"qwen/qwen4-35b-a3b\"\$' '$C' && grep -q '^model_context_window = 40960\$' '$C'"
 
 # --model with no list, or a broken one: installs with the default context
 for list in none broken trailing; do
@@ -73,7 +73,7 @@ for list in none broken trailing; do
     broken) echo 'not json' > "$HOME/api/v1/models" ;;
     trailing) { cat "$FIX/api/models-final.json"; echo 'not json'; } > "$HOME/api/v1/models" ;;
   esac
-  if tf codex --model qwen/qwen3-8b; then ok "--model, $list list: installs"; else fail "--model, $list list: installs" "it stopped"; fi
+  if tf codex --model qwen/qwen4-35b-a3b; then ok "--model, $list list: installs"; else fail "--model, $list list: installs" "it stopped"; fi
   check "--model, $list list: default context" grep -q '^model_context_window = 32768$' "$C"
 done
 

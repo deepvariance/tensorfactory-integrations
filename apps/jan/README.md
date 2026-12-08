@@ -12,12 +12,12 @@ custom-provider requests from its native side or its web view has not been teste
    | Field | Value |
    |---|---|
    | Provider name | `TensorFactory` |
-   | Base URL | `BASE_URL` (`https://tensorfactory.ai/v1`, with the `/v1`) |
+   | Base URL | `BASE_URL` (`https://api.tensorfactory.ai/v1`, with the `/v1`) |
    | API key | `API_KEY` (your `tf_...` key) |
 
 4. Click Create. Jan fetches `/models` when you save, and that list also holds image, video and speech models, so use
    only a chat model from it. To add one by hand, click + in the provider's Models section and type `MODEL`, a chat
-   model id from `https://tensorfactory.ai/v1/models` (for example `qwen/qwen3-8b`).
+   model id from `https://api.tensorfactory.ai/v1/models` (for example `qwen/qwen4-35b-a3b`).
 5. Jan does not detect a custom model's capabilities. To let the model call tools, click the pencil next to it and turn
    on Tools under Capabilities.
 

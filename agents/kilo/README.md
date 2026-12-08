@@ -19,8 +19,8 @@ The installer's own tests (`test/install/kilo.sh`, 9 cases) cover these file edi
 
 ## By hand
 
-Values: `BASE_URL` is `https://tensorfactory.ai/v1`, `API_KEY` is your `tf_...` key, `MODEL` is a chat model id
-from https://tensorfactory.ai/v1/models, `CONTEXT_TOKENS` is its `context_length`. The list gives no output limit;
+Values: `BASE_URL` is `https://api.tensorfactory.ai/v1`, `API_KEY` is your `tf_...` key, `MODEL` is a chat model id
+from https://api.tensorfactory.ai/v1/models, `CONTEXT_TOKENS` is its `context_length`. The list gives no output limit;
 pick `MAX_OUTPUT_TOKENS` yourself (a call that sends none may write up to 4,096 tokens).
 
 - **Extension:** Settings, Providers tab, Custom provider. Provider ID `tensorfactory`, Provider API "OpenAI

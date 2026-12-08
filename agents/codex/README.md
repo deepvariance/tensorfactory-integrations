@@ -29,8 +29,8 @@ This puts each file back exactly as it was. If you changed one of them since set
 Copy the top-level keys of [config.toml](config.toml) above the first table in `~/.codex/config.toml`, and its
 `[model_providers.tensorfactory]` table anywhere below. Then `export TENSORFACTORY_API_KEY=<your key>`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model id from `GET https://tensorfactory.ai/v1/models`
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model id from `GET https://api.tensorfactory.ai/v1/models`
 - `CONTEXT_TOKENS`: that model's `context_length` from the same list, as a plain number
 
 Replace a placeholder only where it is a whole value. `TENSORFACTORY_API_KEY` contains one and stays as it is.

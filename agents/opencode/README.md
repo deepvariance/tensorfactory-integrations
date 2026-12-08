@@ -10,7 +10,7 @@ It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a cha
 
 ## What it changes
 
-- `~/.config/opencode/opencode.json` (or `opencode.jsonc` if that is the one you have): adds a `tensorfactory` provider pointing at `https://tensorfactory.ai/v1`, and sets it as the default `model`. The provider reads your key from `~/.config/tensorfactory/api_key`, so the key itself is never written into this file.
+- `~/.config/opencode/opencode.json` (or `opencode.jsonc` if that is the one you have): adds a `tensorfactory` provider pointing at `https://api.tensorfactory.ai/v1`, and sets it as the default `model`. The provider reads your key from `~/.config/tensorfactory/api_key`, so the key itself is never written into this file.
 
 If your settings file has comments (JSONC), the script leaves it alone and says so. Then use the manual config below.
 
@@ -26,8 +26,8 @@ This puts each file back exactly as it was. If you changed one of them since set
 
 [opencode.jsonc](opencode.jsonc) uses the same shape as the installer (`provider`, `npm`, `options`), which OpenCode 1.19.6 loads; a chat through this hand-made file has not run yet. OpenCode's docs now show a `providers` / `package` / `settings` shape, but OpenCode 1.19.6 (the latest on npm, 2026-12-07) fails with that one ("Unexpected server error"). Merge it into `~/.config/opencode/opencode.json`, replace the placeholders, and export your key as `TENSORFACTORY_API_KEY`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
 - `CONTEXT_TOKENS`: that model's `context_length` in the same list
 - `MAX_OUTPUT_TOKENS`: the longest reply you want. A request without `max_tokens` gets up to 4,096 tokens.
 

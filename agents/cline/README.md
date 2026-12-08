@@ -19,8 +19,8 @@ The installer's own tests (`test/install/cline.sh`, 24 cases) cover these file e
 
 ## By hand
 
-Values: `BASE_URL` is `https://tensorfactory.ai/v1`, `API_KEY` is your `tf_...` key, `MODEL` is a chat model id
-from https://tensorfactory.ai/v1/models (one with a `context_length`).
+Values: `BASE_URL` is `https://api.tensorfactory.ai/v1`, `API_KEY` is your `tf_...` key, `MODEL` is a chat model id
+from https://api.tensorfactory.ai/v1/models (one with a `context_length`).
 
 - **Extension:** open Cline's settings (the gear), set API Provider to "OpenAI Compatible", then fill in Base URL,
   API Key and Model. Under Model Configuration, set Context Window to the model's `context_length` from the list.

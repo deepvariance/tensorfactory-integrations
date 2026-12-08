@@ -28,8 +28,8 @@ Not run yet as a hand-made file. [config.toml](config.toml) is the config instal
 mkdir -p ~/.config/tensorfactory && (umask 077 && printf '%s' 'API_KEY' > ~/.config/tensorfactory/api_key)
 ```
 
-- `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
-- `BASE_URL`: `https://tensorfactory.ai/v1`
+- `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
 - `KEY_FILE`: the full path of that key file, such as `/Users/you/.config/tensorfactory/api_key`
 - `API_KEY`: your TensorFactory API key (`tf_...`)
 

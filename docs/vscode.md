@@ -44,7 +44,7 @@ npx @tensorfactory/vscode --health   # is TensorFactory up?
 
 | | |
 |---|---|
-| `--base-url <url>` | Use another API address (default `https://tensorfactory.ai/v1`), or set `TENSORFACTORY_BASE_URL` |
+| `--base-url <url>` | Use another API address (default `https://api.tensorfactory.ai/v1`), or set `TENSORFACTORY_BASE_URL` |
 | `--yes` | Don't ask anything (needs `TENSORFACTORY_API_KEY`) |
 | `--health` | Check the API and exit |
 

@@ -1,7 +1,7 @@
 # Mastra
 
 Use an AI SDK OpenAI provider with a custom `baseURL`, and call `provider.chat(...)` so it uses Chat Completions. Set
-`BASE_URL` to `https://tensorfactory.ai/v1`, read `API_KEY` from an env var on your server, and set `MODEL` to a chat
+`BASE_URL` to `https://api.tensorfactory.ai/v1`, read `API_KEY` from an env var on your server, and set `MODEL` to a chat
 model id from `GET /v1/models` (see [the quickstart](../../quickstart/README.md)). The API sends no CORS headers, so
 run this server side.
 

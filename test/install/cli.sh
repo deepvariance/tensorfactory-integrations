@@ -29,13 +29,13 @@ OC=opencode/opencode.json
 # several tools in one run, then uninstall of everything
 cli_home
 tf opencode crush
-check "two tools: opencode set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "two tools: opencode set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 check "two tools: crush set up" grep -q 'provider add tensorfactory' "$CONF/crush/crushrc"
 tf status
-check "status: opencode set up with its model" says 'OpenCode.*set up with qwen/qwen3-8b'
+check "status: opencode set up with its model" says 'OpenCode.*set up with qwen/qwen4-35b-a3b'
 check "status: zed not found" says 'Zed.*not found'
 check "uninstall all: refused without a terminal or --yes" fails uninstall
-check "uninstall all: nothing removed yet" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "uninstall all: nothing removed yet" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 tf uninstall --yes
 check "uninstall all: opencode file gone" absent "$CONF/$OC"
 check "uninstall all: crush file gone" absent "$CONF/crush/crushrc"
@@ -46,7 +46,7 @@ cli_home
 mkdir -p "$CONF/zed"; printf '{\n  "language_models": {}\n}\n' > "$CONF/zed/settings.json"; cp "$CONF/zed/settings.json" "$HOME/zed-before"
 check "a failing tool fails the run" fails zed opencode
 check "the failing tool's file is untouched" same "$CONF/zed/settings.json" "$HOME/zed-before"
-check "the next tool is still set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "the next tool is still set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 check "the key stays for the tool that worked" [ -s "$CONF/tensorfactory/api_key" ]
 
 # --yes sets up what it finds, and nothing else
@@ -64,18 +64,18 @@ check "no arguments and no terminal: shows usage" says 'install.sh status'
 # the guided setup: the found tool is ticked, Enter takes the default model, y confirms
 cli_home; fake_tool opencode; keys '\n\ny'
 tf
-check "wizard: found tool set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "wizard: found tool set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 check "wizard: shows the tool" says 'OpenCode'
-check "wizard: test call answered" says '1-token test call to qwen/qwen3-8b answered'
+check "wizard: test call answered" says '1-token test call to qwen/qwen4-35b-a3b answered'
 check "wizard: key never printed" no_key_in_output
-check "wizard: the menu showed the model's context" grep -q 'Use qwen/qwen3-8b.*40K context' "$HOME/tty-out"
+check "wizard: the menu showed the model's context" grep -q 'Use qwen/qwen4-35b-a3b.*40K context' "$HOME/tty-out"
 
 # pick another model, and tick a different tool
 cli_home; fake_tool opencode; keys ' jjjjjjjjjj \nj\nj\ny'
 tf
-check "wizard: the picker flags a model without tool calls" grep -q 'gpt-oss-20b.*no tool calls' "$HOME/tty-out"
+check "wizard: the picker flags a model without tool calls" grep -q 'deepseek-v4.1-flash.*no tool calls' "$HOME/tty-out"
 check "wizard: unticked tool left alone" absent "$CONF/$OC"
-check "wizard: ticked tool set up with the other model" grep -q 'tensorfactory/openai/gpt-oss-20b' "$CONF/crush/crushrc"
+check "wizard: ticked tool set up with the other model" grep -q 'tensorfactory/deepseek/deepseek-v4.1-flash' "$CONF/crush/crushrc"
 
 # found tools come first: with only Crush here, Enter sets up Crush; the rest just say "not installed"
 cli_home; fake_tool crush; keys '\n\ny'
@@ -106,11 +106,11 @@ check "install: shows the tool's own command" says 'curl -fsSL https://opencode.
 check "install: the installer ran on y" [ -e "$HOME/installer-ran" ]
 check "install: the tool is there now" [ -x "$HOME/bin/opencode" ]
 check "install: says so" says 'Installed OpenCode'
-check "install: settings set up too" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "install: settings set up too" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny\n'
 tf
 check "install: Enter means no" absent "$HOME/installer-ran"
-check "install: skipped, settings still set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "install: skipped, settings still set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 cli_home; fake_installer opencode opencode.ai/v2/install
 tf opencode
 check "named tool: never installs" absent "$HOME/installer-ran"
@@ -133,6 +133,11 @@ keys ' \n\nyy'
 tf
 check "install: a failed download is not called installed" not_in 'Installed OpenCode' "$HOME/out"
 check "install: says the installer stopped" says "installer stopped"
+# more tools than the 12-row window: the last row can still be picked
+cli_home; keys 'jjjjjjjjjjjjjj \n\nyn'
+tf
+check "long list: the last row (Factory Droid) set up" [ -s "$HOME/.factory/settings.json" ]
+check "long list: the window scrolled" grep -q 'Factory Droid' "$HOME/tty-out"
 cli_home; keys ' jjjjjjjjjj \n\nyn'
 tf
 check "no method here: says where to look" says 'see agents/'
@@ -148,7 +153,7 @@ check "wizard: q changes nothing" nothing_left
 # numbered questions for a terminal without arrow keys
 cli_home; fake_tool opencode; keys '\n2\n2\ny\n'; TF_PLAIN=1; export TF_PLAIN
 tf
-check "plain: set up with the second model" jq_is "$CONF/$OC" .model tensorfactory/openai/gpt-oss-20b
+check "plain: set up with the second model" jq_is "$CONF/$OC" .model tensorfactory/deepseek/deepseek-v4.1-flash
 unset TF_PLAIN
 
 # browser sign-in: a code, the browser opened on it, the key saved privately
@@ -161,7 +166,7 @@ check "login: key file is private" [ -n "$(find "$CONF/tensorfactory/api_key" -p
 check "login: browser opened on the code" grep -qx 'https://tensorfactory.ai/cli?code=WXYZ-2345' "$HOME/opened"
 check "login: code shown" says 'WXYZ-2345'
 check "login: key never printed" no_key_in_output
-check "login: tool set up with it" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "login: tool set up with it" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 tf status
 check "login: status names the key" says 'CLI: testbox'
 tf uninstall --yes
@@ -201,7 +206,7 @@ cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 keys '\n\n\ntf_pasted_key\n\ny'
 tf
 check "no route: falls back to a pasted key" [ "$(cat "$CONF/tensorfactory/api_key")" = tf_pasted_key ]
-check "no route: tool set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "no route: tool set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 check "no route: pasted key never printed" not_in tf_pasted_key "$HOME/out" "$HOME/tty-out"
 
 # a sign-in page on another host is never opened: paste a key instead
@@ -240,7 +245,7 @@ rm "$CONF/$OC"
 check "doctor: a missing file fails" fails doctor
 check "doctor: names the missing file" says "$OC is gone"
 tf doctor --yes
-check "doctor --yes: set up again" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen3-8b
+check "doctor --yes: set up again" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 check "doctor --yes: says so" says 'set up again'
 tf uninstall --yes
 check "doctor: uninstall afterwards leaves nothing" nothing_left

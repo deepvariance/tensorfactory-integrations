@@ -515,7 +515,7 @@ test('the default base URL is TensorFactory', async () => {
     () => jsonResponse(MODEL_LIST),
     async (calls) => {
       await new TensorFactoryProvider(fakeContext({ key: 'tf-x' })).provideLanguageModelChatInformation({ silent: true });
-      assert.equal(calls[0].url, 'https://tensorfactory.ai/v1/models');
+      assert.equal(calls[0].url, 'https://api.tensorfactory.ai/v1/models');
     },
   );
 });
@@ -602,7 +602,7 @@ test('setup command: a key from TENSORFACTORY_API_KEY is checked, then stored', 
       () => jsonResponse(MODEL_LIST),
       async (calls) => {
         await run.handlers['tensorfactory.setup']();
-        assert.equal(calls[0].url, 'https://tensorfactory.ai/v1/models');
+        assert.equal(calls[0].url, 'https://api.tensorfactory.ai/v1/models');
         assert.equal(calls[0].init.headers.Authorization, 'Bearer tf-env-key');
       },
     );
@@ -718,7 +718,7 @@ test('a streamed response emits text parts and a completed tool call', async () 
     assert.equal(call.name, 'get_weather');
     assert.deepEqual(call.input, { city: 'Paris' }, 'argument fragments must be reassembled across chunks');
 
-    assert.equal(calls[0].url, 'https://tensorfactory.ai/v1/chat/completions');
+    assert.equal(calls[0].url, 'https://api.tensorfactory.ai/v1/chat/completions');
     assert.equal(calls[0].init.headers.Authorization, 'Bearer tf-x');
     assert.equal(JSON.parse(calls[0].init.body).model, 'chat/coder');
   } finally {

@@ -1,0 +1,25 @@
+[project]
+name = "tensorfactory"
+version = "0.1.0"
+description = "Set up TensorFactory in your coding tools (uvx tensorfactory), and a small client for its API"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/deepvariance/tensorfactory-integrations"
+
+[project.scripts]
+tensorfactory = "tensorfactory.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tensorfactory"]
+
+[tool.hatch.build]
+# install.sh is copied in by scripts/build-packages.sh before building (git-ignored here)
+artifacts = ["src/tensorfactory/install.sh"]
