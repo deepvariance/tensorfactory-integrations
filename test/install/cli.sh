@@ -22,6 +22,14 @@ fake_tool() { printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/$1"; chmod +x "$HOME/bin
 # shellcheck disable=SC2059  # the key presses are a printf format on purpose
 keys() { printf "$1" > "$HOME/keys"; TF_TTY_IN=$HOME/keys; export TF_TTY_IN; }  # $1: key presses, printf style
 fails() { ! sh "$SCRIPT" "$@" > "$HOME/out" 2>&1; }
+# tf_pty: run the guided setup on a real terminal (a pty), typing the key presses from keys(); screen in $HOME/tty-out
+PY=$(command -v python3)
+# shellcheck disable=SC2016  # expanded by the inner sh
+tf_pty() {
+  "$PY" "$ROOT/test/install/pty_run.py" "$HOME/keys" "$HOME/tty-out" -- \
+    env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh -c 'sh "$0" > "$HOME/out" 2>&1' "$SCRIPT" \
+    || { cat "$HOME/out"; return 1; }
+}
 says() { grep -q "$1" "$HOME/out"; }
 not_in() { ! grep -q "$@"; }
 OC=opencode/opencode.json
@@ -92,7 +100,8 @@ case "\$*" in
   *$2*)
     : > "\$HOME/installer-ran"; out=''; prev=''
     for a; do [ "\$prev" = -o ] && out=\$a; prev=\$a; done
-    script='printf "#!/bin/sh\\nexit 0\\n" > "\$HOME/bin/$1"; chmod +x "\$HOME/bin/$1"'
+    script='printf "#!/bin/sh\\nexit 0\\n" > "\$HOME/bin/$1"; chmod +x "\$HOME/bin/$1"
+if [ -n "\${TENSORFACTORY_API_KEY:-}" ]; then : > "\$HOME/installer-saw-key"; fi'
     if [ -n "\$out" ]; then printf '%s\n' "\$script" > "\$out"; else printf '%s\n' "\$script"; fi
     exit 0 ;;
 esac
@@ -101,12 +110,19 @@ EOF
   chmod +x "$HOME/bin/curl"
 }
 cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\nyy'
-tf
+tf_pty
 check "install: shows the tool's own command" says 'curl -fsSL https://opencode.ai/v2/install | bash'
 check "install: the installer ran on y" [ -e "$HOME/installer-ran" ]
 check "install: the tool is there now" [ -x "$HOME/bin/opencode" ]
 check "install: says so" says 'Installed OpenCode'
 check "install: settings set up too" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
+check "install: the installer never sees the API key" absent "$HOME/installer-saw-key"
+# the same answers from a file (not a terminal) can't approve an install
+cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\nyy'
+tf
+check "install: a file can't say yes" absent "$HOME/installer-ran"
+check "install: says it needs a terminal" grep -q 'needs a terminal' "$HOME/tty-out"
+check "install: file answers still set up the settings" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny\n'
 tf
 check "install: Enter means no" absent "$HOME/installer-ran"
@@ -125,14 +141,19 @@ cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\n\n'; TF_
 tf
 check "install: numbered mode, Enter means no" absent "$HOME/installer-ran"
 cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\ny\n'; TF_PLAIN=1; export TF_PLAIN
-tf
+tf_pty
 check "install: numbered mode, y installs" [ -e "$HOME/installer-ran" ]
 unset TF_PLAIN
 cli_home; printf '#!/bin/sh\ncase "$*" in *opencode.ai/v2/install*) exit 22 ;; esac\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
 keys ' \n\nyy'
-tf
+tf_pty
 check "install: a failed download is not called installed" not_in 'Installed OpenCode' "$HOME/out"
 check "install: says the installer stopped" says "installer stopped"
+# a base URL on another host is allowed, with a note that the key goes there
+cli_home; TENSORFACTORY_BASE_URL=https://example.test/v1 sh "$SCRIPT" status > "$HOME/out" 2>&1 || :
+check "other host: says the key is sent there" says 'your API key is sent there'
+cli_home; tf status
+check "own host: no note" not_in 'is sent there' "$HOME/out"
 # more tools than the 12-row window: the last row can still be picked
 cli_home; keys 'jjjjjjjjjjjjjj \n\nyn'
 tf

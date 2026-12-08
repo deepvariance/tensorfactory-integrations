@@ -166,6 +166,9 @@ ask_yes() {
 ask_no() {
   tty_open
   ask_out "$1 [y/N] "
+  # only a person at a real terminal can say yes: a file of answers (or anything not a terminal) means no
+  if [ ! -t 3 ]; then ask_out "no (this needs a terminal)
+"; return 1; fi
   if [ -n "$KEYS" ]; then
     raw_on; a=$(key); raw_off
     case $a in y|Y) ask_out "yes
@@ -889,6 +892,7 @@ install_cmd() {
     droid) echo 'curl -fsSL https://app.factory.ai/cli | sh' ;;
   esac
 }
+# Another project's installer runs without TENSORFACTORY_API_KEY in its environment.
 # run_installer <command>: "curl ... <url> | sh|bash" downloads first, so a failed download fails (sh has no pipefail);
 # any other command (npm, brew) runs as written
 run_installer() {
@@ -897,8 +901,8 @@ run_installer() {
       u=''; for w in ${1%%|*}; do case $w in https://*) u=$w ;; esac; done
       [ -n "$u" ] || return 1
       curl -fsSL -A "$UA" "$u" -o "$TMP/installer" || return 1
-      "${1##*| }" "$TMP/installer" ;;
-    *) sh -c "$1" ;;
+      ( unset TENSORFACTORY_API_KEY; exec "${1##*| }" "$TMP/installer" ) ;;
+    *) ( unset TENSORFACTORY_API_KEY; exec sh -c "$1" ) ;;
   esac
 }
 # offer_install <tool>: show the tool's own installer and run it on a clear yes. Its settings are set up either way.
@@ -1136,6 +1140,11 @@ wizard() {
 }
 
 # ---------- main ----------
+# TENSORFACTORY_BASE_URL may point anywhere (a deliberate override): say so when the key would go to another host
+case $BASE_URL in
+  https://tensorfactory.ai/*|https://api.tensorfactory.ai/*|file://*) ;;
+  *) printf 'tensorfactory: note: TENSORFACTORY_BASE_URL is %s, so your API key is sent there.\n' "$BASE_URL" >&2 ;;
+esac
 case $CMD in
   status) status; exit 0 ;;
   doctor) doctor; exit $? ;;
