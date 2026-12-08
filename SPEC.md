@@ -145,8 +145,10 @@ read the same way, as the TensorFactory curl installer `install.sh` does). Per e
 | Context | `context_length`, else `capabilities.context` | `32768` |
 | Image input | `capabilities.inputs` includes `"image"` | `false` |
 
-**Default model:** the first id in `most_run` that is a chat model, and tool-capable once any entry
-carries a tools flag; otherwise the first such model; otherwise the first chat model. The rules live
+**Default model:** among chat models whose `status` is `available` (or absent), tool-capable once any
+entry carries a tools flag: the first id in `most_run` that lists at least 64,000 tokens of context,
+else the first such model; when none lists that much, the first such id in `most_run`, else the first
+such model; otherwise the first chat model. Coming-soon chat models are not listed at all. The rules live
 in `src/models.js` and match `install.sh`, so every installer
 picks the same default. Never hardcode a model list.
 

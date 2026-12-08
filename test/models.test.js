@@ -96,3 +96,27 @@ test('a plain `data` list, with no kind, still finds the chat models by their co
   assert.deepEqual(chatModels(body).map((m) => m.id), ['chat/a', 'chat/b']);
   assert.equal(pickDefaultModel(body), 'chat/b');
 });
+
+test('default: a listed context of at least 64,000 wins over a more-run small one', () => {
+  const list = {
+    most_run: ['small', 'big'],
+    items: [
+      { id: 'small', kind: 'language', context_length: 32768, capabilities: { tools: true } },
+      { id: 'big', kind: 'language', context_length: 262144, capabilities: { tools: true } },
+    ],
+  };
+  assert.equal(pickDefaultModel(list), 'big');
+  assert.equal(pickDefaultModel({ ...list, items: [list.items[0]] }), 'small', 'small only: still a default');
+});
+
+test('coming-soon chat models are neither listed nor the default', () => {
+  const list = {
+    most_run: ['soon'],
+    items: [
+      { id: 'soon', kind: 'language', status: 'soon', context_length: 262144, capabilities: { tools: true } },
+      { id: 'now', kind: 'language', status: 'available', context_length: 262144, capabilities: { tools: true } },
+    ],
+  };
+  assert.equal(pickDefaultModel(list), 'now');
+  assert.deepEqual(chatModels(list).map((entry) => entry.id), ['now']);
+});
