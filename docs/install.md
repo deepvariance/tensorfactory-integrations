@@ -16,6 +16,9 @@ curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrat
 | `doctor` | checks each setup with a 1-token test call and offers to repair it |
 | `login` | signs in with your browser and saves a new key |
 
+If a tool you tick isn't installed, it offers that tool's own installer and runs it only if you answer `y`
+([the commands and their sources](installers.md)).
+
 The key comes from `TENSORFACTORY_API_KEY`, a browser sign-in, or a key you paste, and is kept in
 `~/.config/tensorfactory/api_key`. It needs `curl`, plus `jq` for the model list and JSON settings (macOS 15 and later
 have both; on Linux, `apt install jq` or your package manager's equivalent).
