@@ -15,6 +15,7 @@ TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
 UA='TensorFactory-installer/2'
+ME=${TF_CMD:-install.sh}   # how hints name this command (the npm and Python wrappers set tensorfactory)
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'tensorfactory: %s\n' "$*" >&2; exit 1; }
@@ -33,14 +34,14 @@ usage() {
   cat <<EOF
 Set up TensorFactory in your coding tools, check it, or take it out again.
 
-  install.sh                          ask which tools to set up (needs a terminal)
-  install.sh <tool>... [--model <id>] set up these tools
-  install.sh --yes                    set up every tool found on this computer, without asking
-  install.sh <tool> --uninstall       put that tool's files back the way they were
-  install.sh uninstall                take TensorFactory out of every tool
-  install.sh status                   show where TensorFactory is set up
-  install.sh doctor                   check the setup and offer to repair it
-  install.sh login                    sign in with your browser and save a new API key
+  $ME                          ask which tools to set up (needs a terminal)
+  $ME <tool>... [--model <id>] set up these tools
+  $ME --yes                    set up every tool found on this computer, without asking
+  $ME <tool> --uninstall       put that tool's files back the way they were
+  $ME uninstall                take TensorFactory out of every tool
+  $ME status                   show where TensorFactory is set up
+  $ME doctor                   check the setup and offer to repair it
+  $ME login                    sign in with your browser and save a new API key
 
 Tools: $TOOLS
 The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
@@ -766,7 +767,7 @@ tool_hints() {
       [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
   esac
   [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
-  [ -n "${WIZARD:-}" ] || say "Undo it any time: install.sh $TOOL --uninstall"
+  [ -n "${WIZARD:-}" ] || say "Undo it any time: $ME $TOOL --uninstall"
 }
 # run_tool <tool>: set it up in a subshell. A setup that stops halfway is rolled back, so it leaves every file as it
 # found it, and the other tools in this run go on.
@@ -825,12 +826,12 @@ test_call() {
   if jq -e '(.choices | type) == "array"' "$TMP/answer.json" > /dev/null 2>&1; then return 0; fi
   msg=$(jq -r '(.error.message // .error // .message // empty) | tostring' "$TMP/answer.json" 2>/dev/null | head -c 200) || msg=''
   case $s:$msg in
-    401:*|*:*[Ii]nvalid*key*|*:*[Uu]nauthori*) CALL_FIX="The key was refused. Sign in again with: install.sh login" ;;
+    401:*|*:*[Ii]nvalid*key*|*:*[Uu]nauthori*) CALL_FIX="The key was refused. Sign in again with: $ME login" ;;
     402:*|*:*[Cc]redit*|*:*[Bb]alance*) CALL_FIX="Your account is out of credit. Add credit on the Billing page of the console." ;;
-    404:*|*:*[Mm]odel*) CALL_FIX="The model $MODEL didn't answer. Pick another one: install.sh uninstall, then install.sh" ;;
-    429:*) CALL_FIX="Too many requests just now. Wait a minute and run: install.sh doctor" ;;
-    000:*) CALL_FIX="Couldn't reach $BASE_URL. Check your connection and run: install.sh doctor" ;;
-    *) CALL_FIX="TensorFactory answered ${s}${msg:+: $msg}. Run install.sh doctor again in a minute." ;;
+    404:*|*:*[Mm]odel*) CALL_FIX="The model $MODEL didn't answer. Pick another one: $ME uninstall, then $ME" ;;
+    429:*) CALL_FIX="Too many requests just now. Wait a minute and run: $ME doctor" ;;
+    000:*) CALL_FIX="Couldn't reach $BASE_URL. Check your connection and run: $ME doctor" ;;
+    *) CALL_FIX="TensorFactory answered ${s}${msg:+: $msg}. Run $ME doctor again in a minute." ;;
   esac
   return 1
 }
@@ -855,7 +856,7 @@ status() {
     elif why=$(found "$t"); then say "    $(paint 33 '·') $(printf '%-17s' "$n") found ($why), not set up"
     else say "    $(dim "- $(printf '%-17s' "$n") not found")"; fi
   done
-  [ -n "$(installed_tools)" ] || say "Set it up with: install.sh"
+  [ -n "$(installed_tools)" ] || say "Set it up with: $ME"
 }
 doctor() {
   problems=0 fixes=''
@@ -865,7 +866,7 @@ doctor() {
     if [ -z "$(find "$KEY_FILE" -perm 0600)" ]; then chmod 600 "$KEY_FILE"; say "  $(tick) Key file: made it readable only by you"
     else say "  $(tick) Key file: $(tilde "$KEY_FILE"), readable only by you"; fi
   else
-    say "  $(cross) No key saved. Fix: install.sh login"; problems=$((problems + 1))
+    say "  $(cross) No key saved. Fix: $ME login"; problems=$((problems + 1))
   fi
   if [ -s "$KEY_FILE" ] && read_models; then say "  $(tick) $BASE_URL answers"
   elif [ -s "$KEY_FILE" ]; then say "  $(cross) Couldn't read $BASE_URL/models. Check your connection."; problems=$((problems + 1)); fi
@@ -883,7 +884,7 @@ doctor() {
     if [ -n "$bad" ]; then say "  $(cross) $n: $bad"; problems=$((problems + 1)); fixes="$fixes $t"
     else say "  $(tick) $n${m:+: $m}"; [ -z "$changed" ] || say "    $(dim "you edited $changed since setup, which is fine")"; fi
   done
-  [ -n "$(installed_tools)" ] || say "  $(dim 'No tool is set up yet. Set one up with: install.sh')"
+  [ -n "$(installed_tools)" ] || say "  $(dim "No tool is set up yet. Set one up with: $ME")"
   if [ -s "$KEY_FILE" ] && [ -n "$models_ok" ] && [ -n "$(installed_tools)" ]; then
     first=$(installed_tools | cut -d' ' -f1)
     MODEL=$(sed -n 's/^model=//p' "$TF_DIR/installs/$first/info" 2>/dev/null)
@@ -897,7 +898,7 @@ doctor() {
       state_of "$t"; KEEP_KEY=1; uninstall > /dev/null; KEEP_KEY=''; MODEL=''; pick_model
       try_tool "$t" > /dev/null
       if [ "$RC" -eq 0 ]; then say "  $(tick) $(name_of "$t") set up again with $MODEL"; problems=$((problems - 1))
-      else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: install.sh $t"; fi
+      else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: $ME $t"; fi
     fi
   done
   if [ "$problems" -eq 0 ]; then say "All good."; return 0; fi
@@ -958,7 +959,7 @@ wizard() {
     else say "$(cross) The test call failed. $CALL_FIX"; fi
   fi
   say ''
-  say "$(dim 'See it any time: install.sh status    Check it: install.sh doctor    Undo it all: install.sh uninstall')"
+  say "$(dim "See it any time: $ME status    Check it: $ME doctor    Undo it all: $ME uninstall")"
   [ "$fail_n" -eq 0 ]
 }
 
@@ -981,7 +982,7 @@ case $CMD in
     fi
     rm -f "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"; KEY_CREATED=''
     for f in "$TMP"/old/* "$TMP"/old/.[!.]*; do if [ -e "$f" ]; then cp -p "$f" "$TF_DIR/"; fi; done
-    [ "$LOGIN_RC" = 2 ] || say "Browser sign-in isn't available right now. Set TENSORFACTORY_API_KEY, or run install.sh and paste a key."
+    [ "$LOGIN_RC" = 2 ] || say "Browser sign-in isn't available right now. Set TENSORFACTORY_API_KEY, or run $ME and paste a key."
     exit 1 ;;
   uninstall) MODE=uninstall ;;
 esac
@@ -1003,7 +1004,7 @@ fi
 if [ -z "$TOOL_LIST" ]; then
   if [ -n "$YES" ]; then
     TOOL_LIST=$(found_not_set_up)
-    [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: install.sh <tool>"
+    [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: $ME <tool>"
     say "Found: $TOOL_LIST"
   elif can_ask; then
     safe "the URL" "$BASE_URL"; wizard; exit $?
