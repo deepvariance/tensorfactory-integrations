@@ -422,11 +422,11 @@ pick_model() {
     # The context size is context_length, or capabilities.context in older lists.
     # Chat models: kind language or chat in `items`; a plain `data` list has no kind, so a context size marks one.
     MODEL=$(jq -r '
-      def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
+      def tools: (try .capabilities.tools catch null) as $c | if ($c | type) == "boolean" then $c else .tools == true end;
       def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
       def chat: if has("kind") then .kind == "language" or .kind == "chat"
         else .context_length != null or (try (.capabilities.context != null) catch false) end;
-      def ready: (.status // "available") == "available";
+      def ready: (.status | if . == null then "available" else . end) == "available";
       def roomy: ((.context_length // (try .capabilities.context catch null)) | numbers) >= 64000;
       [(.items // .data // [])[] | objects | select(chat and ready)] as $all
       | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end) as $tooled
@@ -983,8 +983,8 @@ chat_models() {
          ((.context_length // (try .capabilities.context catch null)) | numbers | "\((. / 1024) | floor)K context")]
       | join(", "));
     def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
-    def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
-    ([(.items // .data // [])[] | objects | select(chat and (.status // "available") == "available")]) as $all
+    def tools: (try .capabilities.tools catch null) as $c | if ($c | type) == "boolean" then $c else .tools == true end;
+    ([(.items // .data // [])[] | objects | select(chat and (.status | if . == null then "available" else . end) == "available")]) as $all
     | (any($all[]; flagged)) as $flags
     | ([$first] + (.most_run // [])) as $top
     | $all | sort_by(.id as $i | ($top | index($i)) // 1e9)[]

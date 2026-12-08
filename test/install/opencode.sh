@@ -71,6 +71,13 @@ jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .status = "soon"
 tf opencode
 check "coming soon passed over" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
+# capabilities.tools decides when both flags are there, as in the VS Code CLI
+new_home; F=$CONF/opencode/opencode.json
+jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .capabilities = {tools: false} | .tools = true elif .id == "qwen/qwen4-35b-a3b" then .capabilities = {tools: true} else . end)' \
+  "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "capabilities.tools wins" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
+
 # an OpenAI-shaped list ({data: [...]}) works too
 new_home; F=$CONF/opencode/opencode.json
 jq '{data: [.items[] | select(.kind == "language")]}' "$FIX/api/models.json" > "$HOME/api/v1/models"
