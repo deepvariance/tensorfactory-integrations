@@ -130,14 +130,14 @@ record.
 | [GitHub Copilot CLI](agents/copilot-cli/) |  | Not run yet |
 | [Crush](agents/crush/) | yes | Verified 2026-12-07 (installer config) |
 | [Cursor](agents/cursor/) |  | Not run yet |
-| [Factory Droid](agents/factory-droid/) |  | Not run yet |
+| [Factory Droid](agents/factory-droid/) | yes | Not run yet (installer tested with stand-in files) |
 | [Goose](agents/goose/) | yes | Verified 2026-12-07 (installer config) |
-| [Hermes Agent](agents/hermes-agent/) |  | Not run yet |
+| [Hermes Agent](agents/hermes-agent/) | yes | Not run yet (installer tested with stand-in files) |
 | [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) |  | Not run yet |
 | [Kilo Code (VS Code and CLI)](agents/kilo/) | yes | Verified 2026-12-07 (installer config) |
 | [oh-my-pi (`omp`)](agents/oh-my-pi/) | yes | Not run yet (installer config ran against a stand-in API) |
 | [Open Interpreter](agents/interpreter/) | yes | Verified 2026-12-07 with 0.0.71 (installer config) |
-| [OpenClaw](agents/openclaw/) |  | Not run yet |
+| [OpenClaw](agents/openclaw/) | yes | Not run yet (installer tested with stand-in files) |
 | [OpenCode](agents/opencode/) | yes | Verified 2026-12-07 (installer config) |
 | [Pi](agents/pi/) | yes | Verified 2026-12-07 (installer config) |
 | [Qwen Code](agents/qwen/) | yes | Verified 2026-12-07 (installer config) |

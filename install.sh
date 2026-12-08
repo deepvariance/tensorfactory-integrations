@@ -11,7 +11,7 @@ CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key
 KEY_INFO=$TF_DIR/key-info
-TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp"
+TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp hermes openclaw droid"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
 UA='TensorFactory-installer/2'
@@ -25,7 +25,8 @@ name_of() {
   case $1 in
     opencode) echo OpenCode ;; cline) echo Cline ;; kilo) echo 'Kilo Code' ;; zed) echo Zed ;; goose) echo Goose ;;
     aider) echo Aider ;; pi) echo Pi ;; interpreter) echo 'Open Interpreter' ;; codex) echo 'Codex CLI' ;;
-    qwen) echo 'Qwen Code' ;; crush) echo Crush ;; omp) echo 'oh-my-pi' ;; *) echo "$1" ;;
+    qwen) echo 'Qwen Code' ;; crush) echo Crush ;; omp) echo 'oh-my-pi' ;;
+    hermes) echo 'Hermes Agent' ;; openclaw) echo OpenClaw ;; droid) echo 'Factory Droid' ;; *) echo "$1" ;;
   esac
 }
 
@@ -439,7 +440,8 @@ safe_path() { case $1 in *[\'\"\\\$\`#]*|*[![:print:]]*) die "the path $1 has ch
 # ---------- files, backups and the manifest ----------
 # manifest lines: <path> <tab> absent|<backup file> <tab> <checksum after install> <tab> kind
 # kind: "json <paths>" (the JSON key paths install set), "mark" (marked text blocks) or "own" (a file wholly ours).
-# A path entry {"in": <path>, "id": <id>} means one element of the array at <path>: the element whose .id is <id>.
+# A path entry {"in": <path>, "id": <id>} means one element of the array at <path>: the element whose .id is <id>
+# (or whose field named by "key" is <id>).
 remember() {  # $1 path, $2 kind: back the file up before the first change
   case $1 in *"	"*|*"
 "*) die "$1: I can't track a path with a tab or line break in it." ;; esac
@@ -617,6 +619,50 @@ install_omp() {
   fi
 }
 
+# Hermes Agent: a model block in ~/.hermes/config.yaml and the key in ~/.hermes/.env, where Hermes keeps provider keys.
+# Hermes refuses a context under 64,000 tokens at startup, so such a model is refused here first.
+HERMES_DIR=${HERMES_HOME:-$HOME/.hermes}
+install_hermes() {
+  [ "${CONTEXT:-32768}" -ge 64000 ] || die "Hermes needs a model with at least 64,000 tokens of context; $MODEL has ${CONTEXT:-32768}. Pick another with --model <id>."
+  c=$HERMES_DIR/config.yaml
+  if has_key "$c" '^model:'; then die "$c already has a model block. Pick TensorFactory with: hermes model (values in agents/hermes-agent/README.md)"; fi
+  yml_plain "$c" || die "$c uses YAML I won't edit by line. Add TensorFactory by hand: see agents/hermes-agent/README.md."
+  printf 'model:\n  default: %s\n  provider: custom\n  base_url: %s\n  key_env: TENSORFACTORY_API_KEY\n  context_length: %s\n' \
+    "$MODEL" "$BASE_URL" "${CONTEXT:-32768}" | append_block "$c"
+  e=$HERMES_DIR/.env
+  if has_key "$e" '^[[:space:]]*(export[[:space:]]+)?TENSORFACTORY_API_KEY='; then return 0; fi
+  { printf 'TENSORFACTORY_API_KEY='; cat "$KEY_FILE"; printf '\n'; } | append_block "$e"
+  chmod 600 "$e"
+}
+
+# OpenClaw: a provider and the default model in ~/.openclaw/openclaw.json (plain JSON only: a JSON5 file is refused).
+OPENCLAW_DIR=${OPENCLAW_STATE_DIR:-$HOME/.openclaw}
+install_openclaw() {
+  jq_set "$OPENCLAW_DIR/openclaw.json" '[["models","providers","tensorfactory"],["agents","defaults","model","primary"]]' '
+    .models.providers.tensorfactory = {baseUrl: $base, apiKey: "${TENSORFACTORY_API_KEY}", api: "openai-completions",
+      models: [{id: $model, name: ($model + " (TensorFactory)"), contextWindow: $context, maxTokens: 8192}]}
+    | .agents.defaults.model.primary = ("tensorfactory/" + $model)'
+}
+
+# Factory Droid: one entry in customModels of ~/.factory/settings.json. Its window leaves room for the answer, and when
+# that is under Droid's 250,000-token compaction default (and no limit is set), the limit is lowered to 80% of it.
+FACTORY_DIR=$HOME/.factory
+install_droid() {
+  f=$FACTORY_DIR/settings.json
+  paths=$(jq -nc --arg m "$MODEL" '[{in: ["customModels"], key: "model", id: $m}]')
+  limit=$(( ${CONTEXT:-32768} - 8192 ))
+  if [ "$limit" -lt 250000 ] && ! { [ -s "$f" ] && jq -e 'has("compactionTokenLimit")' "$f" > /dev/null 2>&1; }; then
+    paths=$(printf '%s' "$paths" | jq -c '. + [["compactionTokenLimit"]]')
+    compact=$((limit * 4 / 5))
+  else compact=''; fi
+  jq_set "$f" "$paths" '
+    .customModels = ([(.customModels // [])[] | select(.model != $model)]
+      + [{model: $model, displayName: ($model + " (TensorFactory)"), baseUrl: $base, apiKey: "${TENSORFACTORY_API_KEY}",
+          provider: "generic-chat-completion-api", maxOutputTokens: 8192, maxContextLimit: $limit}])
+    | if $compact != "" then .compactionTokenLimit = ($compact | tonumber) else . end' \
+    --argjson limit "$limit" --arg compact "$compact"
+}
+
 # cat_nl <file>: print the file (if any), ending it with a line break when its last line has none
 cat_nl() { if [ -s "$1" ]; then cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; fi; }
 # append_block <file>: add stdin to the end of the file as a marked block (comment prefix "#")
@@ -729,11 +775,11 @@ undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths ins
     def back($p): if had($p) then setpath($p; $old[0] | getpath($p)) else delpaths([$p]) end;
     def prune($p): reduce range(($p | length) - 1; 0; -1) as $i (.;
       if (try getpath($p[:$i]) catch null) == {} and (had($p[:$i]) | not) then delpaths([$p[:$i]]) else . end);
-    def drop($p; $id):   # take our element out of the array, put back the one it replaced, keep what the user added
-      ([$old[0] | try getpath($p)[] catch empty | select(type == "object" and .id == $id)]) as $was
-      | ([try getpath($p)[] catch empty | select((type == "object" and .id == $id) | not)]) as $rest
+    def drop($p; $k; $id):   # take our element out of the array, put back the one it replaced, keep what the user added
+      ([$old[0] | try getpath($p)[] catch empty | select(type == "object" and .[$k] == $id)]) as $was
+      | ([try getpath($p)[] catch empty | select((type == "object" and .[$k] == $id) | not)]) as $rest
       | if had($p) or ($rest | length) > 0 then setpath($p; $was + $rest) else delpaths([$p]) end;
-    reduce $paths[] as $e (.; if ($e | type) == "object" then drop($e.in; $e.id) | prune($e.in) else back($e) | prune($e) end)
+    reduce $paths[] as $e (.; if ($e | type) == "object" then drop($e.in; $e.key // "id"; $e.id) | prune($e.in) else back($e) | prune($e) end)
   ' "$1" > "$TMP/out.json" && put "$1" < "$TMP/out.json"
 }
 undo_mark() {  # remove every marked block; refuse when a begin and end don't pair up
@@ -810,6 +856,9 @@ found() {
     qwen) cmd_or_dir qwen "${QWEN_HOME:-$HOME/.qwen}" ;;
     crush) cmd_or_dir crush "$CRUSH_DIR" ;;
     omp) cmd_or_dir omp "$OMP_DIR" ;;
+    hermes) cmd_or_dir hermes "$HERMES_DIR" ;;
+    openclaw) cmd_or_dir openclaw "$OPENCLAW_DIR" ;;
+    droid) cmd_or_dir droid "$FACTORY_DIR" ;;
     *) return 1 ;;
   esac
 }
@@ -830,6 +879,9 @@ install_cmd() {
           elif have bash; then echo 'curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash'; fi ;;
     crush) if have brew; then echo 'brew install charmbracelet/tap/crush'; elif have npm; then echo 'npm install -g @charmland/crush'; fi ;;
     omp) echo 'curl -fsSL https://omp.sh/install | sh' ;;
+    hermes) have bash && echo 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash' ;;
+    openclaw) have bash && echo 'curl -fsSL https://openclaw.ai/install.sh | bash' ;;
+    droid) echo 'curl -fsSL https://app.factory.ai/cli | sh' ;;
   esac
 }
 # run_installer <command>: "curl ... <url> | sh|bash" downloads first, so a failed download fails (sh has no pipefail);
@@ -867,12 +919,14 @@ tool_hints() {
     cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
     pi|interpreter|codex|crush|omp) say "Your key is read from $KEY_FILE each time." ;;
     aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
-    zed|goose|qwen)
+    hermes) say "Hermes reads the key from $HERMES_DIR/.env." ;;
+    zed|goose|qwen|openclaw|droid)
       say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
       say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
       [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
   esac
   [ -z "$OMP_HINT" ] || say "$OMP_HINT"
+  [ "$TOOL" != droid ] || say "Pick it in Droid under Custom Models in /model."
   [ "$TOOL" != omp ] || say "The first time, oh-my-pi sends a few short test requests to learn how the model's thinking switches on and off."
   [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
   [ -n "${WIZARD:-}" ] || say "Undo it any time: install.sh $TOOL --uninstall"
