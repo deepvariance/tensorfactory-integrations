@@ -5,7 +5,7 @@
 <p align="center"><strong>Use TensorFactory models in your coding tools. One command sets them up.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.png"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
 </p>
@@ -23,18 +23,18 @@ confirm, and every file it touches is backed up first. [All options](docs/instal
 
 <table>
   <tr>
-    <td align="center" width="120"><a href="agents/opencode/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/opencode.svg" alt="" height="36"><br>OpenCode</a></td>
-    <td align="center" width="120"><a href="agents/cline/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/cline.svg" alt="" height="36"><br>Cline</a></td>
-    <td align="center" width="120"><a href="agents/kilo/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/kilo.svg" alt="" height="36"><br>Kilo Code</a></td>
-    <td align="center" width="120"><a href="agents/zed/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/zed.svg" alt="" height="36"><br>Zed</a></td>
-    <td align="center" width="120"><a href="agents/goose/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/goose.svg" alt="" height="36"><br>Goose</a></td>
-    <td align="center" width="120"><a href="agents/aider/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/aider.svg" alt="" height="36"><br>Aider</a></td>
+    <td align="center" width="120"><a href="agents/opencode/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/opencode.png" alt="" height="36"><br>OpenCode</a></td>
+    <td align="center" width="120"><a href="agents/cline/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/cline.png" alt="" height="36"><br>Cline</a></td>
+    <td align="center" width="120"><a href="agents/kilo/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/kilo.png" alt="" height="36"><br>Kilo Code</a></td>
+    <td align="center" width="120"><a href="agents/zed/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/zed.png" alt="" height="36"><br>Zed</a></td>
+    <td align="center" width="120"><a href="agents/goose/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/goose.png" alt="" height="36"><br>Goose</a></td>
+    <td align="center" width="120"><a href="agents/aider/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/aider.png" alt="" height="36"><br>Aider</a></td>
   </tr>
   <tr>
-    <td align="center" width="120"><a href="agents/pi/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/pi.svg" alt="" height="36"><br>Pi</a></td>
+    <td align="center" width="120"><a href="agents/pi/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/pi.png" alt="" height="36"><br>Pi</a></td>
     <td align="center" width="120"><a href="agents/interpreter/">Open Interpreter</a></td>
     <td align="center" width="120"><a href="agents/codex/">Codex CLI</a></td>
-    <td align="center" width="120"><a href="agents/qwen/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/qwen.svg" alt="" height="36"><br>Qwen Code</a></td>
+    <td align="center" width="120"><a href="agents/qwen/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/qwen.png" alt="" height="36"><br>Qwen Code</a></td>
     <td align="center" width="120"><a href="agents/crush/"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/crush.png" alt="" height="36"><br>Crush</a></td>
     <td align="center" width="120"><a href="docs/vscode.md"><img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/logos/vscode.png" alt="" height="36"><br>VS Code</a></td>
   </tr>

@@ -1,12 +1,12 @@
 Tool logos, used only to show which tools these guides support. Each belongs to its project; fetched 2026-12-08 from:
 
-- opencode.svg: https://github.com/anomalyco/opencode/blob/dev/services/site/public/brand/files/opencode-logo-light-square.svg
-- kilo.svg: https://github.com/Kilo-Org/kilocode/blob/main/packages/kilo-vscode/assets/icons/kilo-light.svg
-- zed.svg: https://github.com/zed-industries/zed/blob/main/assets/images/zed_logo.svg
-- goose.svg: https://github.com/block/goose/blob/main/ui/desktop/src/images/icon.svg
-- aider.svg: https://github.com/Aider-AI/aider/blob/main/aider/website/assets/logo.svg
-- pi.svg: https://github.com/badlogic/pi-mono/blob/main/apps/p4-mac/App/AppIcon.icon/Assets/pi-logo-on-light.svg
-- qwen.svg: https://github.com/QwenLM/qwen-code/blob/main/packages/desktop/bootstrap/qwen-code-logo.svg
+- opencode.png: https://github.com/anomalyco/opencode/blob/dev/services/site/public/brand/files/opencode-logo-light-square.svg (converted to PNG)
+- kilo.png: https://github.com/Kilo-Org/kilocode/blob/main/packages/kilo-vscode/assets/icons/kilo-light.svg (converted to PNG)
+- zed.png: https://github.com/zed-industries/zed/blob/main/assets/images/zed_logo.svg (converted to PNG)
+- goose.png: https://github.com/block/goose/blob/main/ui/desktop/src/images/icon.svg (converted to PNG)
+- aider.png: https://github.com/Aider-AI/aider/blob/main/aider/website/assets/logo.svg (converted to PNG)
+- pi.png: https://github.com/badlogic/pi-mono/blob/main/apps/p4-mac/App/AppIcon.icon/Assets/pi-logo-on-light.svg (converted to PNG)
+- qwen.png: https://github.com/QwenLM/qwen-code/blob/main/packages/desktop/bootstrap/qwen-code-logo.svg (converted to PNG)
 - crush.png: https://github.com/charmbracelet/crush/blob/main/internal/ui/notification/crush-icon-solo.png (resized to 96 px)
-- cline.svg: https://github.com/cline/cline/blob/main/apps/vscode/assets/icons/icon.svg
+- cline.png: https://github.com/cline/cline/blob/main/apps/vscode/assets/icons/icon.svg (converted to PNG)
 - vscode.png: https://github.com/microsoft/vscode/blob/main/resources/linux/code.png
