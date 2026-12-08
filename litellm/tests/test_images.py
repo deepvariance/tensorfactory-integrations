@@ -112,6 +112,7 @@ def test_late_run_is_cancelled(api):
 @pytest.mark.parametrize("answer,words", [
     ((503, ""), "may still be running and charged: the cancel didn't go through"),
     ((200, "done"), "ended done as it was being cancelled"),
+    ((204, ""), "may still be running and charged: the cancel didn't go through"),
 ])
 def test_late_run_says_what_the_cancel_did(api, answer, words):
     api.finish, api.cancel_answer = "never", answer

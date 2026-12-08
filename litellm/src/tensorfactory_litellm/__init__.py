@@ -291,7 +291,12 @@ def _wait(left: float) -> int:
 
 def _cancelled(gen_id: str, answer: httpx.Response | Exception) -> str:
     """What a cancel request did, from the API's answer: the run's state after it, or why it didn't go through."""
-    status = answer.json().get("status") if isinstance(answer, httpx.Response) and answer.status_code < 400 else None
+    status = None
+    if isinstance(answer, httpx.Response) and answer.status_code < 400:
+        try:
+            status = answer.json().get("status")
+        except ValueError:  # not the generation the API answers with: the outcome is unknown
+            status = None
     if status == "cancelled":
         return f"run {gen_id} was cancelled (a cancelled run costs nothing)"
     if status in FINAL:

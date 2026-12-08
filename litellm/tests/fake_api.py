@@ -53,6 +53,8 @@ class FakeAPI:
             code, status = self.cancel_answer
             if code >= 400:
                 return httpx.Response(code, json={"error": {"type": "unavailable", "message": "Try again."}})
+            if not status:
+                return httpx.Response(code)
             return httpx.Response(200, json=self._gen(path.split("/")[-2], status))
         if req.method == "GET" and path.startswith("/v1/generations/"):
             gid = path.split("/")[-1]
