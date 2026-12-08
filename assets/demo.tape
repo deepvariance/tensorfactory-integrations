@@ -1,11 +1,11 @@
 # Usage: TF_DEMO_KEY=<demo key> vhs assets/demo.tape (charmbracelet VHS). Records the README's hero, assets/demo.gif.
 # Needs a demo account's key and at least one supported tool installed. The key is set off camera and never shown.
-# Do a dry run first: the picker's keys and the sleeps may need tuning. Check the GIF for secrets before committing.
+# Dry-run 2026-12-08 against a stand-in API in a temporary HOME: three tools set up, then status. Check the GIF for secrets before committing.
 
 Output assets/demo.gif
 Set Shell "bash"
 Set FontSize 16
-Set Width 1200
+Set Width 1280
 Set Height 720
 Set TypingSpeed 40ms
 
@@ -17,10 +17,12 @@ Show
 Type "curl -fsSL https://tensorfactory.ai/install.sh | sh"
 Enter
 Sleep 5s
-# Tool picker: keep the detected tools, then confirm the changes.
+# Keep the detected tools, take the default model, then say yes to the changes.
 Enter
-Sleep 5s
+Sleep 2s
 Enter
+Sleep 2s
+Type "y"
 Sleep 10s
 
 Type "curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- status"
