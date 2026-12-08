@@ -34,8 +34,8 @@ Not run yet as hand-made files. They hold the same fields install.sh writes, exc
 1. Merge [models.json](models.json) into `~/.pi/agent/models.json` and [settings.json](settings.json) into `~/.pi/agent/settings.json`.
 2. Replace the placeholders and export your key as `TENSORFACTORY_API_KEY`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
 - `CONTEXT_TOKENS`: that model's `context_length` in the same list
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).

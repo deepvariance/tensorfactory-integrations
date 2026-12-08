@@ -8,7 +8,7 @@ You need three values. Every config in this repo uses them as placeholders.
 
 | Placeholder | Value |
 |---|---|
-| `BASE_URL` | `https://tensorfactory.ai/v1` |
+| `BASE_URL` | `https://api.tensorfactory.ai/v1` |
 | `API_KEY` | your key (`tf_...`), from API keys in the console |
 | `MODEL` | a chat model id from `GET /v1/models` |
 
@@ -18,7 +18,7 @@ your server or a local tool, and keep the key out of browser code.
 ## Pick a model
 
 ```sh
-curl https://tensorfactory.ai/v1/models
+curl https://api.tensorfactory.ai/v1/models
 ```
 
 The list needs no key and has OpenAI's `data` array. Chat models are the entries with `context_length` and
@@ -32,19 +32,19 @@ tools, and contexts from 32,768 to 1,048,576 tokens. Prices are on https://tenso
 export TENSORFACTORY_API_KEY=API_KEY
 
 # Chat Completions (OpenAI format, streaming supported)
-curl https://tensorfactory.ai/v1/chat/completions \
+curl https://api.tensorfactory.ai/v1/chat/completions \
   -H "Authorization: Bearer $TENSORFACTORY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "MODEL", "messages": [{"role": "user", "content": "Hello"}]}'
 
 # Responses (OpenAI format, for clients that speak only it, such as Codex CLI)
-curl https://tensorfactory.ai/v1/responses \
+curl https://api.tensorfactory.ai/v1/responses \
   -H "Authorization: Bearer $TENSORFACTORY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "MODEL", "input": "Hello"}'
 ```
 
-OpenAI's SDKs work with `base_url="https://tensorfactory.ai/v1"`.
+OpenAI's SDKs work with `base_url="https://api.tensorfactory.ai/v1"`.
 
 ## What to know
 

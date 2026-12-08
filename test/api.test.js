@@ -24,7 +24,7 @@ function stubFetch({ status = 200, body = '', throws = null } = {}) {
 }
 
 test('the default base URL is TensorFactory /v1', () => {
-  assert.equal(DEFAULT_BASE_URL, 'https://tensorfactory.ai/v1');
+  assert.equal(DEFAULT_BASE_URL, 'https://api.tensorfactory.ai/v1');
 });
 
 test('normalizeBaseUrl strips trailing slashes so paths never double up', () => {

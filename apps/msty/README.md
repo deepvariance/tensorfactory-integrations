@@ -16,10 +16,10 @@ not been tested. Msty's docs say some provider types and options require Aurum, 
 
    | Field | Value |
    |---|---|
-   | Endpoint (base URL) | `BASE_URL` (`https://tensorfactory.ai/v1`) |
+   | Endpoint (base URL) | `BASE_URL` (`https://api.tensorfactory.ai/v1`) |
    | API key | `API_KEY` (your `tf_...` key) |
 
-4. Choose Add Custom Model and type `MODEL`, a chat model id from `https://tensorfactory.ai/v1/models` (for example
+4. Choose Add Custom Model and type `MODEL`, a chat model id from `https://api.tensorfactory.ai/v1/models` (for example
    `qwen/qwen4-35b-a3b`). If you use Fetch Models instead, select only chat models: the API's list also holds image, video
    and speech models.
 5. Name the connection `TensorFactory`, choose Save, then pick the model in a conversation.
