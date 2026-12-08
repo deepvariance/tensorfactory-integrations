@@ -1,7 +1,3 @@
-- Not run yet.
-- Official docs: https://cursor.com/docs, which redirects to https://docs.grok.com/build (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/assistants/cursor/
-
 # Cursor
 
 There is no config file: Cursor takes keys in its settings UI. Its current docs (the product now
@@ -21,5 +17,11 @@ models; Tab completion keeps Cursor's built-in models.
 Docs page for own keys: https://docs.grok.com/build/agents-window/help/models-and-usage/api-keys (checked 2026-12-07).
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Not run yet.
+- Official docs: https://cursor.com/docs, which redirects to https://docs.grok.com/build (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/assistants/cursor/
 
 [All tools](../../README.md)

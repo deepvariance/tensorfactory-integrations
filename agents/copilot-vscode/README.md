@@ -1,7 +1,3 @@
-- Not run yet.
-- Official docs: https://code.visualstudio.com/docs/agent-customization/model-providers (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/assistants/vscode/
-
 # Copilot in VS Code (Custom Endpoint)
 
 This adds TensorFactory models to VS Code's chat through its Custom Endpoint provider, by hand.
@@ -25,5 +21,11 @@ Agents need models that support tool calling, so keep `toolCalling: true`; every
 `chat.agentHost.byokModels.enabled`. Inline suggestions keep using Copilot's own models.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Not run yet.
+- Official docs: https://code.visualstudio.com/docs/agent-customization/model-providers (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/assistants/vscode/
 
 [All tools](../../README.md)

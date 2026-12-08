@@ -1,8 +1,9 @@
 #!/bin/sh
 # Usage: scripts/check.sh [repo-root]. Level 1 (static): every config under agents/, sdks/ and apps/ parses
-# (.json, .jsonc, .toml, .yaml, .yml; CONTEXT_TOKENS and MAX_OUTPUT_TOKENS read as 1), and every tool README's line 1
-# starts with "Verified on " or "Not run yet" (a leading "- " list marker is allowed). No tracked text file names the old
-# API host (tensorfactory.ai/v1, now api.tensorfactory.ai/v1) or a retired model. Needs Python 3.11+ (tomllib), and PyYAML or Ruby for YAML.
+# (.json, .jsonc, .toml, .yaml, .yml; CONTEXT_TOKENS and MAX_OUTPUT_TOKENS read as 1), and every tool README has a
+# "## Status" section whose first line starts with "Verified on " or "Not run yet" (a leading "- " is allowed). No tracked
+# text file names the old API host (tensorfactory.ai/v1, now api.tensorfactory.ai/v1) or a retired model. Needs Python
+# 3.11+ (tomllib), and PyYAML or Ruby for YAML.
 
 set -u
 ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -109,11 +110,11 @@ for d in "$ROOT"/agents/*/ "$ROOT"/sdks/*/ "$ROOT"/apps/*/; do
   readme=${d}README.md
   checked=$((checked + 1))
   if [ ! -f "$readme" ]; then fail "$rel" "no README.md"; continue; fi
-  line=$(head -n 1 "$readme" | tr -d '\r')
+  line=$(awk '/^## Status[[:space:]]*$/ { s = 1; next } s && NF { print; exit }' "$readme" | tr -d '\r')
   line=${line#- }
   case $line in
     "Verified on "* | "Not run yet" | "Not run yet"[.:,\ ]*) printf 'ok   %sREADME.md\n' "$rel" ;;
-    *) fail "${rel}README.md" "line 1 is not a \"Verified on\" or \"Not run yet\" line" ;;
+    *) fail "${rel}README.md" "no \"## Status\" section starting with \"Verified on\" or \"Not run yet\"" ;;
   esac
 done
 

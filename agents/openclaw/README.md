@@ -1,7 +1,3 @@
-- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/openclaw.sh`, 14 cases); OpenClaw itself has not loaded them.
-- Official docs: https://docs.openclaw.ai/concepts/model-providers/custom-providers (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # OpenClaw
 
 OpenClaw calls TensorFactory's Chat Completions API (`api: "openai-completions"`).
@@ -52,5 +48,11 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 ## Take it out by hand
 
 Remove `models.providers.tensorfactory` and point `agents.defaults.model.primary` back at your previous model.
+
+## Status
+
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/openclaw.sh`, 14 cases); OpenClaw itself has not loaded them.
+- Official docs: https://docs.openclaw.ai/concepts/model-providers/custom-providers (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

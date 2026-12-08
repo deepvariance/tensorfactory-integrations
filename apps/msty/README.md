@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://docs.msty.ai/studio/v3/managing-models/online-providers (checked 2026-12-07)
-TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Msty Studio (desktop)
 
 Msty is set up in its settings, so there is no config file here. These steps follow the 3.x desktop docs. The API sends
@@ -25,3 +21,9 @@ not been tested. Msty's docs say some provider types and options require Aurum, 
 5. Name the connection `TensorFactory`, choose Save, then pick the model in a conversation.
 
 Add credit to your account before the first call: without it the API answers 402 `insufficient_credit`. Limits: https://tensorfactory.ai/docs/reference/limits/
+
+## Status
+
+Not run yet
+Docs: https://docs.msty.ai/studio/v3/managing-models/online-providers (checked 2026-12-07)
+TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

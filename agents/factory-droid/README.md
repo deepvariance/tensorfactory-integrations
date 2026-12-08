@@ -1,7 +1,3 @@
-- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/droid.sh`, 19 cases); Droid itself has not loaded them.
-- Official docs: https://docs.factory.com/cli/byok/overview (checked 2026-12-07; it now redirects to https://docs.factory.com/model-independence/byok)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Factory Droid
 
 Droid calls TensorFactory's Chat Completions API through its `generic-chat-completion-api` provider.
@@ -61,5 +57,11 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 ## Take it out by hand
 
 Remove the entry from `customModels`.
+
+## Status
+
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/droid.sh`, 19 cases); Droid itself has not loaded them.
+- Official docs: https://docs.factory.com/cli/byok/overview (checked 2026-12-07; it now redirects to https://docs.factory.com/model-independence/byok)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

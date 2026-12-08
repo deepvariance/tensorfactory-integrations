@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://docs.chatboxai.app/en/guides/providers (checked 2026-12-07)
-TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Chatbox (desktop)
 
 Chatbox is set up in its settings, so there is no config file here. Use the desktop app. The API sends no CORS headers,
@@ -28,3 +24,9 @@ been tested.
 5. Save, click Check, then start a new conversation.
 
 Add credit to your account before the first call: without it the API answers 402 `insufficient_credit`. Limits: https://tensorfactory.ai/docs/reference/limits/
+
+## Status
+
+Not run yet
+Docs: https://docs.chatboxai.app/en/guides/providers (checked 2026-12-07)
+TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

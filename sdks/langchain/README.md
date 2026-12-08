@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://docs.langchain.com/oss/python/integrations/chat/openai (checked 2026-12-07)
-Full guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # LangChain
 
 Use `ChatOpenAI` from `langchain-openai`. Set `BASE_URL` to `https://api.tensorfactory.ai/v1`, read `API_KEY` from an env
@@ -22,3 +18,9 @@ print(llm.invoke("Say OK.").content)
 `ChatOpenAI` keeps only fields from OpenAI's own spec, so non-standard fields such as `reasoning_content` are dropped.
 To get token counts when streaming, pass `stream_usage=True`. LangChain leaves it off by default when `OPENAI_BASE_URL`
 is set.
+
+## Status
+
+Not run yet
+Docs: https://docs.langchain.com/oss/python/integrations/chat/openai (checked 2026-12-07)
+Full guide: https://tensorfactory.ai/docs/guides/serverless/

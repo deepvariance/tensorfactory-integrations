@@ -1,7 +1,3 @@
-Not run yet
-Docs: https://ai-sdk.dev/providers/openai-compatible-providers (checked 2026-12-07)
-Full guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Vercel AI SDK
 
 Use the OpenAI Compatible provider. Set `BASE_URL` to `https://api.tensorfactory.ai/v1`, read `API_KEY` from an env var on
@@ -28,3 +24,9 @@ console.log(text);
 ```
 
 `includeUsage: true` adds token counts to streamed answers.
+
+## Status
+
+Not run yet
+Docs: https://ai-sdk.dev/providers/openai-compatible-providers (checked 2026-12-07)
+Full guide: https://tensorfactory.ai/docs/guides/serverless/

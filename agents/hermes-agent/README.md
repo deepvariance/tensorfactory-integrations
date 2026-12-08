@@ -1,7 +1,3 @@
-- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/hermes.sh`, 21 cases); Hermes itself has not loaded them.
-- Official docs: https://hermesagent.com/docs/integrations/providers (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Hermes Agent
 
 Hermes calls TensorFactory's Chat Completions API as a custom endpoint.
@@ -52,5 +48,11 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 ## Take it out by hand
 
 Put your previous `model` block back, or run `hermes model` and pick another provider.
+
+## Status
+
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/hermes.sh`, 21 cases); Hermes itself has not loaded them.
+- Official docs: https://hermesagent.com/docs/integrations/providers (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

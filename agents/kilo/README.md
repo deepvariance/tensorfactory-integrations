@@ -1,7 +1,3 @@
-- Verified on 2026-12-07 with Kilo Code (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Kilo Code's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The record does not say whether the CLI or the extension ran.
-- Official docs: https://kilo.ai/docs/ai-providers/openai-compatible (checked 2026-12-07)
-- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
-
 # Kilo Code (VS Code extension and CLI)
 
 ## One command
@@ -36,5 +32,11 @@ pick `MAX_OUTPUT_TOKENS` yourself (a call that sends none may write up to 4,096 
   which reads the key with `{file:...}` and sets no `tool_call` or `limit`.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
+
+## Status
+
+- Verified on 2026-12-07 with Kilo Code (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Kilo Code's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The record does not say whether the CLI or the extension ran.
+- Official docs: https://kilo.ai/docs/ai-providers/openai-compatible (checked 2026-12-07)
+- TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)
