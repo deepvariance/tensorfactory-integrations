@@ -1,0 +1,2 @@
+model: openai/MODEL
+openai-api-base: BASE_URL

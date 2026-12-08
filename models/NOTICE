@@ -1,0 +1,16 @@
+models/codex-model-catalog.json
+
+The "base_instructions" text in each entry is from OpenAI Codex
+(https://github.com/openai/codex, codex-rs/models-manager/prompt.md at tag rust-v0.174.0),
+licensed under the Apache License, Version 2.0: see LICENSE-codex in this folder.
+Changed here: six em dashes replaced with a colon or semicolon. The other fields copy
+Codex's defaults for an unknown model (codex-rs/models-manager/src/model_info.rs, same tag).
+
+Codex's NOTICE file reads:
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers

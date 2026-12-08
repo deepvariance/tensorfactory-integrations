@@ -1,75 +1,131 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/deepvariance/vscode-extension/main/assets/banner.png" alt="Deep Variance" width="360">
+  <img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/banner.png" alt="TensorFactory" width="380">
 </p>
 
 <p align="center">
-  <strong>Optimized Inference API for Coding</strong> &nbsp;·&nbsp; VS Code integration
+  <strong>TensorFactory</strong> &nbsp;·&nbsp; integrations
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@deepvariance/vscode"><img alt="npm" src="https://img.shields.io/npm/v/%40deepvariance%2Fvscode?color=cb3837&logo=npm"></a>
-  <a href="https://github.com/deepvariance/vscode-extension/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/vscode-extension/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
-  <img alt="vscode" src="https://img.shields.io/badge/VS%20Code-1.104+-007ACC?logo=visualstudiocode&logoColor=white">
 </p>
 
-## Quickstart
+Guides and config files for using TensorFactory models from coding agents, SDKs and chat apps. This repo started
+as the DeepVariance VS Code extension, which still lives here.
 
-```bash
-npx @deepvariance/vscode
+## The three values
+
+Every config here uses the same placeholders. Replace them with your own values.
+
+| Placeholder | Value |
+|---|---|
+| `BASE_URL` | `https://tensorfactory.ai/v1` |
+| `API_KEY` | your key (`tf_...`), from API keys in the TensorFactory console |
+| `MODEL` | a chat model id from `GET https://tensorfactory.ai/v1/models` (no key needed) |
+
+Some tools also take `CONTEXT_TOKENS` (the model's `context_length` in that list) and `MAX_OUTPUT_TOKENS`. The
+[quickstart](quickstart/README.md) has a curl test, the API's limits and billing; [models](models/README.md) lists the
+chat models. Full docs: https://tensorfactory.ai/docs
+
+## One command for your coding tool
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- <tool>
 ```
 
-Enter your email — no API key to copy, no config files to edit. Then quit and reopen VS Code: Qwen3.6
-is already selected in Chat.
+`<tool>` is one of `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`,
+`crush`.
 
-## Models
+- **Your key:** the script asks for your TensorFactory API key once, or reads `TENSORFACTORY_API_KEY`. It keeps the
+  key in `~/.config/tensorfactory/api_key`, where only you can read it, and never prints it.
+- **Your model:** it picks a chat model from the model list. To choose one yourself, add `--model <id>`.
+- **Backups:** it saves a copy of every file before changing it. Running it a second time changes nothing.
+- **Undo:** `sh -s -- <tool> --uninstall` restores each file byte for byte. If you edited a file since setup, it
+  removes only the TensorFactory lines and keeps your edits.
+- **Requirements:** `curl`, plus `jq` for the tools that keep JSON settings. macOS 15 and later include both. On
+  Linux, install `jq` with your package manager (for example `apt install jq`).
 
-| Model | Context |
-|---|---|
-| **Qwen3.6 27B** | 131k tokens |
+## VS Code
 
-## Capabilities
+The VS Code extension in `extension/` is moving to TensorFactory in its next release. Until then, use
+[Cline](agents/cline/) or [Kilo Code](agents/kilo/) with `install.sh`, or
+[Copilot in VS Code](agents/copilot-vscode/) by hand.
 
-- **Reasoning** — the model shows its thinking before it answers
-- **Tool use** — works in Chat's agent mode, so it can read and edit your code
-- **Vision** — attach a screenshot, a diagram, or an error dialog (up to 4 images)
+## Guides
 
-## IDEs
+Each guide's first line says whether it has run. "Verified" means the config that `install.sh` writes made a file
+through the tool's file tool in the production run on 2026-12-07, on `deepseek/deepseek-v4.1-flash` and
+`qwen/qwen4-35b-a3b`. The hand-made config files in those folders have not run yet. "Not run yet" means no run is on
+record.
 
-| IDE | Min version | What's supported |
+**Coding agents**
+
+| Tool | `install.sh` | Status |
 |---|---|---|
-| VS Code | 1.128 | Everything — what we test on |
-| VS Code | 1.104 | Chat only; agent window needs 1.128 |
-| Cursor, Windsurf, VSCodium | — | Unverified |
+| [Aider](agents/aider/) | yes | Verified 2026-12-07 (installer config) |
+| [Claude Code (AntSeed only)](agents/claude-code/) |  | Not run yet |
+| [Cline (VS Code and CLI)](agents/cline/) | yes | Verified 2026-12-07 (installer config) |
+| [Codex CLI](agents/codex/) | yes | Not run yet |
+| [Continue](agents/continue/) |  | Not run yet |
+| [Copilot in VS Code (by hand)](agents/copilot-vscode/) |  | Not run yet |
+| [GitHub Copilot CLI](agents/copilot-cli/) |  | Not run yet |
+| [Crush](agents/crush/) | yes | Verified 2026-12-07 (installer config) |
+| [Cursor](agents/cursor/) |  | Not run yet |
+| [Factory Droid](agents/factory-droid/) |  | Not run yet |
+| [Goose](agents/goose/) | yes | Verified 2026-12-07 (installer config) |
+| [Hermes Agent](agents/hermes-agent/) |  | Not run yet |
+| [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) |  | Not run yet |
+| [Kilo Code (VS Code and CLI)](agents/kilo/) | yes | Verified 2026-12-07 (installer config) |
+| [oh-my-pi (`omp`)](agents/oh-my-pi/) |  | Not run yet |
+| [Open Interpreter](agents/interpreter/) | yes | Verified 2026-12-07 with 0.0.71 (installer config) |
+| [OpenClaw](agents/openclaw/) |  | Not run yet |
+| [OpenCode](agents/opencode/) | yes | Verified 2026-12-07 (installer config) |
+| [Pi](agents/pi/) | yes | Verified 2026-12-07 (installer config) |
+| [Qwen Code](agents/qwen/) | yes | Verified 2026-12-07 (installer config) |
+| [Zed](agents/zed/) | yes | Not run yet |
 
-Also needs Node.js 18+ with npm, for `npx`.
+**SDKs**
 
-## Options
-
-Most people never need these.
-
-```bash
-npx @deepvariance/vscode --health   # is the server up?
-```
-
-| | |
+| SDK | Status |
 |---|---|
-| `--email <email>` | Skip the email prompt |
-| `--gateway <url>` | Use a different server |
-| `--invite <token>` | Use a different invite |
-| `--yes` | Don't ask anything |
-| `--health` | Check the server and exit |
+| [Anthropic SDK (AntSeed only)](sdks/anthropic/) | Not run yet |
+| [DSPy](sdks/dspy/) | Not run yet |
+| [LangChain](sdks/langchain/) | Not run yet |
+| [LiteLLM](sdks/litellm/) | Not run yet |
+| [LlamaIndex](sdks/llamaindex/) | Not run yet |
+| [Mastra](sdks/mastra/) | Not run yet |
+| [OpenAI JavaScript / TypeScript SDK](sdks/openai-js/) | Not run yet |
+| [OpenAI Python SDK](sdks/openai-python/) | Not run yet |
+| [Pydantic AI](sdks/pydantic-ai/) | Not run yet |
+| [Vercel AI SDK](sdks/vercel-ai/) | Not run yet |
 
-## Other tools
+**Chat apps**
 
-Use TensorFactory in OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Interpreter, Codex CLI, Qwen Code or Crush with one command each: [docs/integrations](docs/integrations/README.md).
+| App | Status |
+|---|---|
+| [Chatbox](apps/chatbox/) | Not run yet |
+| [Jan](apps/jan/) | Not run yet |
+| [LibreChat](apps/librechat/) | Not run yet |
+| [Msty Studio](apps/msty/) | Not run yet |
+| [Open WebUI](apps/open-webui/) | Not run yet |
+| [TypingMind](apps/typingmind/) | Not run yet |
+
+**Shared**
+
+- [Quickstart](quickstart/README.md): the API, a curl test, limits and billing
+- [AntSeed](quickstart/antseed.md): reach TensorFactory through the AntSeed network
+- [Models](models/README.md): chat model ids, context sizes, and a Codex model catalog
+
+Check the configs locally with `sh scripts/check.sh`: every config parses and every guide starts with a status line.
+
 
 ## Contributing
 
-Architecture, the gateway contract, and a change recipe per edit live in **[SPEC.md](./SPEC.md)**.
-Workflow is in **[CLAUDE.md](./CLAUDE.md)** — every change goes on a branch and lands via reviewed PR.
+Architecture, the API contract, and a change recipe per edit live in **[SPEC.md](./SPEC.md)**.
+Workflow is in **[CLAUDE.md](./CLAUDE.md)**: every change goes on a branch and lands via reviewed PR.
 
 ---
 
-> **Beta.** Deep Variance's inference API is in active development. Availability, models, and behavior
-> may change without notice, and the service may be unavailable at times. Not for production use.
+> **Beta.** TensorFactory is in active development. Availability, models, and behavior may change
+> without notice, and the service may be unavailable at times. Not for production use.

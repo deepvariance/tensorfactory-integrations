@@ -1,0 +1,10 @@
+{
+  "name": "tensorfactory",
+  "engine": "openai",
+  "display_name": "TensorFactory",
+  "api_key_env": "TENSORFACTORY_API_KEY",
+  "base_url": "BASE_URL/chat/completions",
+  "models": [{ "name": "MODEL", "context_limit": CONTEXT_TOKENS }],
+  "supports_streaming": true,
+  "requires_auth": true
+}
