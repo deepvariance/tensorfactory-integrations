@@ -30,9 +30,17 @@ export function isChatModel(entry) {
   return entry.context_length != null || entry.capabilities?.context != null;
 }
 
-export function chatModels(body) {
-  return entries(body).filter(isChatModel);
+/** Listed but not callable yet: `status` other than "available" (a coming-soon model). */
+export function isAvailable(entry) {
+  return (entry.status ?? 'available') === 'available';
 }
+
+export function chatModels(body) {
+  return entries(body).filter((entry) => isChatModel(entry) && isAvailable(entry));
+}
+
+/** Context a coding agent needs from its default model (Hermes asks for 64,000; agents fill small ones fast). */
+export const AGENT_CONTEXT = 64000;
 
 /** @returns {boolean | undefined} the entry's tools flag, `capabilities.tools` first; undefined when it has none */
 export function toolsFlag(entry) {
@@ -69,8 +77,9 @@ export function supportsImages(entry) {
 }
 
 /**
- * The model a new chat starts on: the first `most_run` id that is a chat model (tool-capable once
- * the list flags tools), else the first such model, else the first chat model.
+ * The model a new chat starts on: among available chat models (tool-capable once the list flags
+ * tools), the first `most_run` one listing at least AGENT_CONTEXT tokens, else the first such model;
+ * when none lists that much, the first `most_run` one, else the first; else the first chat model.
  * @returns {string | null} a model id, or null when the list has no chat model
  */
 export function pickDefaultModel(body) {
@@ -79,10 +88,18 @@ export function pickDefaultModel(body) {
 
   const withTools = chat.filter((entry) => supportsTools(entry, chat));
   const pool = withTools.length ? withTools : chat;
-  const ids = new Set(pool.map((entry) => entry.id));
   const mostRun = Array.isArray(body?.most_run) ? body.most_run : [];
+  const firstOf = (models) => {
+    const ids = new Set(models.map((entry) => entry.id));
+    return mostRun.find((id) => ids.has(id)) ?? models[0]?.id;
+  };
+  // Only a listed size counts: contextLength's fallback for an entry without one is not a claim.
+  const roomy = pool.filter((entry) => {
+    const listed = entry.context_length ?? entry.capabilities?.context;
+    return listed != null && contextLength(entry) >= AGENT_CONTEXT;
+  });
 
-  return mostRun.find((id) => ids.has(id)) ?? pool[0].id;
+  return firstOf(roomy) ?? firstOf(pool);
 }
 
 /**

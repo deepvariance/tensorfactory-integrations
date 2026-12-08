@@ -401,7 +401,9 @@ revoke_key() {
   esac
 }
 
-# The default model: the most-run chat model from /v1/models, else the first chat model listed. Never a fixed list.
+# The default model, read from /v1/models, never a fixed list: the most-run chat model that is available, calls tools and
+# holds at least 64,000 tokens (what Hermes needs; coding agents fill small contexts fast), else the first such model,
+# else the same without the context rule.
 # With --model the list is still read, for that model's context and prices; if it can't be, the defaults stand.
 CONTEXT='' PRICE_IN='' PRICE_OUT=''
 read_models() {
@@ -424,9 +426,13 @@ pick_model() {
       def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
       def chat: if has("kind") then .kind == "language" or .kind == "chat"
         else .context_length != null or (try (.capabilities.context != null) catch false) end;
-      [(.items // .data // [])[] | objects | select(chat)] as $all
-      | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end | map(.id)) as $ok
-      | ([(.most_run // [])[] | select(. as $m | $ok | index($m))] + $ok)[0] // empty' "$TMP/models.json")
+      def ready: (.status // "available") == "available";
+      def roomy: ((.context_length // (try .capabilities.context catch null)) | numbers) >= 64000;
+      [(.items // .data // [])[] | objects | select(chat and ready)] as $all
+      | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end) as $tooled
+      | ($tooled | map(.id)) as $ok | ([$tooled[] | select(roomy)] | map(.id)) as $big
+      | def first_of($ids): [(.most_run // [])[] | select(. as $m | $ids | index($m))] + $ids;
+        (first_of($big) + first_of($ok))[0] // empty' "$TMP/models.json")
     [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
   fi
   PRICE_IN=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | .price_per_million_tokens_usd.input
@@ -978,7 +984,7 @@ chat_models() {
       | join(", "));
     def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
     def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
-    ([(.items // .data // [])[] | objects | select(chat)]) as $all
+    ([(.items // .data // [])[] | objects | select(chat and (.status // "available") == "available")]) as $all
     | (any($all[]; flagged)) as $flags
     | ([$first] + (.most_run // [])) as $top
     | $all | sort_by(.id as $i | ($top | index($i)) // 1e9)[]

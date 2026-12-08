@@ -52,6 +52,25 @@ jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .capabilities = 
 tf opencode
 check "tool-capable model preferred" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
+# once contexts are listed, the default holds at least 64,000 tokens: the most-run model with 32,768 is passed over
+new_home; F=$CONF/opencode/opencode.json
+jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .context_length = 32768 elif .id == "qwen/qwen4-35b-a3b" then .context_length = 262144 else . end)' \
+  "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "roomy context preferred" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
+
+# with only small contexts listed, the most-run one is still the default
+new_home; F=$CONF/opencode/opencode.json
+jq '.items |= map(if .kind == "language" then .context_length = 32768 else . end)' "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "small contexts only: most-run" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
+
+# a chat model that is coming soon is never the default
+new_home; F=$CONF/opencode/opencode.json
+jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .status = "soon" else . end)' "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "coming soon passed over" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
+
 # an OpenAI-shaped list ({data: [...]}) works too
 new_home; F=$CONF/opencode/opencode.json
 jq '{data: [.items[] | select(.kind == "language")]}' "$FIX/api/models.json" > "$HOME/api/v1/models"
