@@ -1,0 +1,15 @@
+{
+  "name": "tensorfactory",
+  "version": "0.1.0",
+  "description": "Set up TensorFactory in your coding tools: npx tensorfactory",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/deepvariance/tensorfactory-integrations.git", "directory": "packages/npm" },
+  "homepage": "https://github.com/deepvariance/tensorfactory-integrations#readme",
+  "bin": { "tensorfactory": "bin/tensorfactory.js" },
+  "files": ["bin", "install.sh"],
+  "scripts": {
+    "prepack": "cp ../../install.sh install.sh",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=18" }
+}
