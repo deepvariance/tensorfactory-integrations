@@ -22,7 +22,7 @@ been tested.
 
    Chatbox's docs say the path defaults to `/v1/chat/completions`, which means the host goes in without `/v1`. This
    has not been run. If Check fails with a 404, look at whether the request URL has `/v1` twice.
-4. Add a model: type `MODEL`, a chat model id from `https://tensorfactory.ai/v1/models` (for example `qwen/qwen3-8b`).
+4. Add a model: type `MODEL`, a chat model id from `https://tensorfactory.ai/v1/models` (for example `qwen/qwen4-35b-a3b`).
    That list also holds image, video and speech models, so do not add those. Models with no capabilities set are treated
    as text only.
 5. Save, click Check, then start a new conversation.

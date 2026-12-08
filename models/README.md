@@ -7,19 +7,17 @@ Guides take model ids and context sizes from this table. The list changes, so ch
 curl -s https://tensorfactory.ai/v1/models
 ```
 
-The list held 22 models on that date. These 12 are the chat models (the ones with a `context_length`).
+The list held 22 models on that date. These 9 are its current chat models (the ones with a `context_length`); three older ones are being retired and are
+left out.
 
 | Model id | Context (tokens) | Tools | Inputs |
 |---|---|---|---|
 | `google/gemma-4-26b-a4b-it` | 32,768 | yes | text |
-| `openai/gpt-oss-20b` | 32,768 | yes | text |
-| `qwen/qwen3-8b` | 32,768 | yes | text |
 | `z-ai/glm-5.3` | 1,048,576 | yes | text |
 | `qwen/qwen4-35b-a3b` | 262,144 | yes | text |
 | `moonshotai/kimi-k3` | 1,048,576 | yes | text, image |
 | `deepseek/deepseek-v4-pro` | 1,048,576 | yes | text |
 | `deepseek/deepseek-v4.1-flash` | 1,048,576 | yes | text, image |
-| `meta-llama/llama-3.3-70b-instruct` | 131,072 | yes | text |
 | `thinkingmachines/inkling-2-mini` | 1,048,576 | yes | text, image |
 | `tencent/hy4-flash` | 1,048,576 | yes | text, image |
 | `nvidia/nemotron-3.5-super-vl` | 262,144 | yes | text, image |
