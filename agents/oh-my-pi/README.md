@@ -1,4 +1,4 @@
-- Not run yet. This config has not run with oh-my-pi.
+- Not run yet against the live API. The installer's config ran with oh-my-pi 19.4.7 against a local stand-in API on 2026-12-08: it read the key from the key file, sent the chat model with tools, and picked the default model. The installer's file edits are tested in `test/install/omp.sh` (48 cases).
 - Official docs: https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md (checked 2026-12-07)
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
@@ -8,6 +8,33 @@
 has its own folder: [../pi](../pi/README.md).
 
 ## Set it up
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- omp
+```
+
+The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. Add
+`--model <id>` to choose one yourself. It needs `curl` and `jq`.
+
+## What it changes
+
+- `~/.omp/agent/models.yml`: adds a `tensorfactory` provider between marker comments. omp reads the key from
+  `~/.config/tensorfactory/api_key` each time, so the key is not copied into the file.
+- `~/.omp/agent/config.yml`: sets `modelRoles.default` to the TensorFactory model, only when you have no default yet.
+  If you do, start omp with `omp --model tensorfactory/<model id>`.
+
+The first time, omp sends a few short test requests to learn how the model's thinking is switched on and off.
+
+## Take it out
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- omp --uninstall
+```
+
+This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory lines come
+out and your changes stay.
+
+## Set it up by hand
 
 Add the `tensorfactory` provider from [models.yml](models.yml) under `providers:` in `~/.omp/agent/models.yml`. Then
 `export TENSORFACTORY_API_KEY=<your key>` and run:
@@ -33,7 +60,7 @@ Replace a placeholder only where it is a whole value. `TENSORFACTORY_API_KEY` co
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
 
-## Take it out
+## Take it out by hand
 
 Remove the `tensorfactory` provider from `models.yml`.
 

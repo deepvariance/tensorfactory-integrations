@@ -135,7 +135,7 @@ record.
 | [Hermes Agent](agents/hermes-agent/) |  | Not run yet |
 | [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) |  | Not run yet |
 | [Kilo Code (VS Code and CLI)](agents/kilo/) | yes | Verified 2026-12-07 (installer config) |
-| [oh-my-pi (`omp`)](agents/oh-my-pi/) |  | Not run yet |
+| [oh-my-pi (`omp`)](agents/oh-my-pi/) | yes | Not run yet (installer config ran against a stand-in API) |
 | [Open Interpreter](agents/interpreter/) | yes | Verified 2026-12-07 with 0.0.71 (installer config) |
 | [OpenClaw](agents/openclaw/) |  | Not run yet |
 | [OpenCode](agents/opencode/) | yes | Verified 2026-12-07 (installer config) |
