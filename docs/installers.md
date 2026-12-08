@@ -17,5 +17,8 @@ you answer `y`. `--yes` never installs anything. Each command is copied from the
 | Qwen Code | `npm install -g @qwen-code/qwen-code@latest`, or without npm its standalone script | [README](https://github.com/QwenLM/qwen-code) |
 | Crush | `brew install charmbracelet/tap/crush`, or without Homebrew `npm install -g @charmland/crush` | [README](https://github.com/charmbracelet/crush) |
 | oh-my-pi | `curl -fsSL https://omp.sh/install \| sh` | [README](https://github.com/can1357/oh-my-pi#installation) |
+| Hermes Agent | `curl -fsSL https://hermes-agent.nousresearch.com/install.sh \| bash` | [README](https://github.com/NousResearch/hermes-agent) |
+| OpenClaw | `curl -fsSL https://openclaw.ai/install.sh \| bash` | [README](https://github.com/openclaw/openclaw) |
+| Factory Droid | `curl -fsSL https://app.factory.ai/cli \| sh` | [quickstart](https://docs.factory.ai/cli/getting-started/quickstart) |
 
 The VS Code extensions (Cline, Kilo Code) install from VS Code's Extensions view.
