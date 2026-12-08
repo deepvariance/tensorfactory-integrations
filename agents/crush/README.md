@@ -31,8 +31,8 @@ This puts each file back exactly as it was. If you changed one of them since set
 
 Not run yet as a hand-made file. [crushrc](crushrc) uses the commands from Crush's docs, the same ones install.sh writes. Add its lines to `~/.config/crush/crushrc`, replace the placeholders, and export your key as `TENSORFACTORY_API_KEY`.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
 - `CONTEXT_TOKENS`: that model's `context_length` in the same list
 - `MAX_OUTPUT_TOKENS`: the longest reply you want. A request without `max_tokens` gets up to 4,096 tokens.
 

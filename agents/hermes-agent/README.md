@@ -38,8 +38,8 @@ Put the `model` block of [config.yaml](config.yaml) in `~/.hermes/config.yaml`, 
 `TENSORFACTORY_API_KEY=<your key>` in `~/.hermes/.env`, where Hermes's docs keep provider keys (a shell export was
 not tried). Or run `hermes model`, choose the custom endpoint and enter the same values.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model id from `GET https://tensorfactory.ai/v1/models` whose `context_length` is 64000 or more.
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model id from `GET https://api.tensorfactory.ai/v1/models` whose `context_length` is 64000 or more.
   Hermes refuses smaller windows at startup, so models with a smaller `context_length` will not work.
 - `CONTEXT_TOKENS`: that model's `context_length`, as a plain number
 

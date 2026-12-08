@@ -6,7 +6,7 @@
 # shellcheck disable=SC2016  # the single-quoted strings are jq filters, expanded by jq
 set -eu
 
-BASE_URL=${TENSORFACTORY_BASE_URL:-https://tensorfactory.ai/v1}
+BASE_URL=${TENSORFACTORY_BASE_URL:-https://api.tensorfactory.ai/v1}
 CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key

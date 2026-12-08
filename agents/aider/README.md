@@ -40,9 +40,9 @@ Not run yet: these files follow Aider's docs but have not been run with Aider.
 2. Copy [aider.conf.yml](aider.conf.yml) to `~/.aider.conf.yml`, or run `aider --model openai/MODEL`. Aider's docs ask for the `openai/` prefix.
 3. Optional: copy [aider.model.metadata.json](aider.model.metadata.json) to `~/.aider.model.metadata.json` so Aider knows the model's context size.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
 - `API_KEY`: your TensorFactory API key (`tf_...`)
-- `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
+- `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
 - `CONTEXT_TOKENS`: that model's `context_length` in the same list
 - `MAX_OUTPUT_TOKENS`: the longest reply you want. A request without `max_tokens` gets up to 4,096 tokens.
 

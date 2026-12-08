@@ -16,10 +16,10 @@ then run:
 copilot --model tensorfactory/MODEL
 ```
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
 - `API_KEY`: your TensorFactory key. Copilot reads `$VARS` in this file as literal text, so the key is stored in plain
   text: keep the file private and out of any repository.
-- `MODEL`: a chat model id from `GET https://tensorfactory.ai/v1/models`
+- `MODEL`: a chat model id from `GET https://api.tensorfactory.ai/v1/models`
 - `CONTEXT_TOKENS`: that model's `context_length` minus `MAX_OUTPUT_TOKENS`, as a plain number (Copilot calls it
   `maxPromptTokens`). Subtracting is the safe choice: TensorFactory's docs do not say whether the window counts the
   answer. Without it Copilot can assume 128,000.

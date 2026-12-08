@@ -30,8 +30,8 @@ This puts each file back exactly as it was. If you changed one of them since set
 
 Not run yet as a hand-made file. [settings.json](settings.json) has the same fields install.sh writes, in the `modelProviders` format of Qwen Code's docs. Merge it into `~/.qwen/settings.json` (add the entry to `modelProviders.openai` if you already have one), replace the placeholders, and export your key as `TENSORFACTORY_API_KEY`. Keys never go in `modelProviders`: Qwen Code reads the key from the variable that `envKey` names.
 
-- `BASE_URL`: `https://tensorfactory.ai/v1`
-- `MODEL`: a chat model `id` from https://tensorfactory.ai/v1/models
+- `BASE_URL`: `https://api.tensorfactory.ai/v1`
+- `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
 - `CONTEXT_TOKENS`: that model's `context_length` in the same list
 
 With no `wireApi`, Qwen Code uses Chat Completions, which TensorFactory serves at `/v1/chat/completions`.
