@@ -43,4 +43,10 @@ fails hermes
 check "own model block: refused" says "already has a model block"
 check "own model block: untouched" same "$C" "$HOME/c0"
 
+# their own key line stays; a world-readable .env gets a warning, not a chmod
+new_home; paths; long; mkdir -p "$D"; printf 'TENSORFACTORY_API_KEY=theirs\n' > "$E"; chmod 644 "$E"; cp -p "$E" "$HOME/e0"
+tf hermes
+check "own key line: kept" same "$E" "$HOME/e0"
+check "own key line: readable warning" says "others can read it"
+
 done_tests

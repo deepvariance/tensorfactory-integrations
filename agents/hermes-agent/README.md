@@ -1,4 +1,4 @@
-- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/hermes.sh`, 19 cases); Hermes itself has not loaded them.
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/hermes.sh`, 21 cases); Hermes itself has not loaded them.
 - Official docs: https://hermesagent.com/docs/integrations/providers (checked 2026-12-07)
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 

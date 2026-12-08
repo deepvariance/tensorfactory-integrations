@@ -630,7 +630,10 @@ install_hermes() {
   printf 'model:\n  default: %s\n  provider: custom\n  base_url: %s\n  key_env: TENSORFACTORY_API_KEY\n  context_length: %s\n' \
     "$MODEL" "$BASE_URL" "${CONTEXT:-32768}" | append_block "$c"
   e=$HERMES_DIR/.env
-  if has_key "$e" '^[[:space:]]*(export[[:space:]]+)?TENSORFACTORY_API_KEY='; then return 0; fi
+  if has_key "$e" '^[[:space:]]*(export[[:space:]]+)?TENSORFACTORY_API_KEY='; then   # theirs: leave it, but say if others can read it
+    if [ -n "$(find "$e" \( -perm -004 -o -perm -040 \))" ]; then HERMES_HINT="$e holds your key and others can read it: chmod 600 $e"; fi
+    return 0
+  fi
   { printf 'TENSORFACTORY_API_KEY='; cat "$KEY_FILE"; printf '\n'; } | append_block "$e"
   chmod 600 "$e"
 }
@@ -649,6 +652,7 @@ install_openclaw() {
 FACTORY_DIR=$HOME/.factory
 install_droid() {
   f=$FACTORY_DIR/settings.json
+  [ "${CONTEXT:-32768}" -gt 16384 ] || die "Droid needs a model with more than 16,384 tokens of context; $MODEL has ${CONTEXT:-32768}. Pick another with --model <id>."
   paths=$(jq -nc --arg m "$MODEL" '[{in: ["customModels"], key: "model", id: $m}]')
   limit=$(( ${CONTEXT:-32768} - 8192 ))
   if [ "$limit" -lt 250000 ] && ! { [ -s "$f" ] && jq -e 'has("compactionTokenLimit")' "$f" > /dev/null 2>&1; }; then
@@ -919,7 +923,7 @@ tool_hints() {
     cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
     pi|interpreter|codex|crush|omp) say "Your key is read from $KEY_FILE each time." ;;
     aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
-    hermes) say "Hermes reads the key from $HERMES_DIR/.env." ;;
+    hermes) say "Hermes reads the key from $HERMES_DIR/.env."; [ -z "$HERMES_HINT" ] || say "$HERMES_HINT" ;;
     zed|goose|qwen|openclaw|droid)
       say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
       say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
@@ -944,7 +948,7 @@ run_tool() {
     trap 'if [ -n "$INSTALLING" ]; then INSTALLING=""; seal; uninstall > /dev/null 2>&1 || true; fi' EXIT
     trap 'exit 1' INT TERM
     mkdir -p "$STATE"; : > "$MANIFEST"
-    GOOSE_HINT='' OMP_HINT=''
+    GOOSE_HINT='' OMP_HINT='' HERMES_HINT=''
     INSTALLING=1
     "install_$TOOL"
     seal

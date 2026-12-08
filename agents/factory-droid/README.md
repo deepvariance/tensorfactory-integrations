@@ -1,4 +1,4 @@
-- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/droid.sh`, 17 cases); Droid itself has not loaded them.
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/droid.sh`, 19 cases); Droid itself has not loaded them.
 - Official docs: https://docs.factory.com/cli/byok/overview (checked 2026-12-07; it now redirects to https://docs.factory.com/model-independence/byok)
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 

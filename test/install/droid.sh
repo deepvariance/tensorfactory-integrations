@@ -44,4 +44,10 @@ tf droid
 tf droid --uninstall
 check "fresh: removed again" absent "$F"
 
+# a small window is refused before anything is written
+new_home; paths
+jq '.items |= map(if .kind == "language" then . + {context_length: 8192} else . end)' "$FIX/api/models.json" > "$HOME/api/v1/models"
+if sh "$SCRIPT" droid > "$HOME/out" 2>&1; then fail "small window: refused" "it ran"; else ok "small window: refused"; fi
+check "small window: nothing written" absent "$F"
+
 done_tests
