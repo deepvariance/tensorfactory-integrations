@@ -30,23 +30,32 @@ Some tools also take `CONTEXT_TOKENS` (the model's `context_length` in that list
 [quickstart](quickstart/README.md) has a curl test, the API's limits and billing; [models](models/README.md) lists the
 chat models. Full docs: https://tensorfactory.ai/docs
 
-## One command for your coding tool
+## One command for your coding tools
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- <tool>
+curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh
 ```
 
-`<tool>` is one of `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`,
-`crush`.
+It lists the supported tools, ticks the ones it finds on your computer, and asks how you want to sign in and which
+model to start with. Nothing changes until you confirm. At the end it makes a 1-token test call, which shows that your
+key, the address and the model answer.
 
-- **Your key:** the script asks for your TensorFactory API key once, or reads `TENSORFACTORY_API_KEY`. It keeps the
-  key in `~/.config/tensorfactory/api_key`, where only you can read it, and never prints it.
-- **Your model:** it picks a chat model from the model list. To choose one yourself, add `--model <id>`.
+To skip the questions, name the tools: `sh -s -- <tool>...`, where `<tool>` is one or more of `opencode`, `cline`,
+`kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`. `sh -s -- --yes` sets up every tool it
+finds, without asking (for scripts and CI).
+
+- **Your key:** sign in with your browser (the script shows a code and opens the TensorFactory sign-in page, and you
+  approve a new key for this computer there), paste a key, or set `TENSORFACTORY_API_KEY`. The key is kept in
+  `~/.config/tensorfactory/api_key`, where only you can read it, and never printed.
+- **Your model:** it picks a chat model from the model list and shows its price per 1M tokens. To choose one yourself,
+  pick another in the list, or add `--model <id>`.
 - **Backups:** it saves a copy of every file before changing it. Running it a second time changes nothing.
-- **Undo:** `sh -s -- <tool> --uninstall` restores each file byte for byte. If you edited a file since setup, it
-  removes only the TensorFactory lines and keeps your edits.
-- **Requirements:** `curl`, plus `jq` for the tools that keep JSON settings. macOS 15 and later include both. On
-  Linux, install `jq` with your package manager (for example `apt install jq`).
+- **Check it:** `sh -s -- status` shows where TensorFactory is set up. `sh -s -- doctor` checks each setup, makes the
+  test call, and offers to repair what it finds broken.
+- **Undo:** `sh -s -- <tool> --uninstall` restores that tool's files byte for byte; `sh -s -- uninstall` does it for
+  every tool. If you edited a file since setup, it removes only the TensorFactory lines and keeps your edits.
+- **Requirements:** `curl`, plus `jq` for the model list and the tools that keep JSON settings. macOS 15 and later
+  include both. On Linux, install `jq` with your package manager (for example `apt install jq`).
 
 ## VS Code
 

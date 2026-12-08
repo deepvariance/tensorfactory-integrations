@@ -1,6 +1,8 @@
 #!/bin/sh
-# Usage: curl -fsSL <url>/install.sh | sh -s -- <tool> [--uninstall] [--model <id>]
-# Sets up a TensorFactory endpoint in one coding tool, or removes it. Tools: see TOOLS below.
+# Usage: curl -fsSL <url>/install.sh | sh                                   (asks what to set up)
+#        curl -fsSL <url>/install.sh | sh -s -- <tool>... [--model <id>] [--yes] [--uninstall]
+#        sh install.sh status | doctor | login | uninstall
+# Sets up TensorFactory in coding tools, checks the setup, or takes it out again. Tools: see TOOLS below.
 # shellcheck disable=SC2016  # the single-quoted strings are jq filters, expanded by jq
 set -eu
 
@@ -8,51 +10,72 @@ BASE_URL=${TENSORFACTORY_BASE_URL:-https://tensorfactory.ai/v1}
 CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key
+KEY_INFO=$TF_DIR/key-info
 TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
+UA='TensorFactory-installer/2'
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'tensorfactory: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 sum_of() { if [ -e "$1" ]; then cksum < "$1" | tr -d ' \t'; else echo absent; fi; }
 
+name_of() {
+  case $1 in
+    opencode) echo OpenCode ;; cline) echo Cline ;; kilo) echo 'Kilo Code' ;; zed) echo Zed ;; goose) echo Goose ;;
+    aider) echo Aider ;; pi) echo Pi ;; interpreter) echo 'Open Interpreter' ;; codex) echo 'Codex CLI' ;;
+    qwen) echo 'Qwen Code' ;; crush) echo Crush ;; *) echo "$1" ;;
+  esac
+}
+
 usage() {
   cat <<EOF
-Set up TensorFactory in a coding tool, or take it out again.
+Set up TensorFactory in your coding tools, check it, or take it out again.
 
-  install.sh <tool> [--model <id>]   set it up
-  install.sh <tool> --uninstall      put every file back the way it was
+  install.sh                          ask which tools to set up (needs a terminal)
+  install.sh <tool>... [--model <id>] set up these tools
+  install.sh --yes                    set up every tool found on this computer, without asking
+  install.sh <tool> --uninstall       put that tool's files back the way they were
+  install.sh uninstall                take TensorFactory out of every tool
+  install.sh status                   show where TensorFactory is set up
+  install.sh doctor                   check the setup and offer to repair it
+  install.sh login                    sign in with your browser and save a new API key
 
 Tools: $TOOLS
-The API key comes from TENSORFACTORY_API_KEY, or the script asks for it once and keeps it in $KEY_FILE (only you can read it).
+The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
+(only you can read it).
 EOF
 }
 
 # ---------- arguments ----------
-TOOL='' MODE=install MODEL=''
+TOOL_LIST='' MODE=install MODEL='' YES='' CMD=''
 while [ $# -gt 0 ]; do
   case $1 in
     --uninstall) MODE=uninstall ;;
     --model) [ $# -ge 2 ] || die "--model needs a model id"; MODEL=$2; shift ;;
     --model=*) MODEL=${1#--model=} ;;
+    -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) die "unknown option $1 (try --help)" ;;
-    *) [ -z "$TOOL" ] || die "one tool at a time, please"; TOOL=$1 ;;
+    status|doctor|login|uninstall) [ -z "$CMD" ] || die "one command at a time, please"; CMD=$1 ;;
+    *) case " $TOOLS " in *" $1 "*) ;; *) die "I don't know '$1' yet. Pick one of: $TOOLS" ;; esac
+       case " $TOOL_LIST " in *" $1 "*) ;; *) TOOL_LIST="${TOOL_LIST:+$TOOL_LIST }$1" ;; esac ;;
   esac
   shift
 done
-[ -n "$TOOL" ] || { usage; exit 1; }
-case " $TOOLS " in *" $TOOL "*) ;; *) die "I don't know '$TOOL' yet. Pick one of: $TOOLS" ;; esac
+[ -z "$CMD" ] || [ -z "$TOOL_LIST" ] || [ "$CMD" = uninstall ] || die "$CMD takes no tool names"
 
-STATE=$TF_DIR/installs/$TOOL
-MANIFEST=$STATE/manifest
+TOOL='' STATE='' MANIFEST=''
+state_of() { TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest; }
+set_up() { [ -s "$TF_DIR/installs/$1/manifest" ]; }
+installed_tools() { for t in $TOOLS; do if set_up "$t"; then printf '%s ' "$t"; fi; done; }
+
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
-# On any exit: drop temp files, and a key this run saved if no tool ended up set up with it.
-# A setup that stops halfway is rolled back, so a failed run leaves every file as it found it.
-INSTALLING=''
+# On any exit: put the terminal back, drop temp files, and a key this run saved if no tool ended up set up with it.
+# Each tool is set up in a subshell that rolls back only that tool when it stops halfway (run_tool).
 cleanup() {
-  if [ -n "$INSTALLING" ]; then INSTALLING=''; seal; uninstall > /dev/null 2>&1 || true; fi
+  tty_restore
   rm -rf "$TMP"
   if [ -n "$KEY_CREATED" ] && [ ! -d "$TF_DIR/installs" ]; then drop_key; fi
   rmdir "$TF_DIR" 2>/dev/null || true
@@ -60,10 +83,177 @@ cleanup() {
 # The key file is ours only if this script made it (KEY_OWNED marks that); a key the user put there stays.
 KEY_CREATED=''
 KEY_OWNED=$TF_DIR/.key-made-by-installer
-drop_key() { if [ -e "$KEY_OWNED" ]; then rm -f "$KEY_FILE" "$KEY_OWNED"; fi; }
+KEEP_KEY=''
+drop_key() {
+  [ -z "$KEEP_KEY" ] || return 0
+  if [ -e "$KEY_OWNED" ]; then revoke_key; rm -f "$KEY_FILE" "$KEY_OWNED" "$KEY_INFO"; fi
+}
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 umask 077
+
+# ---------- the terminal ----------
+# Questions are read from the terminal, never stdin (under curl | sh, stdin is this script). TF_TTY_IN and TF_TTY_OUT
+# let tests drive the menus with a file of key presses. Colour only on a terminal, and never with NO_COLOR or TERM=dumb.
+TTY_IN=${TF_TTY_IN:-/dev/tty}
+TTY_OUT=${TF_TTY_OUT:-/dev/tty}
+TTY_SAVED='' TTY_OPEN='' KEYS=''
+can_ask() { [ -z "$YES" ] && ( true < "$TTY_IN" ) 2>/dev/null && ( true >> "$TTY_OUT" ) 2>/dev/null; }
+tty_open() {
+  [ -z "$TTY_OPEN" ] || return 0
+  exec 3< "$TTY_IN" 4>> "$TTY_OUT"; TTY_OPEN=1
+  # Arrow keys need a raw terminal; a file of key presses (tests) reads the same way. Otherwise: numbered questions.
+  KEYS=''
+  if [ -z "${TF_PLAIN:-}" ]; then
+    if [ -t 3 ]; then TTY_SAVED=$(stty -g <&3 2>/dev/null) && KEYS=1 || TTY_SAVED=''; else KEYS=1; fi
+  fi
+}
+raw_on() { if [ -n "$TTY_SAVED" ]; then stty -icanon -echo min 1 time 0 <&3 2>/dev/null || :; printf '\033[?25l' >&4; fi; }
+raw_off() { if [ -n "$TTY_SAVED" ]; then stty "$TTY_SAVED" <&3 2>/dev/null || :; printf '\033[?25h' >&4; fi; }
+tty_restore() { if [ -n "$TTY_OPEN" ]; then raw_off; if [ -t 3 ]; then stty echo <&3 2>/dev/null || :; fi; fi; }
+LIVE=''
+COLOR=''
+if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && [ -t 1 ]; then COLOR=1; fi
+paint() { if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
+tick() { paint 32 '✓'; }
+cross() { paint 31 '✗'; }
+dim() { paint 2 "$1"; }
+bold() { paint 1 "$1"; }
+ask_out() { printf '%s' "$*" >&4; }
+# shellcheck disable=SC2088  # a literal ~ for display
+tilde() { case $1 in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+tildes() { awk -v h="$HOME/" '{ while ((i = index($0, h)) > 0) $0 = substr($0, 1, i - 1) "~/" substr($0, i + length(h)); print }'; }
+
+# key: one key press as up, down, space, enter, quit, all, or the character itself; quit at end of input
+key() {
+  k=$(dd bs=1 count=1 <&3 2>/dev/null | od -An -tu1 | tr -d ' \n')
+  case $k in
+    '') echo quit ;;
+    10|13) echo enter ;;
+    32) echo space ;;
+    27) k2=$(dd bs=1 count=2 <&3 2>/dev/null | od -An -tu1 | tr -s ' \n' ' ')
+        case $k2 in *65*) echo up ;; *66*) echo down ;; *) echo quit ;; esac ;;
+    106) echo down ;; 107) echo up ;; 113|3) echo quit ;; 97) echo all ;;
+    *) printf '%b\n' "\\0$(printf '%03o' "$k")" ;;
+  esac
+}
+# ask_line <question> <default>: one line of text from the terminal, the default on an empty answer
+ask_line() {
+  tty_open; raw_off
+  ask_out "$1 [$2]: "
+  IFS= read -r ANSWER <&3 || ANSWER=''
+  [ -t 3 ] || ask_out "$ANSWER
+"
+  [ -n "$ANSWER" ] || ANSWER=$2
+}
+# ask_yes <question>: true on y or Enter
+ask_yes() {
+  tty_open
+  ask_out "$1 [Y/n] "
+  if [ -n "$KEYS" ]; then
+    raw_on; a=$(key); raw_off
+    case $a in enter|y|Y) ask_out "yes
+"; return 0 ;; *) ask_out "no
+"; return 1 ;; esac
+  fi
+  IFS= read -r a <&3 || a=n
+  case $a in ''|y|Y|yes) return 0 ;; *) return 1 ;; esac
+}
+
+# ---------- menus ----------
+# Items are M_LABEL_<n>, M_NOTE_<n>, M_ON_<n> (ticked), M_LOCK_<n> (shown, can't be ticked), n = 1..M_N.
+# menu <multi|single> <title>: sets PICKS to the chosen numbers (multi) or the one number (single); false on quit.
+menu_add() { M_N=$((M_N + 1)); eval "M_LABEL_$M_N=\$1 M_NOTE_$M_N=\$2 M_ON_$M_N=\$3 M_LOCK_$M_N=\$4"; }
+menu_reset() { M_N=0; }
+# shellcheck disable=SC2154  # l, n, on and lock are set by eval
+menu_row() {  # $1 n, $2 cursor
+  eval "l=\$M_LABEL_$1 n=\$M_NOTE_$1 on=\$M_ON_$1 lock=\$M_LOCK_$1"
+  if [ "$1" = "$2" ] && [ -n "$LIVE" ]; then c=$(paint 36 '›'); else c=' '; fi
+  if [ -n "$LIVE" ]; then e='\033[2K'; else e=''; fi
+  if [ "$M_KIND" = multi ]; then
+    if [ -n "$lock" ]; then b='[-]'; elif [ -n "$on" ]; then b=$(paint 32 '[x]'); else b='[ ]'; fi
+    printf "$e"'  %s %s %-18s %s\n' "$c" "$b" "$l" "$(dim "$n")"
+  else
+    printf "$e"'  %s %-34s %s\n' "$c" "$l" "$(dim "$n")"
+  fi
+}
+menu_draw() {  # $1 cursor: show a window of at most 12 rows around it
+  M_TOP=1; [ "$M_N" -le 12 ] || { M_TOP=$(($1 - 6)); [ "$M_TOP" -ge 1 ] || M_TOP=1; [ $((M_TOP + 11)) -le "$M_N" ] || M_TOP=$((M_N - 11)); }
+  i=$M_TOP; M_SHOWN=0
+  while [ "$i" -le "$M_N" ] && [ "$M_SHOWN" -lt 12 ]; do menu_row "$i" "$1" >&4; i=$((i + 1)); M_SHOWN=$((M_SHOWN + 1)); done
+}
+# shellcheck disable=SC2034  # any is read by an eval
+menu() {
+  M_KIND=$1; tty_open
+  [ -t 4 ] && LIVE=1 || LIVE=''
+  if [ "$M_KIND" = multi ]; then hint='up/down to move, space to tick, a for all, enter to go on'; else hint='up/down to move, enter to pick'; fi
+  if [ -z "$KEYS" ]; then menu_plain "$2"; return; fi
+  ask_out "$(bold "$2")  $(dim "$hint")
+"
+  cur=1
+  while [ "$cur" -lt "$M_N" ] && eval "[ -n \"\$M_LOCK_$cur\" ]"; do cur=$((cur + 1)); done
+  raw_on
+  menu_draw "$cur"
+  while :; do
+    a=$(key)
+    case $a in
+      up) [ "$cur" -le 1 ] || cur=$((cur - 1)) ;;
+      down) [ "$cur" -ge "$M_N" ] || cur=$((cur + 1)) ;;
+      space) if [ "$M_KIND" = multi ] && eval "[ -z \"\$M_LOCK_$cur\" ]"; then
+               if eval "[ -n \"\$M_ON_$cur\" ]"; then eval "M_ON_$cur=''"; else eval "M_ON_$cur=1"; fi; fi ;;
+      all) if [ "$M_KIND" = multi ]; then
+             any=''; i=1; while [ "$i" -le "$M_N" ]; do eval "[ -n \"\$M_LOCK_$i\" ] || [ -n \"\$M_ON_$i\" ] || any=1"; i=$((i + 1)); done
+             i=1; while [ "$i" -le "$M_N" ]; do eval "[ -n \"\$M_LOCK_$i\" ] || M_ON_$i=\$any"; i=$((i + 1)); done; fi ;;
+      enter) break ;;
+      quit) raw_off; ask_out "Stopped. Nothing changed.
+"; return 1 ;;
+    esac
+    if [ -n "$LIVE" ]; then printf '\033[%dA' "$M_SHOWN" >&4; menu_draw "$cur"; fi
+  done
+  raw_off
+  if [ -n "$LIVE" ]; then printf '\033[%dA' "$M_SHOWN" >&4; i=0; while [ "$i" -lt "$M_SHOWN" ]; do printf '\033[2K\n' >&4; i=$((i + 1)); done; printf '\033[%dA' "$M_SHOWN" >&4; fi
+  menu_result "$cur"
+}
+menu_result() {  # $1 cursor: PICKS, and a one-line echo of the answer
+  PICKS=''
+  if [ "$M_KIND" = single ]; then PICKS=$1; eval "ask_out \"  \$(tick) \$M_LABEL_$1
+\""; return 0; fi
+  names=''; i=1
+  while [ "$i" -le "$M_N" ]; do
+    if eval "[ -n \"\$M_ON_$i\" ] && [ -z \"\$M_LOCK_$i\" ]"; then PICKS="$PICKS $i"; eval "names=\"\${names:+\$names, }\$M_LABEL_$i\""; fi
+    i=$((i + 1))
+  done
+  ask_out "  $(tick) ${names:-none}
+"
+}
+# menu_plain <title>: the same question as numbers, for a terminal that can't do arrow keys (or TF_PLAIN=1)
+menu_plain() {
+  ask_out "$1
+"
+  i=1; while [ "$i" -le "$M_N" ]; do
+    eval "l=\$M_LABEL_$i n=\$M_NOTE_$i on=\$M_ON_$i lock=\$M_LOCK_$i"
+    if [ "$M_KIND" = multi ]; then
+      if [ -n "$lock" ]; then b='[-]'; elif [ -n "$on" ]; then b='[x]'; else b='[ ]'; fi
+      ask_out "$(printf '  %2d) %s %-18s %s' "$i" "$b" "$l" "$n")
+"
+    else ask_out "$(printf '  %2d) %-34s %s' "$i" "$l" "$n")
+"; fi
+    i=$((i + 1))
+  done
+  if [ "$M_KIND" = multi ]; then
+    ask_out "Numbers to tick or untick (for example: 1 3), or Enter to go on: "
+    IFS= read -r a <&3 || return 1
+    for x in $a; do case $x in *[!0-9]*) ;; *) if [ "$x" -ge 1 ] && [ "$x" -le "$M_N" ] && eval "[ -z \"\$M_LOCK_$x\" ]"; then
+      if eval "[ -n \"\$M_ON_$x\" ]"; then eval "M_ON_$x=''"; else eval "M_ON_$x=1"; fi; fi ;; esac; done
+    menu_result 1
+  else
+    ask_out "Number (Enter for 1): "
+    IFS= read -r a <&3 || return 1
+    case $a in ''|*[!0-9]*) a=1 ;; esac
+    [ "$a" -ge 1 ] && [ "$a" -le "$M_N" ] || a=1
+    menu_result "$a"
+  fi
+}
 
 # ---------- the key ----------
 own_key() {  # call before save_key (which runs in a pipe's subshell): note whether this run makes the key file
@@ -71,18 +261,125 @@ own_key() {  # call before save_key (which runs in a pipe's subshell): note whet
   [ -e "$KEY_FILE" ] || { KEY_CREATED=1; : > "$KEY_OWNED"; }
 }
 save_key() { [ ! -e "$KEY_FILE" ] || chmod 600 "$KEY_FILE"; cat > "$KEY_FILE"; chmod 600 "$KEY_FILE"; }  # stdin: the key, readable only by you
+key_ok_file() { if [ -L "$KEY_FILE" ] || { [ -e "$KEY_FILE" ] && [ ! -f "$KEY_FILE" ]; }; then die "$KEY_FILE isn't a plain file, so I won't use it."; fi; }
 get_key() {
-  if [ -L "$KEY_FILE" ] || { [ -e "$KEY_FILE" ] && [ ! -f "$KEY_FILE" ]; }; then die "$KEY_FILE isn't a plain file, so I won't use it."; fi
-  if [ -n "${TENSORFACTORY_API_KEY:-}" ]; then own_key; printf '%s' "$TENSORFACTORY_API_KEY" | save_key; return; fi
+  key_ok_file
+  if [ -n "${TENSORFACTORY_API_KEY:-}" ]; then own_key; printf '%s' "$TENSORFACTORY_API_KEY" | save_key; rm -f "$KEY_INFO"; return; fi
   if [ -s "$KEY_FILE" ]; then chmod 600 "$KEY_FILE"; return; fi
-  [ -r /dev/tty ] || die "no API key. Set TENSORFACTORY_API_KEY and run me again."
-  printf 'Paste your TensorFactory API key (it stays hidden): ' > /dev/tty
-  stty -echo < /dev/tty 2>/dev/null || true
-  IFS= read -r k < /dev/tty || k=''
-  stty echo < /dev/tty 2>/dev/null || true
-  printf '\n' > /dev/tty
+  if [ -n "$YES" ]; then die "no API key. Set TENSORFACTORY_API_KEY, or run me without --yes to sign in with your browser."; fi
+  can_ask || die "no API key. Set TENSORFACTORY_API_KEY and run me again."
+  menu_reset
+  menu_add 'Sign in with your browser' 'makes a new key for this computer' '' ''
+  menu_add 'Paste an API key' 'from API keys in the console' '' ''
+  menu single 'How do you want to sign in?' || exit 1
+  if [ "$PICKS" = 1 ]; then
+    if login; then return; fi
+    [ "$LOGIN_RC" = 2 ] && exit 1
+    ask_out "Browser sign-in isn't available right now, so paste a key instead.
+"
+  fi
+  paste_key
+}
+paste_key() {
+  tty_open; raw_off
+  ask_out 'Paste your TensorFactory API key (it stays hidden): '
+  stty -echo <&3 2>/dev/null || true
+  IFS= read -r k <&3 || k=''
+  stty echo <&3 2>/dev/null || true
+  ask_out '
+'
   [ -n "$k" ] || die "no key given, nothing changed."
-  own_key; printf '%s' "$k" | save_key; k=''
+  own_key; printf '%s' "$k" | save_key; k=''; rm -f "$KEY_INFO"
+}
+
+# ---------- browser sign-in ----------
+# The device flow: ask the API for a short code, open the browser on it, and wait while the user signs in and approves.
+# The key comes back once, over HTTPS, straight into the key file. The browser does the sign-in: this script never sees a
+# password or an email code. LOGIN_RC: 0 signed in, 1 not available (fall back to a pasted key), 2 the user said no.
+LOGIN_RC=0
+post_json() {  # post_json <path> <body file> <out file>: prints the HTTP status (000 when there is none)
+  curl -sS -o "$3" -w '%{http_code}' -X POST -A "$UA" -H 'Content-Type: application/json' --data-binary "@$2" \
+    "$BASE_URL/$1" 2>/dev/null || echo 000
+}
+open_browser() {
+  if [ -n "${TF_BROWSER:-}" ]; then "$TF_BROWSER" "$1" >/dev/null 2>&1 || :; return; fi
+  case $(uname -s) in
+    Darwin) have open && open "$1" >/dev/null 2>&1 || : ;;
+    *) if { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } && have xdg-open; then xdg-open "$1" >/dev/null 2>&1 || :; fi ;;
+  esac
+}
+login() {
+  LOGIN_RC=1
+  have curl && have jq || return 1
+  host=$(hostname 2>/dev/null || uname -n); host=${host%%.*}
+  machine=$(printf '%s' "$host" | tr -cd 'A-Za-z0-9._ -' | cut -c1-40)
+  if can_ask; then
+    ask_line 'Name for this computer (shown on the new key)' "${machine:-my-computer}"
+    machine=$(printf '%s' "$ANSWER" | tr -cd 'A-Za-z0-9._ -' | cut -c1-40)
+  fi
+  [ -n "$machine" ] || machine=my-computer
+  jq -n --arg m "$machine" '{client: "install.sh", machine: $m}' > "$TMP/login-req.json"
+  post_json cli/login "$TMP/login-req.json" "$TMP/login.json" > /dev/null
+  jq -e '(.device_code | type) == "string" and (.user_code | type) == "string" and (.verification_uri | type) == "string"' \
+    "$TMP/login.json" > /dev/null 2>&1 || return 1
+  code=$(jq -r .user_code "$TMP/login.json")
+  url=$(jq -r '.verification_uri_complete // .verification_uri' "$TMP/login.json")
+  # Open only TensorFactory's own sign-in page, or one on the API's host (a test server)
+  origin=$(printf '%s' "$BASE_URL" | sed -n 's|^\(https\{0,1\}://[^/]*\).*|\1|p')
+  case $url in https://tensorfactory.ai/*) ;; *) [ -n "$origin" ] && case $url in "$origin"/*) true ;; *) false ;; esac || return 1 ;; esac
+  case $url$code in *[!A-Za-z0-9._~:/?\&=%+-]*) return 1 ;; esac
+  wait_s=$(jq -r '.interval // 5 | floor' "$TMP/login.json"); wait_s=${TF_LOGIN_INTERVAL:-$wait_s}
+  deadline=$(( $(date +%s) + $(jq -r '.expires_in // 600 | floor' "$TMP/login.json") ))
+  jq '{device_code}' "$TMP/login.json" > "$TMP/token-req.json"
+  say ''
+  say "  Your code: $(bold "$code")"
+  say "  Opening $url"
+  say "  $(dim "If the browser doesn't open, visit that address and enter the code. Waiting for you to approve...")"
+  open_browser "$url"
+  quiet=''; if [ -n "$TTY_OPEN" ] && [ -t 3 ]; then quiet=1; stty -echo <&3 2>/dev/null || :; fi
+  rc=0; login_poll || rc=$?
+  if [ -n "$quiet" ]; then stty echo <&3 2>/dev/null || :; fi
+  return "$rc"
+}
+# login_poll: ask every few seconds until the key comes back, the user says no, or the code expires
+login_poll() {
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep "$wait_s"
+    [ "$(date +%s)" -lt "$deadline" ] || break
+    http=$(post_json cli/token "$TMP/token-req.json" "$TMP/token.json")
+    if [ "$http" = 429 ]; then wait_s=$((wait_s + 5)); continue; fi   # rate_limited: back off, keep waiting
+    if jq -e '(.api_key | type) == "string" and (.api_key | length) > 0' "$TMP/token.json" > /dev/null 2>&1; then
+      key_ok_file; own_key; jq -j .api_key "$TMP/token.json" | save_key
+      jq -r '"source=login", "key_id=\(.key_id // "")", "key_name=\(.key_name // "")"' "$TMP/token.json" > "$KEY_INFO"
+      printf 'when=%s\nsum=%s\n' "$(date -u +%Y-%m-%d)" "$(sum_of "$KEY_FILE")" >> "$KEY_INFO"
+      rm -f "$TMP/token.json"
+      say "  $(tick) Signed in. Saved a new key, \"$(sed -n 's/^key_name=//p' "$KEY_INFO")\", to $(tilde "$KEY_FILE")"
+      LOGIN_RC=0; return 0
+    fi
+    case $(jq -r '.error // empty' "$TMP/token.json" 2>/dev/null) in
+      authorization_pending|'') ;;
+      slow_down) wait_s=$((wait_s + 5)) ;;
+      access_denied) say "  $(cross) You chose Deny in the browser, so no key was made. Nothing changed."; LOGIN_RC=2; return 1 ;;
+      expired_token) break ;;
+      *) return 1 ;;
+    esac
+  done
+  say "  $(cross) The code expired before it was approved. Run me again for a new one."; LOGIN_RC=2; return 1
+}
+# revoke_key: a key this script got from a browser sign-in is turned off on TensorFactory when it goes
+revoke_key() {
+  # only the key that sign-in saved: if the file now holds another key, it isn't ours to turn off
+  [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO" && [ -s "$KEY_FILE" ] || return 0
+  cp "$KEY_FILE" "$TMP/key-revoke"   # check and send the same bytes
+  [ "$(sed -n 's/^sum=//p' "$KEY_INFO")" = "$(sum_of "$TMP/key-revoke")" ] || { rm -f "$TMP/key-revoke"; return 0; }
+  n=$(sed -n 's/^key_name=//p' "$KEY_INFO")
+  { printf 'Authorization: Bearer '; cat "$TMP/key-revoke"; printf '\n'; } > "$TMP/auth-revoke"; rm -f "$TMP/key-revoke"
+  s=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -A "$UA" -H "@$TMP/auth-revoke" "$BASE_URL/keys/self" 2>/dev/null) || s=000
+  rm -f "$TMP/auth-revoke"
+  case $s in
+    200|204) say "Turned off the key \"$n\" on TensorFactory." ;;
+    *) say "The key \"$n\" is still active on TensorFactory: revoke it on the API keys page of the console if you no longer need it." ;;
+  esac
 }
 
 # The default model: the most-run chat model from /v1/models, else the first chat model listed. Never a fixed list.
@@ -414,7 +711,7 @@ uninstall() {
   else
     undo_files
     if [ -n "$kept" ]; then
-      rm -f "$MANIFEST"; say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
+      rm -f "$MANIFEST" "$STATE/info"; say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
     else
       rm -rf "$STATE"; say "Took TensorFactory out of $TOOL. Every file is back the way it was."
     fi
@@ -423,35 +720,301 @@ uninstall() {
   if [ ! -d "$TF_DIR/installs" ]; then drop_key; rmdir "$TF_DIR" 2>/dev/null || true; fi
 }
 
-# ---------- main ----------
-if [ "$MODE" = uninstall ]; then uninstall; exit 0; fi
+# ---------- finding the tools ----------
+# found <tool>: why we think the tool is on this computer (a command, an app, a VS Code extension or its config), or false
+vsc_ext() {  # a VS Code-family extension folder whose name starts with $1
+  for d in "$HOME/.vscode/extensions" "$HOME/.vscode-insiders/extensions" "$HOME/.cursor/extensions" \
+           "$HOME/.windsurf/extensions" "$HOME/.vscode-oss/extensions" "$HOME/.vscode-server/extensions"; do
+    for e in "$d/$1"-*; do if [ -d "$e" ]; then echo "VS Code extension"; return 0; fi; done
+  done
+  return 1
+}
+cmd_or_dir() {  # $1 command, $2 folder
+  if have "$1"; then echo "$1 command"
+  elif [ -d "$2" ]; then case $2 in "$HOME"/*) echo "settings in ~/${2#"$HOME"/}" ;; *) echo "settings in $2" ;; esac
+  else return 1; fi
+}
+found() {
+  case $1 in
+    opencode) cmd_or_dir opencode "$CONF_HOME/opencode" ;;
+    kilo) cmd_or_dir kilo "$CONF_HOME/kilo" || vsc_ext kilocode.kilo-code ;;
+    cline) cmd_or_dir cline "${CLINE_DIR%/data}" || vsc_ext saoudrizwan.claude-dev ;;
+    zed) cmd_or_dir zed "$CONF_HOME/zed" || { [ -d "${TF_APPS:-/Applications}/Zed.app" ] && echo 'Zed app'; } ;;
+    goose) cmd_or_dir goose "$GOOSE_DIR" ;;
+    aider) cmd_or_dir aider "$HOME/.aider" ;;
+    pi) cmd_or_dir pi "$PI_DIR" ;;
+    interpreter) cmd_or_dir interpreter "${INTERPRETER_HOME:-$HOME/.openinterpreter}" ;;
+    codex) cmd_or_dir codex "${CODEX_HOME:-$HOME/.codex}" ;;
+    qwen) cmd_or_dir qwen "${QWEN_HOME:-$HOME/.qwen}" ;;
+    crush) cmd_or_dir crush "$CRUSH_DIR" ;;
+    *) return 1 ;;
+  esac
+}
+found_not_set_up() { for t in $TOOLS; do if ! set_up "$t" && found "$t" > /dev/null; then printf '%s ' "$t"; fi; done; }
 
-if [ -s "$MANIFEST" ]; then
-  say "TensorFactory is already set up in $TOOL. To change it, run with --uninstall first."
+# ---------- one tool ----------
+tool_hints() {
+  say "TensorFactory is set up in $TOOL with $MODEL."
+  case $TOOL in
+    opencode|kilo) say "Your key is read from $KEY_FILE." ;;
+    cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
+    pi|interpreter|codex|crush) say "Your key is read from $KEY_FILE each time." ;;
+    aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
+    zed|goose|qwen)
+      say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
+      say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
+      [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
+  esac
+  [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
+  [ -n "${WIZARD:-}" ] || say "Undo it any time: install.sh $TOOL --uninstall"
+}
+# run_tool <tool>: set it up in a subshell. A setup that stops halfway is rolled back, so it leaves every file as it
+# found it, and the other tools in this run go on.
+# Call it as a plain command (try_tool), never inside if, && or ||: there the shell turns set -e off in the subshell too.
+try_tool() { set +e; run_tool "$1"; RC=$?; set -e; return 0; }
+run_tool() {
+  (
+    set -e
+    state_of "$1"; KEEP_KEY=1
+    if [ -s "$MANIFEST" ]; then say "TensorFactory is already set up in $TOOL. To change it, run with --uninstall first."; exit 0; fi
+    INSTALLING=''
+    trap 'if [ -n "$INSTALLING" ]; then INSTALLING=""; seal; uninstall > /dev/null 2>&1 || true; fi' EXIT
+    trap 'exit 1' INT TERM
+    mkdir -p "$STATE"; : > "$MANIFEST"
+    GOOSE_HINT=''
+    INSTALLING=1
+    "install_$TOOL"
+    seal
+    INSTALLING=''
+    printf 'model=%s\nwhen=%s\n' "$MODEL" "$(date -u +%Y-%m-%d)" > "$STATE/info"
+    tool_hints
+  )
+}
+
+# ---------- models, prices and the test call ----------
+# chat_models: one line per chat model, most-run first: id <tab> "$in / $out per 1M tokens, N K context"
+chat_models() {
+  jq -r '
+    def chat: if has("kind") then .kind == "language" or .kind == "chat"
+      else .context_length != null or (try (.capabilities.context != null) catch false) end;
+    def usd: if . == null then null elif . < 0.01 then "$\(.)" else "$" + ((. * 100 | round) / 100 | tostring
+      | if test("\\.[0-9]$") then . + "0" elif test("\\.") then . else . + ".00" end) end;
+    def note: ((.price_per_million_tokens_usd // {}) as $p
+      | [if $p.input != null then "\($p.input | usd) in / \($p.output | usd) out per 1M tokens" else empty end,
+         ((.context_length // (try .capabilities.context catch null)) | numbers | "\((. / 1024) | floor)K context")]
+      | join(", "));
+    def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
+    def tools: (.tools == true) or (try (.capabilities.tools == true) catch false);
+    ([(.items // .data // [])[] | objects | select(chat)]) as $all
+    | (any($all[]; flagged)) as $flags
+    | ([$first] + (.most_run // [])) as $top
+    | $all | sort_by(.id as $i | ($top | index($i)) // 1e9)[]
+    | "\(.id)\t\(note)\(if $flags and (tools | not) then ", no tool calls" else "" end)"' --arg first "$MODEL" "$TMP/models.json"
+}
+model_note() { chat_models | awk -F '\t' -v m="$1" '$1 == m { print $2; exit }'; }
+# test_call: one 1-token Chat Completions call with the saved key. It proves the key, the address and the model answer;
+# it doesn't start the tool itself. Sets CALL_FIX to a plain next step when it fails.
+CALL_FIX=''
+test_call() {
+  if ! have curl || ! have jq; then CALL_FIX='curl and jq are needed for the check.'; return 1; fi
+  jq -n --arg m "$MODEL" '{model: $m, max_tokens: 1, messages: [{role: "user", content: "Say OK"}]}' > "$TMP/call.json"
+  { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
+  s=$(curl -sS -o "$TMP/answer.json" -w '%{http_code}' -X POST -A "$UA" -H "@$TMP/auth" -H 'Content-Type: application/json' \
+      --data-binary "@$TMP/call.json" "$BASE_URL/chat/completions" 2>/dev/null) || s=000
+  rm -f "$TMP/auth"
+  if jq -e '(.choices | type) == "array"' "$TMP/answer.json" > /dev/null 2>&1; then return 0; fi
+  msg=$(jq -r '(.error.message // .error // .message // empty) | tostring' "$TMP/answer.json" 2>/dev/null | head -c 200) || msg=''
+  case $s:$msg in
+    401:*|*:*[Ii]nvalid*key*|*:*[Uu]nauthori*) CALL_FIX="The key was refused. Sign in again with: install.sh login" ;;
+    402:*|*:*[Cc]redit*|*:*[Bb]alance*) CALL_FIX="Your account is out of credit. Add credit on the Billing page of the console." ;;
+    404:*|*:*[Mm]odel*) CALL_FIX="The model $MODEL didn't answer. Pick another one: install.sh uninstall, then install.sh" ;;
+    429:*) CALL_FIX="Too many requests just now. Wait a minute and run: install.sh doctor" ;;
+    000:*) CALL_FIX="Couldn't reach $BASE_URL. Check your connection and run: install.sh doctor" ;;
+    *) CALL_FIX="TensorFactory answered ${s}${msg:+: $msg}. Run install.sh doctor again in a minute." ;;
+  esac
+  return 1
+}
+
+# ---------- status and doctor ----------
+key_line() {
+  if [ ! -s "$KEY_FILE" ]; then say "  Key:    none saved"; return; fi
+  kf=$(tilde "$KEY_FILE")
+  if [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO"; then
+    say "  Key:    $kf (\"$(sed -n 's/^key_name=//p' "$KEY_INFO")\", from a browser sign-in on $(sed -n 's/^when=//p' "$KEY_INFO"))"
+  else say "  Key:    $kf"; fi
+}
+status() {
+  say "$(bold 'TensorFactory')  $BASE_URL"
+  key_line
+  say "  Tools:"
+  for t in $TOOLS; do
+    n=$(name_of "$t")
+    if set_up "$t"; then
+      m=$(sed -n 's/^model=//p' "$TF_DIR/installs/$t/info" 2>/dev/null); w=$(sed -n 's/^when=//p' "$TF_DIR/installs/$t/info" 2>/dev/null)
+      say "    $(tick) $(printf '%-17s' "$n") set up${m:+ with $m}${w:+ on $w}"
+    elif why=$(found "$t"); then say "    $(paint 33 '·') $(printf '%-17s' "$n") found ($why), not set up"
+    else say "    $(dim "- $(printf '%-17s' "$n") not found")"; fi
+  done
+  [ -n "$(installed_tools)" ] || say "Set it up with: install.sh"
+}
+doctor() {
+  problems=0 fixes=''
+  say "$(bold 'Checking TensorFactory')"
+  if [ -e "$KEY_FILE" ]; then
+    key_ok_file
+    if [ -z "$(find "$KEY_FILE" -perm 0600)" ]; then chmod 600 "$KEY_FILE"; say "  $(tick) Key file: made it readable only by you"
+    else say "  $(tick) Key file: $(tilde "$KEY_FILE"), readable only by you"; fi
+  else
+    say "  $(cross) No key saved. Fix: install.sh login"; problems=$((problems + 1))
+  fi
+  if [ -s "$KEY_FILE" ] && read_models; then say "  $(tick) $BASE_URL answers"
+  elif [ -s "$KEY_FILE" ]; then say "  $(cross) Couldn't read $BASE_URL/models. Check your connection."; problems=$((problems + 1)); fi
+  models_ok=''; [ -s "$TMP/models.json" ] && models_ok=1
+  for t in $(installed_tools); do
+    state_of "$t"; n=$(name_of "$t"); bad='' changed=''
+    m=$(sed -n 's/^model=//p' "$STATE/info" 2>/dev/null)
+    while IFS='	' read -r p _ s _; do
+      if [ ! -e "$p" ]; then bad="$p is gone"; break; fi
+      [ "$(sum_of "$p")" = "$s" ] || changed="${changed:+$changed, }$p"
+    done < "$MANIFEST"
+    if [ -z "$bad" ] && [ -n "$m" ] && [ -n "$models_ok" ] && ! chat_models | cut -f1 | grep -Fqx "$m"; then
+      bad="its model $m is no longer listed"
+    fi
+    if [ -n "$bad" ]; then say "  $(cross) $n: $bad"; problems=$((problems + 1)); fixes="$fixes $t"
+    else say "  $(tick) $n${m:+: $m}"; [ -z "$changed" ] || say "    $(dim "you edited $changed since setup, which is fine")"; fi
+  done
+  [ -n "$(installed_tools)" ] || say "  $(dim 'No tool is set up yet. Set one up with: install.sh')"
+  if [ -s "$KEY_FILE" ] && [ -n "$models_ok" ] && [ -n "$(installed_tools)" ]; then
+    first=$(installed_tools | cut -d' ' -f1)
+    MODEL=$(sed -n 's/^model=//p' "$TF_DIR/installs/$first/info" 2>/dev/null)
+    if [ -n "$MODEL" ]; then
+      if test_call; then say "  $(tick) A 1-token test call to $MODEL answered with your key"
+      else say "  $(cross) Test call: $CALL_FIX"; problems=$((problems + 1)); fi
+    fi
+  fi
+  for t in $fixes; do
+    if [ -n "$YES" ] || { can_ask && ask_yes "Set $(name_of "$t") up again with the default model?"; }; then
+      state_of "$t"; KEEP_KEY=1; uninstall > /dev/null; KEEP_KEY=''; MODEL=''; pick_model
+      try_tool "$t" > /dev/null
+      if [ "$RC" -eq 0 ]; then say "  $(tick) $(name_of "$t") set up again with $MODEL"; problems=$((problems - 1))
+      else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: install.sh $t"; fi
+    fi
+  done
+  if [ "$problems" -eq 0 ]; then say "All good."; return 0; fi
+  say "$problems thing(s) need attention."; return 1
+}
+
+# ---------- the guided setup ----------
+wizard() {
+  WIZARD=1
+  say "$(bold 'TensorFactory setup')"
+  say "$(dim 'Point your coding tools at TensorFactory. Nothing changes until you confirm.')"
+  say ''
+  menu_reset
+  for t in $TOOLS; do
+    if set_up "$t"; then menu_add "$(name_of "$t")" 'already set up' '' 1
+    elif why=$(found "$t"); then menu_add "$(name_of "$t")" "found: $why" 1 ''
+    else menu_add "$(name_of "$t")" 'not found here (its settings will be ready when you install it)' '' ''; fi
+  done
+  menu multi 'Which tools should use TensorFactory?' || exit 1
+  CHOSEN=''
+  for i in $PICKS; do CHOSEN="$CHOSEN $(echo "$TOOLS" | cut -d' ' -f"$i")"; done
+  if [ -z "$CHOSEN" ]; then say "Nothing picked, so nothing changed. Run me again any time."; return 0; fi
+  say ''
+  get_key
+  if [ -n "$MODEL" ]; then safe "the model id" "$MODEL"; fi
+  pick_model
+  say ''
+  menu_reset
+  menu_add "Use $MODEL" "$(model_note "$MODEL")" '' ''
+  menu_add 'Pick another model' '' '' ''
+  menu single 'Which model should they start with?' || exit 1
+  if [ "$PICKS" = 2 ]; then
+    menu_reset
+    chat_models > "$TMP/chat"
+    while IFS='	' read -r id note; do menu_add "$id" "$note" '' ''; done < "$TMP/chat"
+    menu single 'Models' || exit 1
+    MODEL=$(sed -n "${PICKS}p" "$TMP/chat" | cut -f1)
+    pick_model
+  fi
+  safe "the model id" "$MODEL"
+  names=''; for t in $CHOSEN; do names="${names:+$names, }$(name_of "$t")"; done
+  say ''
+  ask_yes "Set up $names with $MODEL?" || { say "Stopped. Nothing changed."; return 0; }
+  say ''
+  ok_n=0 fail_n=0
+  for t in $CHOSEN; do
+    try_tool "$t" > "$TMP/log" 2>&1
+    if [ "$RC" -eq 0 ]; then
+      ok_n=$((ok_n + 1)); say "$(tick) $(bold "$(name_of "$t")")"; sed 1d "$TMP/log" | tildes | sed 's/^/    /'
+    else
+      fail_n=$((fail_n + 1)); say "$(cross) $(bold "$(name_of "$t")"): $(sed 's/^tensorfactory: //' "$TMP/log" | tail -1)"
+      say "    $(dim 'Nothing was changed in it.')"
+    fi
+  done
+  say ''
+  if [ "$ok_n" -gt 0 ]; then
+    if test_call; then say "$(tick) A 1-token test call to $MODEL answered with your key."
+    else say "$(cross) The test call failed. $CALL_FIX"; fi
+  fi
+  say ''
+  say "$(dim 'See it any time: install.sh status    Check it: install.sh doctor    Undo it all: install.sh uninstall')"
+  [ "$fail_n" -eq 0 ]
+}
+
+# ---------- main ----------
+case $CMD in
+  status) status; exit 0 ;;
+  doctor) doctor; exit $? ;;
+  login)
+    YES=''; can_ask || die "login needs a terminal. Set TENSORFACTORY_API_KEY instead."
+    key_ok_file
+    if [ -s "$KEY_FILE" ] && ! ask_yes "Replace the saved key with a new one from your browser?"; then say "Kept the saved key."; exit 0; fi
+    mkdir -p "$TMP/old"
+    for f in "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"; do if [ -e "$f" ]; then cp -p "$f" "$TMP/old/"; fi; done
+    was_login=''; if [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO"; then was_login=$(sed -n 's/^key_name=//p' "$KEY_INFO"); fi
+    rm -f "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"
+    if login; then
+      KEY_CREATED=''   # a key you asked for stays, even with no tool set up yet
+      [ -z "$was_login" ] || say "Your old key \"$was_login\" is still active: revoke it on the API keys page of the console if you no longer need it."
+      exit 0
+    fi
+    rm -f "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"; KEY_CREATED=''
+    for f in "$TMP"/old/* "$TMP"/old/.[!.]*; do if [ -e "$f" ]; then cp -p "$f" "$TF_DIR/"; fi; done
+    [ "$LOGIN_RC" = 2 ] || say "Browser sign-in isn't available right now. Set TENSORFACTORY_API_KEY, or run install.sh and paste a key."
+    exit 1 ;;
+  uninstall) MODE=uninstall ;;
+esac
+
+if [ "$MODE" = uninstall ]; then
+  if [ -z "$TOOL_LIST" ]; then
+    TOOL_LIST=$(installed_tools)
+    [ -n "$TOOL_LIST" ] || { say "TensorFactory isn't set up in any tool by this script. Nothing to do."; exit 0; }
+    names=''; for t in $TOOL_LIST; do names="${names:+$names, }$(name_of "$t")"; done
+    if [ -z "$YES" ]; then
+      can_ask || die "this takes TensorFactory out of $names. Add --yes to go ahead."
+      ask_yes "Take TensorFactory out of $names?" || { say "Kept everything."; exit 0; }
+    fi
+  fi
+  for t in $TOOL_LIST; do state_of "$t"; uninstall; done
   exit 0
 fi
+
+if [ -z "$TOOL_LIST" ]; then
+  if [ -n "$YES" ]; then
+    TOOL_LIST=$(found_not_set_up)
+    [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: install.sh <tool>"
+    say "Found: $TOOL_LIST"
+  elif can_ask; then
+    safe "the URL" "$BASE_URL"; wizard; exit $?
+  else usage; exit 1; fi
+fi
+
 safe "the URL" "$BASE_URL"
 [ -z "$MODEL" ] || safe "the model id" "$MODEL"
 get_key
 pick_model
 safe "the model id" "$MODEL"
-mkdir -p "$STATE"; : > "$MANIFEST"
-GOOSE_HINT=''
-INSTALLING=1
-"install_$TOOL"
-seal
-INSTALLING=''
-
-say "TensorFactory is set up in $TOOL with $MODEL."
-case $TOOL in
-  opencode|kilo) say "Your key is read from $KEY_FILE." ;;
-  cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
-  pi|interpreter|codex|crush) say "Your key is read from $KEY_FILE each time." ;;
-  aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
-  zed|goose|qwen)
-    say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
-    say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
-    [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
-esac
-[ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
-say "Undo it any time: install.sh $TOOL --uninstall"
+fails=0
+for t in $TOOL_LIST; do try_tool "$t"; [ "$RC" -eq 0 ] || fails=$((fails + 1)); done
+[ "$fails" -eq 0 ] || exit 1
