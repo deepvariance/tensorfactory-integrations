@@ -44,8 +44,7 @@ export const AGENT_CONTEXT = 64000;
 
 /** @returns {boolean | undefined} the entry's tools flag, `capabilities.tools` first; undefined when it has none */
 export function toolsFlag(entry) {
-  const flag = entry?.capabilities?.tools ?? entry?.tools;
-  return typeof flag === 'boolean' ? flag : undefined;
+  return [entry?.capabilities?.tools, entry?.tools].find((flag) => typeof flag === 'boolean');
 }
 
 /**
