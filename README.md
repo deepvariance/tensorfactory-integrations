@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrat
 ```
 
 It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Nothing changes until you
-confirm, and every file it touches is backed up first.
+confirm, and every file it touches is backed up first. [All options](docs/install.md)
 
 ## Works with
 
@@ -40,7 +40,8 @@ confirm, and every file it touches is backed up first.
   </tr>
 </table>
 
-Guides for 10 more coding agents, 10 SDKs and 6 chat apps: [GUIDES.md](GUIDES.md).
+VS Code has its own setup: `npx @tensorfactory/vscode`. Guides for 10 more coding agents, 10 SDKs and 6 chat apps are in
+[GUIDES.md](GUIDES.md).
 
 ## Your API key
 
@@ -54,4 +55,4 @@ put every file back the way it was.
 
 ---
 
-Beta: models and availability may change. Read the [docs](https://tensorfactory.ai/docs), or [contribute](SPEC.md).
+Beta: models and availability may change, and it is not for production use. Read the [docs](https://tensorfactory.ai/docs), or [contribute](SPEC.md).
