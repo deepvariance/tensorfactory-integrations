@@ -1,5 +1,5 @@
 - Verified on 2026-12-07 with Open Interpreter 0.0.71, path: direct. Record: the C9 production run, where the installer's config made a file through Open Interpreter's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/interpreter.sh` (22 cases).
-- Official docs: not in plan yet
+- Official docs: https://www.openinterpreter.com/docs/terminal/providers and https://www.openinterpreter.com/docs/terminal/config (checked 2026-12-08)
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 # Open Interpreter
