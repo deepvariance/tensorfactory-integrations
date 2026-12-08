@@ -1,7 +1,8 @@
 # Installing the tools themselves
 
 When you tick a tool that isn't on your computer, `install.sh` shows that tool's own install command and runs it only if
-you answer `y`. `--yes` never installs anything. Each command is copied from the tool's official docs, read 2026-12-08:
+you answer `y` at your terminal (answers from a file or a pipe count as no), and runs it without
+`TENSORFACTORY_API_KEY` in its environment. `--yes` never installs anything. Each command is copied from the tool's official docs, read 2026-12-08:
 
 | Tool | Command | Source |
 |---|---|---|
