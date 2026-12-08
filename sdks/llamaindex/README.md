@@ -5,7 +5,7 @@ Full guide: https://tensorfactory.ai/docs/guides/serverless/
 # LlamaIndex
 
 Use `OpenAILike` with `is_chat_model=True`. Its default is False, which calls the completion endpoint instead
-of chat. Set `BASE_URL` to `https://tensorfactory.ai/v1`, read `API_KEY` from an env var on your server, set `MODEL` to
+of chat. Set `BASE_URL` to `https://api.tensorfactory.ai/v1`, read `API_KEY` from an env var on your server, set `MODEL` to
 a chat model id from `GET /v1/models`, and `CONTEXT_TOKENS` to that model's `context_length` (see
 [the quickstart](../../quickstart/README.md)). The API sends no CORS headers, so run this server side.
 

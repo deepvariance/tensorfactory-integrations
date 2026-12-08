@@ -6,12 +6,12 @@
 # shellcheck disable=SC2016  # the single-quoted strings are jq filters, expanded by jq
 set -eu
 
-BASE_URL=${TENSORFACTORY_BASE_URL:-https://tensorfactory.ai/v1}
+BASE_URL=${TENSORFACTORY_BASE_URL:-https://api.tensorfactory.ai/v1}
 CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key
 KEY_INFO=$TF_DIR/key-info
-TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush"
+TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
 UA='TensorFactory-installer/2'
@@ -26,7 +26,7 @@ name_of() {
   case $1 in
     opencode) echo OpenCode ;; cline) echo Cline ;; kilo) echo 'Kilo Code' ;; zed) echo Zed ;; goose) echo Goose ;;
     aider) echo Aider ;; pi) echo Pi ;; interpreter) echo 'Open Interpreter' ;; codex) echo 'Codex CLI' ;;
-    qwen) echo 'Qwen Code' ;; crush) echo Crush ;; *) echo "$1" ;;
+    qwen) echo 'Qwen Code' ;; crush) echo Crush ;; omp) echo 'oh-my-pi' ;; *) echo "$1" ;;
   esac
 }
 
@@ -570,6 +570,54 @@ install_goose() {
   put "$c" < "$TMP/g"
 }
 
+# oh-my-pi: a provider in ~/.omp/agent/models.yml (its key read from the key file), and the default model in config.yml
+# when none is set. Both are YAML, so our lines go in as a marked block; anything unusual is refused, not guessed at.
+OMP_DIR=${TF_OMP_DIR:-$HOME/.omp/agent}
+yml_of() { if [ -e "$1.yaml" ] && [ ! -e "$1.yml" ]; then echo "$1.yaml"; else echo "$1.yml"; fi; }
+# yml_plain <file>: no document markers and no quoted, anchored, tagged or merged top-level keys (a missing file is plain)
+yml_plain() { ! { [ -e "$1" ] && grep -Eq '^(---|[.][.][.])([[:space:]]|$)|^["'"'"'&*!?<]|^[^#[:space:]][^:]*:[[:space:]]*[&*!]' "$1"; }; }
+# yml_indent <file> <top-level key>: the indent of that key's first child line, or two spaces
+yml_indent() {
+  i=$(awk -v k="$2:" 'f && /^[[:space:]]+[^[:space:]#]/ { match($0, /^[[:space:]]+/); print substr($0, 1, RLENGTH); exit }
+    index($0, k) == 1 { f = 1; next } f && /^[^[:space:]#]/ { exit }' "$1" 2>/dev/null)  || i=''
+  printf '%s' "${i:-  }"
+}
+install_omp() {
+  safe_path "$KEY_FILE"
+  m=$(yml_of "$OMP_DIR/models")
+  by_hand="Add TensorFactory by hand: see agents/oh-my-pi/README.md."
+  yml_plain "$m" || die "$m uses YAML I won't edit by line (document markers, anchors, tags or quoted keys). $by_hand"
+  if has_key "$m" '^[[:space:]]+tensorfactory:'; then die "$m already has a tensorfactory provider. $by_hand"; fi
+  if has_key "$m" '^providers:[[:space:]]*[^[:space:]#]'; then die "$m writes providers on one line, so I won't touch it. $by_hand"; fi
+  ind=$(yml_indent "$m" providers)
+  case $ind in *"	"*) die "$m is indented with tabs, so I won't touch it. $by_hand" ;; esac
+  { printf '%stensorfactory:\n' "$ind"
+    printf '%s  baseUrl: %s\n%s  api: openai-completions\n' "$ind" "$BASE_URL" "$ind"
+    printf "%s  apiKey: \"!cat '%s'\"\n" "$ind" "$KEY_FILE"
+    printf '%s  models:\n%s    - id: %s\n%s      contextWindow: %s\n%s      maxTokens: 8192\n' \
+      "$ind" "$ind" "$MODEL" "$ind" "${CONTEXT:-32768}" "$ind"
+    printf '%s      compat:\n%s        maxTokensField: max_tokens\n' "$ind" "$ind"; } > "$TMP/omp"
+  if has_key "$m" '^providers:'; then
+    mark_insert "$m" "$TMP/omp" '^providers:' "$ind# $BEGIN_MARK" "$ind# $END_MARK"
+  else
+    { echo 'providers:'; cat "$TMP/omp"; } | append_block "$m"
+  fi
+  c=$(yml_of "$OMP_DIR/config")
+  OMP_HINT="oh-my-pi already has a default model; start it with: omp --model tensorfactory/$MODEL"
+  ind=$(yml_indent "$c" modelRoles)
+  if ! yml_plain "$c" || has_key "$c" '^modelRoles:[[:space:]]*[^[:space:]#]'; then return 0; fi
+  case $ind in *"	"*) return 0 ;; esac
+  if awk -v k="modelRoles:" -v d="${ind}default:" 'index($0, k) == 1 { f = 1; next } f && /^[^[:space:]#]/ { f = 0 }
+      f && index($0, d) == 1 { found = 1 } END { exit !found }' "$c" 2>/dev/null; then return 0; fi
+  OMP_HINT=''
+  if has_key "$c" '^modelRoles:'; then
+    printf '%sdefault: tensorfactory/%s\n' "$ind" "$MODEL" > "$TMP/ompc"
+    mark_insert "$c" "$TMP/ompc" '^modelRoles:' "$ind# $BEGIN_MARK" "$ind# $END_MARK"
+  else
+    printf 'modelRoles:\n  default: tensorfactory/%s\n' "$MODEL" | append_block "$c"
+  fi
+}
+
 # cat_nl <file>: print the file (if any), ending it with a line break when its last line has none
 cat_nl() { if [ -s "$1" ]; then cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; fi; }
 # append_block <file>: add stdin to the end of the file as a marked block (comment prefix "#")
@@ -762,6 +810,7 @@ found() {
     codex) cmd_or_dir codex "${CODEX_HOME:-$HOME/.codex}" ;;
     qwen) cmd_or_dir qwen "${QWEN_HOME:-$HOME/.qwen}" ;;
     crush) cmd_or_dir crush "$CRUSH_DIR" ;;
+    omp) cmd_or_dir omp "$OMP_DIR" ;;
     *) return 1 ;;
   esac
 }
@@ -781,6 +830,7 @@ install_cmd() {
     qwen) if have npm; then echo 'npm install -g @qwen-code/qwen-code@latest'
           elif have bash; then echo 'curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash'; fi ;;
     crush) if have brew; then echo 'brew install charmbracelet/tap/crush'; elif have npm; then echo 'npm install -g @charmland/crush'; fi ;;
+    omp) echo 'curl -fsSL https://omp.sh/install | sh' ;;
   esac
 }
 # run_installer <command>: "curl ... <url> | sh|bash" downloads first, so a failed download fails (sh has no pipefail);
@@ -816,13 +866,15 @@ tool_hints() {
   case $TOOL in
     opencode|kilo) say "Your key is read from $KEY_FILE." ;;
     cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
-    pi|interpreter|codex|crush) say "Your key is read from $KEY_FILE each time." ;;
+    pi|interpreter|codex|crush|omp) say "Your key is read from $KEY_FILE each time." ;;
     aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
     zed|goose|qwen)
       say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
       say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
       [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
   esac
+  [ -z "$OMP_HINT" ] || say "$OMP_HINT"
+  [ "$TOOL" != omp ] || say "The first time, oh-my-pi sends a few short test requests to learn how the model's thinking switches on and off."
   [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
   [ -n "${WIZARD:-}" ] || say "Undo it any time: $ME $TOOL --uninstall"
 }
@@ -839,7 +891,7 @@ run_tool() {
     trap 'if [ -n "$INSTALLING" ]; then INSTALLING=""; seal; uninstall > /dev/null 2>&1 || true; fi' EXIT
     trap 'exit 1' INT TERM
     mkdir -p "$STATE"; : > "$MANIFEST"
-    GOOSE_HINT=''
+    GOOSE_HINT='' OMP_HINT=''
     INSTALLING=1
     "install_$TOOL"
     seal

@@ -1,5 +1,5 @@
 /** TensorFactory's OpenAI-compatible API. Override with --base-url or TENSORFACTORY_BASE_URL. */
-export const DEFAULT_BASE_URL = 'https://tensorfactory.ai/v1';
+export const DEFAULT_BASE_URL = 'https://api.tensorfactory.ai/v1';
 
 /** Where users get a key: the API keys page of the TensorFactory console. */
 export const KEYS_HINT = 'Get a key from the API keys page of the TensorFactory console.';

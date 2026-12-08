@@ -22,9 +22,9 @@ Every config here uses the same placeholders. Replace them with your own values.
 
 | Placeholder | Value |
 |---|---|
-| `BASE_URL` | `https://tensorfactory.ai/v1` |
+| `BASE_URL` | `https://api.tensorfactory.ai/v1` |
 | `API_KEY` | your key (`tf_...`), from API keys in the TensorFactory console |
-| `MODEL` | a chat model id from `GET https://tensorfactory.ai/v1/models` (no key needed) |
+| `MODEL` | a chat model id from `GET https://api.tensorfactory.ai/v1/models` (no key needed) |
 
 Some tools also take `CONTEXT_TOKENS` (the model's `context_length` in that list) and `MAX_OUTPUT_TOKENS`. The
 [quickstart](quickstart/README.md) has a curl test, the API's limits and billing; [models](models/README.md) lists the
@@ -103,7 +103,7 @@ npx @tensorfactory/vscode --health   # is TensorFactory up?
 
 | | |
 |---|---|
-| `--base-url <url>` | Use a different API base (default `https://tensorfactory.ai/v1`), or set `TENSORFACTORY_BASE_URL` |
+| `--base-url <url>` | Use a different API base (default `https://api.tensorfactory.ai/v1`), or set `TENSORFACTORY_BASE_URL` |
 | `--yes` | Don't ask anything (needs `TENSORFACTORY_API_KEY`) |
 | `--health` | Check the API and exit |
 
@@ -135,7 +135,7 @@ record.
 | [Hermes Agent](agents/hermes-agent/) |  | Not run yet |
 | [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) |  | Not run yet |
 | [Kilo Code (VS Code and CLI)](agents/kilo/) | yes | Verified 2026-12-07 (installer config) |
-| [oh-my-pi (`omp`)](agents/oh-my-pi/) |  | Not run yet |
+| [oh-my-pi (`omp`)](agents/oh-my-pi/) | yes | Not run yet (installer config ran against a stand-in API) |
 | [Open Interpreter](agents/interpreter/) | yes | Verified 2026-12-07 with 0.0.71 (installer config) |
 | [OpenClaw](agents/openclaw/) |  | Not run yet |
 | [OpenCode](agents/opencode/) | yes | Verified 2026-12-07 (installer config) |

@@ -16,7 +16,7 @@ model form, so there is no config file here.
    | Field | Value |
    |---|---|
    | Name | `TensorFactory MODEL`, or any name you will recognize |
-   | Model ID | `MODEL`, a chat model id from `https://tensorfactory.ai/v1/models` (for example `qwen/qwen4-35b-a3b`) |
+   | Model ID | `MODEL`, a chat model id from `https://api.tensorfactory.ai/v1/models` (for example `qwen/qwen4-35b-a3b`) |
    | Context Length | `CONTEXT_TOKENS`, the model's `context_length` in that list |
 
 3. On the Authentication tab:
@@ -24,7 +24,7 @@ model form, so there is no config file here.
    | Field | Value |
    |---|---|
    | API Type | OpenAI Chat Completions API |
-   | Endpoint URL | `BASE_URL/chat/completions` (`https://tensorfactory.ai/v1/chat/completions`) |
+   | Endpoint URL | `BASE_URL/chat/completions` (`https://api.tensorfactory.ai/v1/chat/completions`) |
    | Authentication Type | API Key via HTTP Header |
    | Header Key | `Authorization` |
    | Header Value | `Bearer API_KEY` (the word Bearer, a space, your `tf_...` key) |

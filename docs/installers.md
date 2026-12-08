@@ -16,5 +16,6 @@ you answer `y`. `--yes` never installs anything. Each command is copied from the
 | Codex CLI | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | [README](https://github.com/openai/codex) |
 | Qwen Code | `npm install -g @qwen-code/qwen-code@latest`, or without npm its standalone script | [README](https://github.com/QwenLM/qwen-code) |
 | Crush | `brew install charmbracelet/tap/crush`, or without Homebrew `npm install -g @charmland/crush` | [README](https://github.com/charmbracelet/crush) |
+| oh-my-pi | `curl -fsSL https://omp.sh/install \| sh` | [README](https://github.com/can1357/oh-my-pi#installation) |
 
 The VS Code extensions (Cline, Kilo Code) install from VS Code's Extensions view.
