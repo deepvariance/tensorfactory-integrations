@@ -1,10 +1,10 @@
 {
-  "name": "@deepvariance/vscode",
-  "version": "0.1.8",
-  "description": "One-command setup for the Qwen3.6 27B coding assistant in VS Code's built-in Chat.",
+  "name": "@tensorfactory/vscode",
+  "version": "0.3.0",
+  "description": "One-command setup for TensorFactory in VS Code's built-in Chat.",
   "type": "module",
   "bin": {
-    "deepvariance-vscode": "dist/cli.js"
+    "tensorfactory-vscode": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -28,12 +28,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/deepvariance/vscode-extension.git"
+    "url": "git+https://github.com/deepvariance/tensorfactory-integrations.git"
   },
   "bugs": {
-    "url": "https://github.com/deepvariance/vscode-extension/issues"
+    "url": "https://github.com/deepvariance/tensorfactory-integrations/issues"
   },
-  "homepage": "https://github.com/deepvariance/vscode-extension#readme",
+  "homepage": "https://github.com/deepvariance/tensorfactory-integrations#readme",
   "publishConfig": {
     "access": "public"
   }

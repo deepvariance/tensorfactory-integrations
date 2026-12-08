@@ -6,7 +6,8 @@ import { test } from 'node:test';
 
 import { enableProposedApi, stripComments, withProposedApi } from '../src/argv.js';
 
-const EXT = 'deepvariance.deepvariance-vscode';
+const EXT = 'tensorfactory.tensorfactory-vscode';
+const OLD = 'deepvariance.deepvariance-vscode';
 
 // This is what VS Code actually ships in ~/.vscode/argv.json: JSON with comments.
 const SHIPPED = `// This configuration file allows you to pass permanent command line arguments.
@@ -76,4 +77,29 @@ test('a hand-broken argv.json is left alone rather than clobbered', async () => 
 
   await assert.rejects(enableProposedApi({ extensionId: EXT, path }), /not valid JSON/);
   assert.equal(await readFile(path, 'utf8'), '{ oops');
+});
+
+test('withProposedApi swaps the old id for the new one, keeping other extensions', () => {
+  const swap = (list) => withProposedApi({ 'enable-proposed-api': list }, EXT, [OLD])['enable-proposed-api'];
+  assert.deepEqual(swap([OLD]), [EXT], 'old id only');
+  assert.deepEqual(swap(['other.ext', OLD, EXT]), ['other.ext', EXT], 'both ids');
+  assert.deepEqual(swap(['other.ext']), ['other.ext', EXT], 'neither');
+  assert.deepEqual(swap([]), [EXT]);
+  const done = { 'enable-proposed-api': ['other.ext', EXT] };
+  assert.equal(withProposedApi(done, EXT, [OLD]), done, 'already migrated: unchanged');
+});
+
+test('enableProposedApi migrates an argv.json the old release wrote, then changes nothing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dv-argv-'));
+  const path = join(dir, 'argv.json');
+  await writeFile(path, JSON.stringify({ 'enable-crash-reporter': true, 'enable-proposed-api': ['other.ext', OLD] }, null, 2));
+
+  assert.equal((await enableProposedApi({ extensionId: EXT, replaces: [OLD], path })).changed, true);
+  const next = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual(next['enable-proposed-api'], ['other.ext', EXT]);
+  assert.equal(next['enable-crash-reporter'], true);
+
+  const before = await readFile(path, 'utf8');
+  assert.equal((await enableProposedApi({ extensionId: EXT, replaces: [OLD], path })).changed, false);
+  assert.equal(await readFile(path, 'utf8'), before, 'a second run writes nothing');
 });
