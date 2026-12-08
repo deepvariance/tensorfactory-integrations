@@ -3,7 +3,7 @@
 ## Set it up
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- qwen
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- qwen
 ```
 
 It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
@@ -17,7 +17,7 @@ Qwen Code reads the key from the `TENSORFACTORY_API_KEY` environment variable. A
 ## Take it out
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- qwen --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- qwen --uninstall
 ```
 
 This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory settings come out and your changes stay.

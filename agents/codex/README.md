@@ -7,7 +7,7 @@ stores nothing, so a client must send the whole conversation each time.
 ## Set it up
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- codex
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- codex
 ```
 
 Then add `web_search = "disabled"` near the top of `~/.codex/config.toml`, above the first `[table]` (see Open item).
@@ -19,7 +19,7 @@ Then add `web_search = "disabled"` near the top of `~/.codex/config.toml`, above
 ### Take it out
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- codex --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- codex --uninstall
 ```
 
 This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory settings come out and your changes stay.

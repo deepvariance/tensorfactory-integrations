@@ -5,7 +5,7 @@ Hermes calls TensorFactory's Chat Completions API as a custom endpoint.
 ## Set it up
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- hermes
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- hermes
 ```
 
 The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. Add
@@ -22,7 +22,7 @@ Hermes needs a model with at least 64,000 tokens of context, so the script refus
 ## Take it out
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- hermes --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- hermes --uninstall
 ```
 
 This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory lines come

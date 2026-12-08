@@ -14,7 +14,7 @@ Type 'export TENSORFACTORY_API_KEY="$TF_DEMO_KEY"; clear'
 Enter
 Show
 
-Type "curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh"
+Type "curl -fsSL https://tensorfactory.ai/install.sh | sh"
 Enter
 Sleep 5s
 # Tool picker: keep the detected tools, then confirm the changes.
@@ -23,6 +23,6 @@ Sleep 5s
 Enter
 Sleep 10s
 
-Type "curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- status"
+Type "curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- status"
 Enter
 Sleep 5s

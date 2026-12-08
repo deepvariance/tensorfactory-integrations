@@ -3,7 +3,7 @@
 ## Set it up
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- interpreter
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- interpreter
 ```
 
 It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
@@ -15,7 +15,7 @@ It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a cha
 ## Take it out
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- interpreter --uninstall
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- interpreter --uninstall
 ```
 
 This puts each file back exactly as it was. If you changed one of them since setup, only the TensorFactory settings come out and your changes stay.

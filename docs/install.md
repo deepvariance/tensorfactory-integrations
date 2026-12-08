@@ -1,8 +1,11 @@
 # install.sh
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh -s -- [command or tools] [options]
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- [command or tools] [options]
 ```
+
+`tensorfactory.ai/install.sh` is the copy pinned in each TensorFactory release. The newest, not yet released, is
+`https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh`.
 
 | Run it with | It does |
 |---|---|

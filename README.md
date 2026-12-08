@@ -18,7 +18,7 @@ endpoint. This repo connects that endpoint to the tools you already use.</p>
 <!-- hero: a real recording of install.sh goes here; record it with assets/demo.tape and a demo key -->
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh | sh
+curl -fsSL https://tensorfactory.ai/install.sh | sh
 ```
 
 It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Nothing changes until you
