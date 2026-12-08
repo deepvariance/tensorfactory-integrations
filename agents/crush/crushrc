@@ -1,0 +1,4 @@
+provider add tensorfactory --type completions --base-url "BASE_URL" --api-key "$TENSORFACTORY_API_KEY"
+model add tensorfactory/MODEL --name "MODEL" --context-window CONTEXT_TOKENS --default-max-tokens MAX_OUTPUT_TOKENS
+model large tensorfactory/MODEL
+model small tensorfactory/MODEL

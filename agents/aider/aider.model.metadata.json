@@ -1,0 +1,9 @@
+{
+  "openai/MODEL": {
+    "max_input_tokens": CONTEXT_TOKENS,
+    "max_tokens": MAX_OUTPUT_TOKENS,
+    "max_output_tokens": MAX_OUTPUT_TOKENS,
+    "litellm_provider": "openai",
+    "mode": "chat"
+  }
+}

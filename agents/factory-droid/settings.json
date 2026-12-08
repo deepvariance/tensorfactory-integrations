@@ -1,0 +1,13 @@
+{
+  "customModels": [
+    {
+      "model": "MODEL",
+      "displayName": "MODEL (TensorFactory)",
+      "baseUrl": "BASE_URL",
+      "apiKey": "${TENSORFACTORY_API_KEY}",
+      "provider": "generic-chat-completion-api",
+      "maxOutputTokens": MAX_OUTPUT_TOKENS,
+      "maxContextLimit": CONTEXT_TOKENS
+    }
+  ]
+}

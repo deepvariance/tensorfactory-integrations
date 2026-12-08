@@ -1,0 +1,15 @@
+{
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "MODEL",
+        "name": "MODEL (TensorFactory)",
+        "envKey": "TENSORFACTORY_API_KEY",
+        "baseUrl": "BASE_URL",
+        "generationConfig": { "contextWindowSize": CONTEXT_TOKENS }
+      }
+    ]
+  },
+  "security": { "auth": { "selectedType": "openai" } },
+  "model": { "name": "MODEL" }
+}

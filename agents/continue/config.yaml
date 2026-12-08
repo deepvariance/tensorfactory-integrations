@@ -1,0 +1,18 @@
+name: TensorFactory
+version: 0.0.1
+schema: v1
+models:
+  - name: TensorFactory MODEL
+    provider: openai
+    model: MODEL
+    apiBase: BASE_URL
+    apiKey: API_KEY
+    roles:
+      - chat
+      - edit
+      - apply
+    capabilities:
+      - tool_use
+    defaultCompletionOptions:
+      contextLength: CONTEXT_TOKENS
+      maxTokens: MAX_OUTPUT_TOKENS

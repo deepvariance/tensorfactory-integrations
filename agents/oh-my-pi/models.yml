@@ -1,0 +1,12 @@
+# oh-my-pi on TensorFactory, for ~/.omp/agent/models.yml.
+# Replace BASE_URL and MODEL; CONTEXT_TOKENS and MAX_OUTPUT_TOKENS take plain numbers.
+providers:
+  tensorfactory:
+    baseUrl: BASE_URL
+    api: openai-completions
+    apiKey: TENSORFACTORY_API_KEY
+    models:
+      - id: MODEL
+        name: MODEL (TensorFactory)
+        contextWindow: CONTEXT_TOKENS
+        maxTokens: MAX_OUTPUT_TOKENS

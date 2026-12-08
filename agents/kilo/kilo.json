@@ -1,0 +1,21 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "model": "tensorfactory/MODEL",
+  "provider": {
+    "tensorfactory": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "TensorFactory",
+      "options": {
+        "apiKey": "{env:TENSORFACTORY_API_KEY}",
+        "baseURL": "BASE_URL"
+      },
+      "models": {
+        "MODEL": {
+          "name": "MODEL",
+          "tool_call": true,
+          "limit": { "context": CONTEXT_TOKENS, "output": MAX_OUTPUT_TOKENS }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "tensorfactory/MODEL",
+  "provider": {
+    "tensorfactory": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "TensorFactory",
+      "options": {
+        "baseURL": "BASE_URL",
+        "apiKey": "{env:TENSORFACTORY_API_KEY}"
+      },
+      "models": {
+        "MODEL": {
+          "name": "MODEL",
+          "limit": { "context": CONTEXT_TOKENS, "output": MAX_OUTPUT_TOKENS }
+        }
+      }
+    }
+  }
+}

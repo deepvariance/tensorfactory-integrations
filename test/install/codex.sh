@@ -77,6 +77,11 @@ for list in none broken trailing; do
   check "--model, $list list: default context" grep -q '^model_context_window = 32768$' "$C"
 done
 
+# a plain `data` list (no `items`, no kind): the chat model that calls tools, skipping the image model
+new_home; paths; cp "$FIX/api/models-data-only.json" "$HOME/api/v1/models"
+tf codex
+check "data-only list: tool model picked" sh -c "grep -q '^model = \"chat/coder\"\$' '$C' && grep -q '^model_context_window = 131072\$' '$C'"
+
 new_home; paths
 tf codex
 check "fresh: parses as TOML" toml_ok "$C"
