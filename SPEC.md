@@ -38,6 +38,7 @@ Last updated: **2026-12-07**.
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: not yet (0.3.0 on this branch). The old `@deepvariance/vscode` is at **0.1.8** |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): not yet (0.2.0 on this branch) |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -177,6 +178,76 @@ A request carries the whole conversation, so images accumulate across turns. The
 **4 most recent** images and replaces older ones with a visible note. Degrade, don't die, and never
 drop an image silently, or the model answers confidently about something it cannot see. The cap of 4
 is a client-side choice carried over from the old gateway, not a TensorFactory limit.
+
+### 4.6 Sandbox commands
+
+`tf sandbox <command>` (the same program as `npx tensorfactory sandbox`) starts and drives sandboxes:
+isolated microVMs with their own kernel and OpenCode inside, whose outbound traffic is blocked except
+TensorFactory's API and the hosts the user allows. It makes API calls only. The code is
+`packages/npm/lib/sandbox.js` (Node built-ins only), the tests `packages/npm/test/sandbox.test.js`. The
+curl and Python doors have no `sandbox` command.
+
+**API contract.** All routes need `Authorization: Bearer tf_...`. Errors use the API's standard body
+`{error: {type, message, field, retry_after_s}}`. While the feature is closed for the caller, every route
+is 404 `not_found`.
+
+| Route | Request | Success |
+|---|---|---|
+| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (≤20, each a hostname or `*.hostname`, lower-case, no scheme, port or path), idle_timeout_s?: integer 60-3600 (default 300)}` | 201 sandbox |
+| `GET /v1/sandboxes` | | 200 `{sandboxes: [sandbox]}`: the caller's, not deleted, newest first, at most 100 |
+| `GET /v1/sandboxes/{id}` | | 200 sandbox |
+| `POST /v1/sandboxes/{id}/exec` | `{command: string (1-8000 chars), cwd?: string (absolute path, default "/workspace"), timeout_s?: integer 1-600 (default 120)}` | 200 `{exit_code, stdout, stderr, duration_ms, truncated}`, stdout and stderr each cut at 1,048,576 bytes |
+| `POST /v1/sandboxes/{id}/stop` | | 200 sandbox (`stopped`) |
+| `POST /v1/sandboxes/{id}/resume` | | 200 sandbox (`running`) |
+| `DELETE /v1/sandboxes/{id}` | | 200 sandbox (`deleted`) |
+
+Sandbox object: `{id: "sbx_" + 32 hex, name, status: "creating"|"running"|"stopped"|"failed"|"deleted",
+size, model, allow_hosts, idle_timeout_s, price_per_hour_usd, created_at, started_at, stopped_at,
+ready_ms, error}` (`error` null unless failed: `"start_failed"`, `"lost"`, `"no_credit"`).
+
+Errors: 400 `invalid_request` (with `field`), 402 `insufficient_credit`, 404 `not_found` (unknown id,
+another owner's id, or deleted), 409 `conflict` (exec on a sandbox that is not `running`, and the message
+says to resume it, resume on one not `stopped`, stop on one not `running`), 429 `sandbox_limit` (too many
+live sandboxes), 503 `sandbox_unavailable` with `retry_after_s: 10` (the platform refused or failed,
+nothing is charged), 504 `timeout` when exec passes `timeout_s`.
+
+**Commands.** Each takes `--json`, which prints the API's answer unchanged.
+
+| Command | Request |
+|---|---|
+| `create [--size s\|m\|l\|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>]` | `POST /sandboxes` with exactly the flags given (`--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`), so the API owns every default |
+| `list`, `get <id>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
+| `exec <id> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
+| `run <id> <prompt>` | exec of `opencode run '<prompt>'` in `/workspace`, `timeout_s` 600 |
+| `stop <id>`, `resume <id>`, `rm <id>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
+
+An API error prints `error.message` on stderr and exits 1. A 404 prints "Sandboxes are not available on
+this account yet." only when `GET /sandboxes` is 404 too (one extra request tells a closed feature from an
+unknown id). A network failure prints one line and exits 1. Wrong usage exits 2. Nothing is retried: a
+create is not idempotent.
+
+**Security rules.**
+
+- The key comes from `TENSORFACTORY_API_KEY`, else `${XDG_CONFIG_HOME:-~/.config}/tensorfactory/api_key`
+  (refused when it is not a plain file, as `install.sh` does). Neither: `Not signed in. Run: tf login`, exit 1.
+- The key leaves the process only as the `Authorization` header to `TENSORFACTORY_BASE_URL` (default
+  `https://api.tensorfactory.ai/v1`). It is never printed and never put in argv. A key with characters
+  outside printable ASCII is refused before `fetch`, because `fetch` quotes an invalid header value in its
+  error text. An error body (a proxy may echo the header) is shown with the key replaced by `[your key]`.
+  Success bodies and `exec` output are printed unchanged: the API never returns the key and the sandbox never
+  holds it.
+- The base URL must be https. Plain http is allowed only to `localhost`, `127.0.0.1` or `[::1]`, for local
+  testing. Any host other than TensorFactory's gets the same stderr note `install.sh` prints. Redirects
+  are refused, so the header cannot follow one to another host.
+- A sandbox id goes into the URL path, so it must match `[A-Za-z0-9_-]{1,128}`: `..` or `/` cannot reach
+  another route.
+- `exec` shell-quotes each word after `--` (single quotes, `'` → `'\''`, plain words left bare), so each
+  local argument is one argument in the sandbox and a word cannot start a second command. Shell syntax is
+  explicit: `-- sh -c '<script>'`. `run` always single-quotes the prompt the same way.
+- Text from the API shown in human output (names, models, messages) has control characters removed, so it
+  cannot drive the terminal. `exec` output is passed through as it came: it is the user's own program.
+
+Not in this version: interactive shells and file copy.
 
 ---
 
