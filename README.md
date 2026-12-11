@@ -72,6 +72,26 @@ and paste it. It is saved in `~/.config/tensorfactory/api_key`, readable only by
 Run the same command with `sh -s -- doctor` at the end to check every setup and repair it, or `sh -s -- uninstall` to
 put every file back the way it was.
 
+## Sandboxes
+
+A sandbox is an isolated microVM with its own kernel and OpenCode inside, set up to use TensorFactory models.
+Outbound traffic is blocked except TensorFactory's API and the hosts you allow, and the sandbox never holds your API
+key. In our tests a sandbox was ready in under 2 seconds (size M). You pay for the time it runs, and a stopped sandbox
+is not charged. Sandboxes are not open to every account yet.
+
+The commands come with the npm package (`npm install -g tensorfactory`), under the short name `tf`:
+
+```sh
+tf sandbox create --size m --allow pypi.org     # prints its id, price an hour and start time
+tf sandbox exec sbx_... -- uname -a              # exits with the command's exit code
+tf sandbox run sbx_... "Review the code in /workspace"
+tf sandbox stop sbx_...                          # resume it later with: tf sandbox resume sbx_...
+tf sandbox rm sbx_...
+```
+
+`tf` is also a common alias for Terraform. If yours is taken, `tensorfactory sandbox` is the same command.
+`tf sandbox --help` lists every option.
+
 ## Help
 
 [Report a bug or ask a question](https://github.com/deepvariance/tensorfactory-integrations/issues),
