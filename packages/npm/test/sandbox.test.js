@@ -99,6 +99,13 @@ test('create with no flags sends an empty body, so the API picks the defaults', 
   assert.deepEqual(seen[0].body, {});
 });
 
+test('create --tools sends the tools list, comma-separated', async () => {
+  reply = () => [201, BOX];
+  const r = await cli(['sandbox', 'create', '--tools', 'trivy, gitleaks']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(seen[0].body, { tools: ['trivy', 'gitleaks'] });
+});
+
 test('create refuses a non-numeric --idle before calling the API', async () => {
   const r = await cli(['sandbox', 'create', '--idle', '5m']);
   assert.equal(r.status, 2);
