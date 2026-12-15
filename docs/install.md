@@ -16,7 +16,7 @@ curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- [command or tools] [op
 | `<tool> --uninstall` | puts that tool's files back the way they were |
 | `uninstall` | does that for every tool |
 | `status` | shows where TensorFactory is set up |
-| `doctor` | checks each setup with a 1-token test call and offers to repair it |
+| `doctor` | checks every setup, makes one 1-token test call and offers to repair it |
 | `login` | signs in with your browser and saves a new key |
 
 If a tool you tick isn't installed, it offers that tool's own installer and runs it only if you answer `y`
