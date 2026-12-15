@@ -225,15 +225,19 @@ nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 answered in `packages/npm/bin/tensorfactory.js`, before the installer, so it works on Windows. `tf --help` prints the
 installer's usage, then the two lines that name `sandbox --help` and `--version`.
 
-An API error prints `error.message` on stderr and exits 1. A 404 prints "Sandboxes are not available on
-this account yet." only when `GET /sandboxes` is 404 too (one extra request tells a closed feature from an
-unknown id). A network failure prints one line and exits 1. Wrong usage exits 2. Nothing is retried: a
-create is not idempotent.
+An API error prints `error.message` on stderr and exits 1. With `--json` it prints once on stdout instead: the API's
+JSON answer (key hidden), or `{"error":{"type":"cli","message":...}}` for the CLI's own errors. A 2xx reply that is
+not JSON prints "unexpected reply (not JSON)" with its status and exits 1. A 404 prints "Sandboxes are not available
+on this account yet." only when `GET /sandboxes` is 404 too (one extra request tells a closed feature from an
+unknown id). A network failure prints one line and exits 1. Wrong usage exits 2. Nothing is retried: a create is
+not idempotent.
 
 **Security rules.**
 
 - The key comes from `TENSORFACTORY_API_KEY`, else `${XDG_CONFIG_HOME:-~/.config}/tensorfactory/api_key`
-  (refused when it is not a plain file, as `install.sh` does). Neither: `Not signed in. Run: tf login`, exit 1.
+  (refused when it is not a plain file, as `install.sh` does). Neither: `Not signed in. Run: <name> login`, exit 1,
+  where `<name>` is the command the user ran (`tf`, `tensorfactory` or `npx tensorfactory`). On Windows it says to
+  set `TENSORFACTORY_API_KEY` to a key from the API keys page instead, since login needs a POSIX shell.
 - The key leaves the process only as the `Authorization` header to `TENSORFACTORY_BASE_URL` (default
   `https://api.tensorfactory.ai/v1`). It is never printed and never put in argv. A key with characters
   outside printable ASCII is refused before `fetch`, because `fetch` quotes an invalid header value in its
