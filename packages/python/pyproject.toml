@@ -6,9 +6,28 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
 dependencies = []
+keywords = ["tensorfactory", "cli", "llm", "open-models", "coding-agent", "openai-compatible"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development",
+]
 
 [project.urls]
 Homepage = "https://github.com/deepvariance/tensorfactory-integrations"
+Source = "https://github.com/deepvariance/tensorfactory-integrations/tree/main/packages/python"
+Issues = "https://github.com/deepvariance/tensorfactory-integrations/issues"
+Documentation = "https://tensorfactory.ai/docs/"
 
 [project.scripts]
 tensorfactory = "tensorfactory.cli:main"

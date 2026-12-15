@@ -13,9 +13,12 @@ Thanks for helping. Bug reports and questions go in [GitHub issues](https://gith
 ## Check your change
 
 ```sh
-sh scripts/check.sh   # every config parses; every guide has a Status section
-npm test                      # the setup CLI's tests (npx @tensorfactory/vscode)
-(cd extension && npm test)    # the VS Code extension's tests, for changes under extension/
+sh scripts/check.sh                 # every config parses and every guide has a Status section
+npm test                            # the setup CLI's tests (npx @tensorfactory/vscode)
+(cd extension && npm test)          # the VS Code extension's tests, for changes under extension/
+(cd packages/npm && npm test)       # the npm CLI's tests (npx tensorfactory, tf)
+sh test/install/run.sh              # install.sh's tests
+shellcheck -x -s sh install.sh scripts/*.sh test/install/*.sh
 ```
 
 Changes to `install.sh` need a case in `test/install/`.

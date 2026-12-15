@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security issue
+    url: https://github.com/deepvariance/tensorfactory-integrations/blob/main/SECURITY.md
+    about: Report it privately. Do not open a public issue.
+  - name: TensorFactory docs
+    url: https://tensorfactory.ai/docs/
+    about: Guides for the API, sign-in and sandboxes.

@@ -4,8 +4,10 @@
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- [command or tools] [options]
 ```
 
-`tensorfactory.ai/install.sh` is the copy pinned in each TensorFactory release. The newest, not yet released, is
-`https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh`.
+`tensorfactory.ai/install.sh` serves the copy at the commit TensorFactory pins, so it can lag behind `main`. Each
+[GitHub release](https://github.com/deepvariance/tensorfactory-integrations/releases) attaches `install.sh` and
+`SHA256SUMS`, so you can check a pinned copy before you run it ([the steps](../README.md)). The newest, not yet
+released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh`.
 
 | Run it with | It does |
 |---|---|

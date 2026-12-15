@@ -8,7 +8,7 @@
 endpoint. This repo connects that endpoint to the tools you already use.</p>
 
 <p align="center">
-  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.png"></a>
+  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
 </p>
@@ -40,7 +40,7 @@ less install.sh
 sh install.sh
 ```
 
-Runs on macOS and Linux. Windows is not supported; WSL may work but has not been tested.
+Runs on macOS and Linux. It needs a POSIX shell, so on Windows use WSL or Git Bash. We have not tested either.
 
 ## Works with
 
@@ -94,7 +94,8 @@ tf sandbox rm sbx_...
 ```
 
 `tf` is also a common alias for Terraform. If yours is taken, `tensorfactory sandbox` is the same command.
-`tf sandbox --help` lists every option.
+`tf sandbox --help` lists every option. The sandbox commands need only Node and are tested on Windows in CI. The
+[sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/) has sizes, prices and limits.
 
 ## Help
 

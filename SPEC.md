@@ -38,11 +38,11 @@ Last updated: **2026-12-07**.
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: not yet (0.3.0 on this branch). The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): not yet (0.2.0 on this branch) |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.0**, 0.2.1 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **44** · provider **44** |
+| Tests | CLI **46** · provider **44** · npm CLI **23** · installer **439** |
 
 ---
 

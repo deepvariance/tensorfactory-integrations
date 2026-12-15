@@ -7,7 +7,7 @@ Set up open models in your coding tools with one command. Run them in a secure s
 
 <p align="center">
   <a href="https://www.npmjs.com/package/tensorfactory"><img alt="npm" src="https://img.shields.io/npm/v/tensorfactory"></a>
-  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.png"></a>
+  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
 </p>
@@ -24,7 +24,7 @@ It finds the coding tools on your computer, signs you in with your browser, and 
 [TensorFactory](https://tensorfactory.ai) model. Nothing changes until you confirm, and every file it touches is backed
 up first.
 
-> **Beta.** Models and availability may change.
+> **Beta.** Models and availability may change. Not for production use.
 
 ## Install
 
@@ -33,13 +33,17 @@ up first.
 | Run it once | `npx tensorfactory` |
 | Keep it | `npm install -g tensorfactory` gives you `tensorfactory` and the short name `tf` |
 
-Without Node:
+Check it with `tf --version` after a global install, or with `npx tensorfactory --version` without one.
+
+Without Node, the same setup runs from a shell script:
 
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh
 ```
 
-Check it with `tf --version`.
+That script sets up your coding tools only. It does not install `tf` or the sandbox commands.
+
+The examples below use `tf`. Without a global install, use `npx tensorfactory` in its place.
 
 ## Set up your coding tools
 
@@ -79,26 +83,32 @@ tf sandbox rm sbx_...
 | `stop <id>`, `resume <id>`, `rm <id>` | Stops it, starts it again, deletes it |
 
 Every command takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
-[sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open to every account yet.
+[sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open to every account yet, and
+their sizes and prices may change during the beta.
 
 ## Your API key
 
 `tf login` opens your browser, shows a code, and saves a new key once you approve it in the console. The key is kept in
 `~/.config/tensorfactory/api_key`, readable only by you, and listed on the
-[API keys page](https://tensorfactory.ai/settings/keys), where you can revoke it. The CLI never prints it.
+[API keys page](https://tensorfactory.ai/settings/keys), where you can revoke it. The CLI never prints it. The
+[sign-in guide](https://tensorfactory.ai/docs/guides/cli-login/) walks through it.
 
 In scripts and CI, set `TENSORFACTORY_API_KEY` instead and add `--yes` to setup commands.
 
 ## Good to know
 
-- Needs Node 18 or later. Setup commands also need `curl` and `jq`.
-- macOS and Linux. On Windows the sandbox commands work. Setup commands need WSL, which we have not tested.
+- Needs Node 18.3 or later. Setup commands also need `curl` and `jq`.
+- Setup commands run on macOS and Linux. They run `install.sh`, which needs a POSIX shell. On Windows, use WSL or Git
+  Bash. We have not tested either.
+- The sandbox commands and `--version` need only Node. They are tested on Windows in CI.
 - `tf` is also a common alias for Terraform. If yours is taken, `tensorfactory` is the same command.
 - It sends no usage data. It talks to TensorFactory's API and, when you say yes, a tool's own installer.
 
 ## Links
 
-[Docs](https://tensorfactory.ai/docs/guides/cli/) ·
+[Sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/) ·
+[Sign-in guide](https://tensorfactory.ai/docs/guides/cli-login/) ·
+[Changelog](https://github.com/deepvariance/tensorfactory-integrations/blob/main/packages/npm/CHANGELOG.md) ·
 [Source](https://github.com/deepvariance/tensorfactory-integrations) ·
 [Report a bug](https://github.com/deepvariance/tensorfactory-integrations/issues) ·
 [Report a security issue](https://github.com/deepvariance/tensorfactory-integrations/blob/main/SECURITY.md) · MIT
