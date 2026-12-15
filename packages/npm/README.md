@@ -1,0 +1,99 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/banner.png" alt="TensorFactory" width="320">
+</p>
+
+<p align="center"><strong>TensorFactory in your terminal.</strong><br>
+Set up open models in your coding tools with one command. Run them in a secure sandbox with another.</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/tensorfactory"><img alt="npm" src="https://img.shields.io/npm/v/tensorfactory"></a>
+  <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.png"></a>
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue">
+  <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/demo.gif" alt="The setup command finds the coding tools on a computer, signs in, sets each one up, then shows their status" width="820">
+</p>
+
+```sh
+npx tensorfactory
+```
+
+It finds the coding tools on your computer, signs you in with your browser, and sets each one up with a
+[TensorFactory](https://tensorfactory.ai) model. Nothing changes until you confirm, and every file it touches is backed
+up first.
+
+> **Beta.** Models and availability may change.
+
+## Install
+
+| How | Command |
+|---|---|
+| Run it once | `npx tensorfactory` |
+| Keep it | `npm install -g tensorfactory` gives you `tensorfactory` and the short name `tf` |
+| Without Node | `curl -fsSL https://tensorfactory.ai/install.sh \| sh` |
+
+Check it with `tf --version`.
+
+## Set up your coding tools
+
+```sh
+tf                      # asks which tools to set up
+tf opencode aider       # sets up the tools you name
+tf status               # shows where TensorFactory is set up
+tf doctor               # checks each setup with a test call and offers to repair it
+tf uninstall            # puts every file back the way it was
+```
+
+Works with OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Interpreter, Codex CLI, Qwen Code, Crush, oh-my-pi,
+Hermes Agent, OpenClaw and Factory Droid. Nine of them have a recorded test run, listed in the
+[guides](https://github.com/deepvariance/tensorfactory-integrations/blob/main/GUIDES.md). Add `--model <id>` to start
+with a model you choose, or `--yes` to set up every tool it finds without asking.
+
+## Sandboxes
+
+A sandbox is an isolated microVM with its own kernel and OpenCode inside, set up to use TensorFactory models. Outbound
+traffic is blocked except TensorFactory's API and the hosts you allow, and the sandbox never holds your API key. In our
+tests a size M sandbox was ready in under 2 seconds. You pay for the time it runs, and a stopped sandbox is not charged.
+
+```sh
+tf sandbox create --size m --allow pypi.org        # prints its id, price an hour and start time
+tf sandbox exec sbx_... -- uname -a                 # exits with the command's exit code
+tf sandbox run sbx_... "Review the code in /workspace"
+tf sandbox stop sbx_...                             # start it again with: tf sandbox resume sbx_...
+tf sandbox rm sbx_...
+```
+
+| Command | What it does |
+|---|---|
+| `create [--size s\|m\|l\|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | Starts a sandbox. `--tools trivy,gitleaks` installs security tools as it starts |
+| `list`, `get <id>` | Your sandboxes, newest first, or one of them |
+| `exec <id> [--cwd <path>] [--timeout <s>] -- <command>` | Runs a command and exits with its exit code |
+| `run <id> <prompt>` | Asks OpenCode inside the sandbox |
+| `stop <id>`, `resume <id>`, `rm <id>` | Stops it, starts it again, deletes it |
+
+Every command takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
+[sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open to every account yet.
+
+## Your API key
+
+`tf login` opens your browser, shows a code, and saves a new key once you approve it in the console. The key is kept in
+`~/.config/tensorfactory/api_key`, readable only by you, and listed on the
+[API keys page](https://tensorfactory.ai/settings/keys), where you can revoke it. The CLI never prints it.
+
+In scripts and CI, set `TENSORFACTORY_API_KEY` instead and add `--yes` to setup commands.
+
+## Good to know
+
+- Needs Node 18 or later. Setup commands also need `curl` and `jq`.
+- macOS and Linux. On Windows the sandbox commands work. Setup commands need WSL, which we have not tested.
+- `tf` is also a common alias for Terraform. If yours is taken, `tensorfactory` is the same command.
+- It sends no usage data. It talks to TensorFactory's API and, when you say yes, a tool's own installer.
+
+## Links
+
+[Docs](https://tensorfactory.ai/docs/guides/cli/) ·
+[Source](https://github.com/deepvariance/tensorfactory-integrations) ·
+[Report a bug](https://github.com/deepvariance/tensorfactory-integrations/issues) ·
+[Report a security issue](https://github.com/deepvariance/tensorfactory-integrations/blob/main/SECURITY.md) · MIT

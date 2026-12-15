@@ -10,7 +10,7 @@ Set Height 720
 Set TypingSpeed 40ms
 
 Hide
-Type 'export TENSORFACTORY_API_KEY="$TF_DEMO_KEY"; clear'
+Type 'export HOME="$(mktemp -d)" TENSORFACTORY_API_KEY="$TF_DEMO_KEY"; clear'
 Enter
 Show
 

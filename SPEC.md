@@ -215,11 +215,15 @@ nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 
 | Command | Request |
 |---|---|
-| `create [--size s\|m\|l\|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>]` | `POST /sandboxes` with exactly the flags given (`--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`), so the API owns every default |
+| `create [--size s\|m\|l\|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | `POST /sandboxes` with exactly the flags given (`--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every default |
 | `list`, `get <id>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
 | `exec <id> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
 | `run <id> <prompt>` | exec of `opencode run '<prompt>'` in `/workspace`, `timeout_s` 600 |
 | `stop <id>`, `resume <id>`, `rm <id>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
+
+`tf --version` (or `-V`) prints `tensorfactory <version>` from `packages/npm/package.json` and makes no request. It is
+answered in `packages/npm/bin/tensorfactory.js`, before the installer, so it works on Windows. `tf --help` prints the
+installer's usage, then the two lines that name `sandbox --help` and `--version`.
 
 An API error prints `error.message` on stderr and exits 1. A 404 prints "Sandboxes are not available on
 this account yet." only when `GET /sandboxes` is 404 too (one extra request tells a closed feature from an
@@ -542,6 +546,11 @@ npm first, so every other commit to `main` is a no-op rather than a failed re-pu
 
 Authenticated by **npm trusted publishing (OIDC)**: GitHub mints a short-lived token per run. There is
 no `NPM_TOKEN`, no secret to leak or rotate.
+
+**The CLI package.** `packages/npm` (npm `tensorfactory`: `npx tensorfactory`, `tf`) has its own job, `publish-cli`,
+with the same rules: a push to `main` publishes when `packages/npm/package.json`'s version is not on npm yet. Its gate
+is the repo variable `TF_CLI_NPM_TRUSTED_PUBLISHING`, set after the bootstrap in §7.3 is done for that package. It
+ships its source (`bin/`, `lib/`, `install.sh`): §7.1 covers the root package only.
 
 ### 7.1 No-source publish policy
 

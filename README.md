@@ -21,6 +21,8 @@ endpoint. This repo connects that endpoint to the tools you already use.</p>
 curl -fsSL https://tensorfactory.ai/install.sh | sh
 ```
 
+With Node: `npx tensorfactory`.
+
 It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Nothing changes until you
 confirm, and every file it touches is backed up first. [All options](docs/install.md)
 
