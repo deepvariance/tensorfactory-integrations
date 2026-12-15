@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * npx tensorfactory [tools or command] [options], also installed as `tf`: `sandbox ...` is handled here in Node
- * (lib/sandbox.js, API calls only, so it works on Windows too), and so is `--version`. Everything else runs the
- * TensorFactory installer (install.sh, shipped in this package; from a checkout, the repo's own copy) with sh, passing
- * every argument through. Exits with its status. `--help` adds the commands the installer does not know (HELP_TAIL).
+ * tensorfactory [tools or command] [options], also installed as `tf` and run as `npx tensorfactory`: `sandbox ...`
+ * is handled here in Node (lib/sandbox.js, API calls only, so it works on Windows too), and so is `--version`.
+ * Everything else runs the TensorFactory installer (install.sh, shipped in this package; from a checkout, the repo's
+ * own copy) with sh, passing every argument through. Exits with its status. `--help` adds the commands the installer
+ * does not know (HELP_TAIL).
  */
 'use strict';
 const { spawnSync } = require('node:child_process');
@@ -11,9 +12,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const argv = process.argv.slice(2);
-// How hints name this command: `tf` when started by that name, else the npx form install.sh has always printed.
-const invoked = path.basename(process.argv[1] || '') === 'tf' ? 'tf' : 'npx tensorfactory';
-process.env.TF_CMD = process.env.TF_CMD || invoked;
+// How hints name this command: the name the user ran (tf, tensorfactory, or npx tensorfactory), lib/name.js.
+process.env.TF_CMD = require('../lib/name.js').commandName(process.env, process.argv[1]);
 const cmd = process.env.TF_CMD;
 
 /** What --help adds under the installer's usage: the commands only this package has */

@@ -54,14 +54,19 @@ beforeEach(() => {
 });
 
 const emptyHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tf-sbx-'));
+// Loaded with node -r: the CLI then takes the Windows branches on any OS.
+const asWindows = path.join(emptyHome(), 'as-windows.js');
+fs.writeFileSync(asWindows, "Object.defineProperty(process, 'platform', { value: 'win32' });\n");
 
 /** Runs the CLI with no real key or config in reach; a hang fails the test instead of stalling the run. */
-function cli(args, env = {}) {
+function cli(args, env = {}, nodeArgs = []) {
   const home = emptyHome();
   const base = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TENSORFACTORY_API_KEY: KEY, TENSORFACTORY_BASE_URL: baseUrl };
+  // Started directly, not by npx (npm test sets npm_command=test), so hints name it tensorfactory.
   delete base.TF_CMD;
+  delete base.npm_command;
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [bin, ...args], { env: { ...base, ...env } });
+    const child = spawn(process.execPath, [...nodeArgs, bin, ...args], { env: { ...base, ...env } });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c) => (stdout += c));
@@ -157,8 +162,17 @@ test('run quotes the prompt so the remote shell hands it to opencode literally',
 test('no key: says how to sign in, exits 1, calls nothing', async () => {
   const r = await cli(['sandbox', 'list'], { TENSORFACTORY_API_KEY: '' });
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'Not signed in. Run: npx tensorfactory login\n');
+  if (process.platform !== 'win32') assert.equal(r.stderr, 'Not signed in. Run: tensorfactory login\n');
   assert.equal(seen.length, 0);
+});
+
+test('on Windows, where login cannot run, no key says to set the variable and where to get a key', async () => {
+  const r = await cli(['sandbox', 'list'], { TENSORFACTORY_API_KEY: '' }, ['-r', asWindows]);
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, 'Not signed in. Set TENSORFACTORY_API_KEY to a key from the API keys page: https://tensorfactory.ai/settings/keys\n');
+  const h = await cli(['sandbox', '--help'], { TENSORFACTORY_API_KEY: '' }, ['-r', asWindows]);
+  assert.match(h.stdout, /Sign in: set TENSORFACTORY_API_KEY to a key from the API keys page/);
+  assert.doesNotMatch(h.stdout, / login/);
 });
 
 test('the key file under XDG_CONFIG_HOME is used when the variable is unset', async () => {
@@ -186,6 +200,30 @@ test('an API error prints its message and exits 1', async () => {
   const r = await cli(['sandbox', 'exec', ID, '--', 'true']);
   assert.equal(r.status, 1);
   assert.equal(r.stderr, 'The sandbox is stopped. Resume it first.\n');
+  assert.equal(r.stdout, '');
+});
+
+test('with --json an error is printed once, as JSON on stdout', async () => {
+  const body = '{"error":{"type":"conflict","message":"The sandbox is stopped.","field":null,"retry_after_s":null}}';
+  reply = () => [409, body];
+  let r = await cli(['sandbox', 'stop', ID, '--json']);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, `${body}\n`);
+  assert.equal(r.stderr, '');
+  // an error of the CLI's own (here: no key) has the same shape
+  r = await cli(['sandbox', 'list', '--json'], { TENSORFACTORY_API_KEY: '' });
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, '');
+  const e = JSON.parse(r.stdout).error;
+  assert.equal(e.type, 'cli');
+  assert.match(e.message, /^Not signed in\./);
+});
+
+test('a 2xx answer that is not JSON reads as an unexpected reply, not as a status', async () => {
+  reply = () => [200, '<html>proxy page</html>'];
+  const r = await cli(['sandbox', 'list']);
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, 'TensorFactory sent an unexpected reply (not JSON) with HTTP 200.\n');
 });
 
 test('an error body that echoes the key is shown without it, in both output modes', async () => {
@@ -196,6 +234,7 @@ test('an error body that echoes the key is shown without it, in both output mode
   r = await cli(['sandbox', 'get', ID, '--json']);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /rejected Bearer \[your key\]/);
+  assert.equal(r.stderr, '');
 });
 
 test('a 404 reads as "not available" only when the list route is 404 too', async () => {
@@ -235,7 +274,9 @@ test('plain http to another host is refused, so the key never travels unencrypte
 test('help works signed out and names the command it was started as', async () => {
   const r = await cli(['sandbox', '--help'], { TENSORFACTORY_API_KEY: '' });
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /Usage: npx tensorfactory sandbox <command>/);
+  assert.match(r.stdout, /Usage: tensorfactory sandbox <command>/);
+  const viaNpx = await cli(['sandbox', '--help'], { TENSORFACTORY_API_KEY: '', npm_command: 'exec' });
+  assert.match(viaNpx.stdout, /Usage: npx tensorfactory sandbox <command>/);
   if (process.platform === 'win32') return;
   const tf = path.join(emptyHome(), 'tf');
   fs.symlinkSync(bin, tf);
