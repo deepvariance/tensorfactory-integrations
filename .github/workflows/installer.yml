@@ -1,0 +1,66 @@
+name: Installer
+
+# The curl installer's release and its hosted copy (SPEC.md 7.5).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '17 6 * * *' # daily
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upload install.sh and SHA256SUMS to this v* release again, e.g. v0.3.0. Empty: only the drift check.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  release-assets:
+    # A v* tag (the installer and VS Code releases) gets install.sh, as it is at that tag, and SHA256SUMS as release
+    # assets. The release is made if the tag has none yet, with notes to edit after.
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload release assets, or make the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Upload install.sh and SHA256SUMS
+        run: |
+          case $TAG in v[0-9]*) ;; *) echo "::error::$TAG is not a v* tag"; exit 1 ;; esac
+          sha256sum install.sh > SHA256SUMS
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            commit=$(git rev-parse --short HEAD)
+            cat > "$RUNNER_TEMP/notes.md" <<EOF
+          \`install.sh\` here is the file at commit $commit. \`SHA256SUMS\` holds its SHA-256 checksum. Check it before you run it:
+
+          \`\`\`sh
+          curl -fsSLO https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh
+          curl -fsSLO https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/SHA256SUMS
+          shasum -a 256 -c SHA256SUMS   # on Linux: sha256sum -c SHA256SUMS
+          sh install.sh
+          \`\`\`
+          EOF
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release upload "$TAG" install.sh SHA256SUMS --clobber
+          cat SHA256SUMS
+
+  hosted-installer-drift:
+    # https://tensorfactory.ai/install.sh is served from the commit pinned in deepvariance/tensorfactory's wrangler.jsonc
+    # (INSTALL_SH_REF). Warn, never fail, when it is not the newest v* release's install.sh.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: The hosted install.sh is the latest release's
+        run: sh scripts/check-hosted-installer.sh
