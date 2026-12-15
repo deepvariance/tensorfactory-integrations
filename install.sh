@@ -317,7 +317,7 @@ paste_key() {
 # password or an email code. LOGIN_RC: 0 signed in, 1 not available (fall back to a pasted key), 2 the user said no.
 LOGIN_RC=0
 post_json() {  # post_json <path> <body file> <out file>: prints the HTTP status (000 when there is none)
-  curl -sS -o "$3" -w '%{http_code}' -X POST -A "$UA" -H 'Content-Type: application/json' --data-binary "@$2" \
+  curl --connect-timeout 10 --max-time 60 -sS -o "$3" -w '%{http_code}' -X POST -A "$UA" -H 'Content-Type: application/json' --data-binary "@$2" \
     "$BASE_URL/$1" 2>/dev/null || echo 000
 }
 open_browser() {
@@ -393,7 +393,7 @@ revoke_key() {
   [ "$(sed -n 's/^sum=//p' "$KEY_INFO")" = "$(sum_of "$TMP/key-revoke")" ] || { rm -f "$TMP/key-revoke"; return 0; }
   n=$(sed -n 's/^key_name=//p' "$KEY_INFO")
   { printf 'Authorization: Bearer '; cat "$TMP/key-revoke"; printf '\n'; } > "$TMP/auth-revoke"; rm -f "$TMP/key-revoke"
-  s=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -A "$UA" -H "@$TMP/auth-revoke" "$BASE_URL/keys/self" 2>/dev/null) || s=000
+  s=$(curl --connect-timeout 10 --max-time 60 -sS -o /dev/null -w '%{http_code}' -X DELETE -A "$UA" -H "@$TMP/auth-revoke" "$BASE_URL/keys/self" 2>/dev/null) || s=000
   rm -f "$TMP/auth-revoke"
   case $s in
     200|204) say "Turned off the key \"$n\" on TensorFactory." ;;
@@ -409,7 +409,7 @@ CONTEXT='' PRICE_IN='' PRICE_OUT=''
 read_models() {
   have curl && have jq || return 1
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
-  curl -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null \
+  curl --connect-timeout 10 --max-time 60 -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null \
     && jq -e 'type == "object"' "$TMP/models.json" > /dev/null 2>&1
 }
 pick_model() {
@@ -907,7 +907,7 @@ run_installer() {
       curl\ *'|'\ sh|curl\ *'|'\ bash)
         u=''; for w in ${1%%|*}; do case $w in https://*) u=$w ;; esac; done
         [ -n "$u" ] || exit 1
-        curl -fsSL -A "$UA" "$u" -o "$TMP/installer" || exit 1
+        curl --connect-timeout 10 --max-time 300 -fsSL -A "$UA" "$u" -o "$TMP/installer" || exit 1
         exec "${1##*| }" "$TMP/installer" ;;
       *) exec sh -c "$1" ;;
     esac )
@@ -998,7 +998,7 @@ test_call() {
   if ! have curl || ! have jq; then CALL_FIX='curl and jq are needed for the check.'; return 1; fi
   jq -n --arg m "$MODEL" '{model: $m, max_tokens: 1, messages: [{role: "user", content: "Say OK"}]}' > "$TMP/call.json"
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
-  s=$(curl -sS -o "$TMP/answer.json" -w '%{http_code}' -X POST -A "$UA" -H "@$TMP/auth" -H 'Content-Type: application/json' \
+  s=$(curl --connect-timeout 10 --max-time 60 -sS -o "$TMP/answer.json" -w '%{http_code}' -X POST -A "$UA" -H "@$TMP/auth" -H 'Content-Type: application/json' \
       --data-binary "@$TMP/call.json" "$BASE_URL/chat/completions" 2>/dev/null) || s=000
   rm -f "$TMP/auth"
   if jq -e '(.choices | type) == "array"' "$TMP/answer.json" > /dev/null 2>&1; then return 0; fi
