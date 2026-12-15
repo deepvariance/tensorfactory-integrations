@@ -14,6 +14,18 @@ test('passes arguments through to install.sh', () => {
   assert.match(r.stdout, /npx tensorfactory status/);
 });
 
+test('--version prints the package version without the installer', () => {
+  const r = spawnSync(process.execPath, [bin, '--version'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^tensorfactory \d+\.\d+\.\d+\n$/);
+});
+
+test('--help names the sandbox commands after the installer usage', () => {
+  const r = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /npx tensorfactory status[\s\S]*npx tensorfactory sandbox --help/);
+});
+
 test('returns install.sh exit status', () => {
   const r = spawnSync(process.execPath, [bin, 'no-such-tool'], { encoding: 'utf8' });
   assert.equal(r.status, 1);

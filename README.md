@@ -15,11 +15,15 @@ endpoint. This repo connects that endpoint to the tools you already use.</p>
 
 > **Beta.** Models and availability may change. Not for production use.
 
-<!-- hero: a real recording of install.sh goes here; record it with assets/demo.tape and a demo key -->
+<p align="center">
+  <img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/demo.gif" alt="The setup command finds the coding tools on a computer, signs in, sets each one up, then shows their status" width="820">
+</p>
 
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh
 ```
+
+With Node: `npx tensorfactory`.
 
 It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Nothing changes until you
 confirm, and every file it touches is backed up first. [All options](docs/install.md)
