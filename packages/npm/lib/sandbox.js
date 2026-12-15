@@ -45,8 +45,9 @@ function help() {
 An isolated microVM with OpenCode inside. It can reach TensorFactory's API and the hosts you allow, nothing else.
 
 Commands:
-  create [--size s|m|l|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>]
-                                   Start a sandbox. By default size m, stopped after 300 s idle
+  create [--size s|m|l|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]
+                                   Start a sandbox. By default size m, stopped after 300 s idle.
+                                   --tools installs security tools at create (trivy, gitleaks, ...)
   list                             Your sandboxes, newest first
   get <id>                         One sandbox
   exec <id> [--cwd <path>] [--timeout <s>] -- <command>...
@@ -263,6 +264,7 @@ const COMMANDS = {
       name: { type: 'string' },
       allow: { type: 'string', multiple: true },
       idle: { type: 'string' },
+      tools: { type: 'string' },
     });
     if (values.help) return help();
     if (positionals.length) throw usageError(`create takes no arguments, only options (got '${clean(positionals[0])}').`);
@@ -272,6 +274,7 @@ const COMMANDS = {
     if (values.name !== undefined) body.name = values.name;
     if (values.allow !== undefined) body.allow_hosts = values.allow;
     if (values.idle !== undefined) body.idle_timeout_s = wholeNumber('--idle', values.idle);
+    if (values.tools !== undefined) body.tools = values.tools.split(',').map((t) => t.trim()).filter(Boolean);
     Object.assign(ctx, connect(values));
     // The API waits for the sandbox to start (normally a second or two, at most a minute) before it answers.
     const r = await call(ctx, 'POST', '/sandboxes', body, 120_000);
