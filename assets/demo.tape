@@ -1,6 +1,8 @@
 # Usage: TF_DEMO_KEY=<demo key> vhs assets/demo.tape (charmbracelet VHS). Records the README's hero, assets/demo.gif.
-# Needs a demo account's key and at least one supported tool installed. The key is set off camera and never shown.
-# Dry-run 2026-12-08 against a stand-in API in a temporary HOME: three tools set up, then status. Check the GIF for secrets before committing.
+# Needs a demo account's key and at least one supported tool installed. The key is set off camera and never shown, and
+# HOME is a temporary folder, so no real tool config changes. Unset TENSORFACTORY_BASE_URL first.
+# Recorded 2026-12-14 against the live API (Zed, Codex CLI and oh-my-pi found), the key revoked afterwards. Check the
+# GIF for secrets before committing.
 
 Output assets/demo.gif
 Set Shell "bash"
@@ -23,7 +25,7 @@ Sleep 2s
 Enter
 Sleep 2s
 Type "y"
-Sleep 10s
+Sleep 12s
 
 Type "curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- status"
 Enter
