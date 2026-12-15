@@ -310,7 +310,8 @@ keys '\n\n\n\ny'
 tf
 printf 'tf_my_own_key' > "$CONF/tensorfactory/api_key"
 tf uninstall --yes
-check "swapped key: uninstall doesn't try to turn it off" not_in 'still active\|Turned off' "$HOME/out"
+check "swapped key: uninstall doesn't try to turn it off" not_in 'Turned off' "$HOME/out"
+check "swapped key: uninstall says the signed-in key is still active" says 'key "CLI: testbox" from your browser sign-in is still active'
 
 # login needs a terminal
 cli_home

@@ -96,7 +96,9 @@ KEEP_KEY=''
 drop_key() {
   [ -z "$KEEP_KEY" ] || return 0
   [ -e "$KEY_OWNED" ] || return 0
-  if [ -s "$KEY_INFO" ]; then revoke_key
+  if [ -s "$KEY_INFO" ]; then
+    # revoke_key fails when the file no longer holds the signed-in key (swapped by hand): that key stays active
+    revoke_key || say "The key \"$(sed -n 's/^key_name=//p' "$KEY_INFO")\" from your browser sign-in is still active on TensorFactory: revoke it on the API keys page ($KEYS_URL) if you no longer need it."
   elif [ -z "$KEY_CREATED" ] && [ -s "$KEY_FILE" ]; then
     say "Deleted the saved key. It is still active on TensorFactory: revoke it on the API keys page ($KEYS_URL) if you no longer need it."
   fi
@@ -407,10 +409,11 @@ login_poll() {
 }
 # revoke_key: a key this script got from a browser sign-in is turned off on TensorFactory when it goes
 revoke_key() {
-  # only the key that sign-in saved: if the file now holds another key, it isn't ours to turn off
-  [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO" && [ -s "$KEY_FILE" ] || return 0
+  # only the key that sign-in saved: if the file now holds another key, it isn't ours to turn off. Fails (1) then,
+  # so drop_key can say the signed-in key is still active
+  [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO" && [ -s "$KEY_FILE" ] || return 1
   cp "$KEY_FILE" "$TMP/key-revoke"   # check and send the same bytes
-  [ "$(sed -n 's/^sum=//p' "$KEY_INFO")" = "$(sum_of "$TMP/key-revoke")" ] || { rm -f "$TMP/key-revoke"; return 0; }
+  [ "$(sed -n 's/^sum=//p' "$KEY_INFO")" = "$(sum_of "$TMP/key-revoke")" ] || { rm -f "$TMP/key-revoke"; return 1; }
   n=$(sed -n 's/^key_name=//p' "$KEY_INFO")
   { printf 'Authorization: Bearer '; cat "$TMP/key-revoke"; printf '\n'; } > "$TMP/auth-revoke"; rm -f "$TMP/key-revoke"
   s=$(curl --connect-timeout 10 --max-time 60 -sS -o /dev/null -w '%{http_code}' -X DELETE -A "$UA" -H "@$TMP/auth-revoke" "$BASE_URL/keys/self" 2>/dev/null) || s=000
