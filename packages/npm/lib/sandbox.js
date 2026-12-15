@@ -12,8 +12,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
+const { commandName } = require('./name.js');
 
 const DEFAULT_BASE_URL = 'https://api.tensorfactory.ai/v1';
+const KEYS_URL = 'https://tensorfactory.ai/settings/keys';
 const VERSION = require('../package.json').version;
 const USER_AGENT = `tensorfactory-cli/${VERSION}`;
 // An id goes into the URL path: plain characters only, so `..` or `/` cannot reach another route.
@@ -21,10 +23,12 @@ const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const KEY_RE = /^[\x21-\x7e]+$/;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
+/** A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json). */
 class Exit extends Error {
-  constructor(code, message) {
+  constructor(code, message, body) {
     super(message);
     this.code = code;
+    this.body = body;
   }
 }
 
@@ -32,14 +36,22 @@ function usageError(message) {
   return new Exit(2, `${message}\nSee: ${me()} sandbox --help`);
 }
 
-/** How hints name this command: the wrapper's TF_CMD, else the name it was started by (tf or tensorfactory). */
+/** How hints name this command: the name it was started by (lib/name.js). */
 function me() {
-  if (process.env.TF_CMD) return process.env.TF_CMD;
-  return path.basename(process.argv[1] || '') === 'tf' ? 'tf' : 'npx tensorfactory';
+  return commandName(process.env, process.argv[1]);
+}
+
+/** How to sign in. Login runs the installer, which needs a POSIX shell, so on Windows the key goes in the variable. */
+function signIn() {
+  if (process.platform === 'win32') return `Set TENSORFACTORY_API_KEY to a key from the API keys page: ${KEYS_URL}`;
+  return `Run: ${me()} login`;
 }
 
 function help() {
   const n = me();
+  const signInLine = process.platform === 'win32'
+    ? `Sign in: set TENSORFACTORY_API_KEY to a key from the API keys page (${KEYS_URL})`
+    : `Sign in with: ${n} login (or set TENSORFACTORY_API_KEY)`;
   return `Usage: ${n} sandbox <command> [options]
 
 An isolated microVM with OpenCode inside. It can reach TensorFactory's API and the hosts you allow, nothing else.
@@ -60,7 +72,7 @@ Commands:
 
 Every command takes --json to print the API's answer unchanged.
 
-Sign in with: ${n} login (or set TENSORFACTORY_API_KEY)
+${signInLine}
 API address: TENSORFACTORY_BASE_URL (default ${DEFAULT_BASE_URL})
 `;
 }
@@ -113,8 +125,8 @@ function apiKey() {
     if (st) key = fs.readFileSync(file, 'utf8');
   }
   key = key.trim();
-  if (!key) throw new Exit(1, `Not signed in. Run: ${me()} login`);
-  if (!KEY_RE.test(key)) throw new Exit(1, `The API key has characters a key cannot have. Run: ${me()} login`);
+  if (!key) throw new Exit(1, `Not signed in. ${signIn()}`);
+  if (!KEY_RE.test(key)) throw new Exit(1, `The API key has characters a key cannot have. ${signIn()}`);
   return key;
 }
 
@@ -149,19 +161,21 @@ async function request(ctx, method, route, body, timeoutMs) {
 
 async function call(ctx, method, route, body, timeoutMs = 60_000) {
   const r = await request(ctx, method, route, body, timeoutMs);
-  if (r.status >= 200 && r.status < 300 && r.json) return r;
+  const ok = r.status >= 200 && r.status < 300;
+  if (ok && r.json) return r;
+  if (ok) throw new Exit(1, `TensorFactory sent an unexpected reply (not JSON) with HTTP ${r.status}.`);
   // A proxy that rejects a request may echo its Authorization header: an error body never shows the key.
   const hide = (s) => s.split(ctx.key).join('[your key]');
-  if (ctx.json && r.json) process.stdout.write(withNewline(hide(r.text)));
+  const answer = r.json ? hide(r.text) : undefined;
   if (r.status === 404 && (route === '/sandboxes' || (await closed(ctx)))) {
-    throw new Exit(1, 'Sandboxes are not available on this account yet.');
+    throw new Exit(1, 'Sandboxes are not available on this account yet.', answer);
   }
   const e = r.json && r.json.error;
   if (e && typeof e.message === 'string') {
     const wait = Number.isInteger(e.retry_after_s) ? ` Try again in ${e.retry_after_s} s.` : '';
-    throw new Exit(1, `${clean(hide(e.message))}${wait}`);
+    throw new Exit(1, `${clean(hide(e.message))}${wait}`, answer);
   }
-  throw new Exit(1, `TensorFactory answered HTTP ${r.status}.`);
+  throw new Exit(1, `TensorFactory answered HTTP ${r.status}.`, answer);
 }
 
 /** A 404 on one sandbox means either "no such id" or "the feature is closed for you": the list route tells which. */
@@ -275,7 +289,7 @@ const COMMANDS = {
     if (values.allow !== undefined) body.allow_hosts = values.allow;
     if (values.idle !== undefined) body.idle_timeout_s = wholeNumber('--idle', values.idle);
     if (values.tools !== undefined) body.tools = values.tools.split(',').map((t) => t.trim()).filter(Boolean);
-    Object.assign(ctx, connect(values));
+    Object.assign(ctx, connect());
     // The API waits for the sandbox to start (normally a second or two, at most a minute) before it answers.
     const r = await call(ctx, 'POST', '/sandboxes', body, 120_000);
     print(ctx, r, describe);
@@ -285,7 +299,7 @@ const COMMANDS = {
     const { values, positionals } = parse(args, {});
     if (values.help) return help();
     if (positionals.length) throw usageError('list takes no arguments.');
-    Object.assign(ctx, connect(values));
+    Object.assign(ctx, connect());
     const r = await call(ctx, 'GET', '/sandboxes');
     print(ctx, r, (j) => table(Array.isArray(j.sandboxes) ? j.sandboxes : []));
     return 0;
@@ -294,7 +308,7 @@ const COMMANDS = {
     const { values, positionals } = parse(args, {});
     if (values.help) return help();
     const id = oneId(positionals, 'get');
-    Object.assign(ctx, connect(values));
+    Object.assign(ctx, connect());
     print(ctx, await call(ctx, 'GET', `/sandboxes/${id}`), describe);
     return 0;
   },
@@ -310,7 +324,7 @@ const COMMANDS = {
     const words = args.slice(cut + 1);
     if (!words.length) throw usageError("exec needs a command after '--'.");
     const timeout = wholeNumber('--timeout', values.timeout);
-    Object.assign(ctx, connect(values));
+    Object.assign(ctx, connect());
     return exec(ctx, id, words.map(shellQuote).join(' '), values.cwd, timeout);
   },
   async run(ctx, args) {
@@ -319,7 +333,7 @@ const COMMANDS = {
     if (positionals.length < 2) throw usageError('run needs a sandbox id and a prompt.');
     const id = oneId(positionals.slice(0, 1), 'run');
     const prompt = positionals.slice(1).join(' ');
-    Object.assign(ctx, connect(values));
+    Object.assign(ctx, connect());
     // Always single-quoted (not shellQuote's bare form) so the prompt is one literal argument to opencode.
     return exec(ctx, id, `opencode run '${prompt.replace(/'/g, `'\\''`)}'`, '/workspace', 600);
   },
@@ -332,21 +346,26 @@ async function change(ctx, args, command, method, suffix) {
   const { values, positionals } = parse(args, {});
   if (values.help) return help();
   const id = oneId(positionals, command);
-  Object.assign(ctx, connect(values));
+  Object.assign(ctx, connect());
   const r = await call(ctx, method, `/sandboxes/${id}${suffix}`, undefined, 120_000);
   print(ctx, r, (s) => `${clean(s.id)}  ${clean(s.status)}\n`);
   return 0;
 }
 
 /** The key and address are read only once a command is known to need them, so --help works signed out. */
-function connect(values) {
+function connect() {
   const key = apiKey();
-  return { base: baseUrl(), key, json: Boolean(values.json) };
+  return { base: baseUrl(), key };
 }
 
-/** Entry point: argv after `sandbox`. Answers the exit code; the caller sets process.exitCode. */
+/**
+ * Entry point: argv after `sandbox`. Answers the exit code; the caller sets process.exitCode.
+ * An error is printed once: with --json as JSON on stdout (the API's own answer when it sent one), else on stderr.
+ */
 async function main(argv) {
   const [command, ...args] = argv;
+  const cut = args.indexOf('--');
+  const ctx = { json: (cut < 0 ? args : args.slice(0, cut)).includes('--json') };
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
       process.stdout.write(help());
@@ -354,7 +373,7 @@ async function main(argv) {
     }
     const fn = Object.prototype.hasOwnProperty.call(COMMANDS, command) ? COMMANDS[command] : null;
     if (!fn) throw usageError(`I don't know the sandbox command '${clean(command)}'.`);
-    const result = await fn({}, args);
+    const result = await fn(ctx, args);
     if (typeof result === 'string') {
       process.stdout.write(result);
       return 0;
@@ -362,7 +381,8 @@ async function main(argv) {
     return result;
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
-    process.stderr.write(`${err.message}\n`);
+    if (ctx.json) process.stdout.write(withNewline(err.body ?? JSON.stringify({ error: { type: 'cli', message: err.message } })));
+    else process.stderr.write(`${err.message}\n`);
     return err.code;
   }
 }

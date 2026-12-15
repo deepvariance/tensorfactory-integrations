@@ -14,11 +14,14 @@ KEY_INFO=$TF_DIR/key-info
 TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp hermes openclaw droid"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
-UA='TensorFactory-installer/2'
+UA='TensorFactory-installer/2'   # the User-Agent of every request this script makes
+KEYS_URL=https://tensorfactory.ai/settings/keys   # the API keys page, where a key is made or revoked
 ME=${TF_CMD:-install.sh}   # how hints name this command (the npm and Python wrappers set tensorfactory)
 
 say() { printf '%s\n' "$*"; }
+# Exit codes: 0 done, 1 something failed, 2 a bad option, command, tool name or argument (bad_usage).
 die() { printf 'tensorfactory: %s\n' "$*" >&2; exit 1; }
+bad_usage() { printf 'tensorfactory: %s\n' "$*" >&2; exit 2; }
 have() { command -v "$1" >/dev/null 2>&1; }
 sum_of() { if [ -e "$1" ]; then cksum < "$1" | tr -d ' \t'; else echo absent; fi; }
 
@@ -47,6 +50,7 @@ Set up TensorFactory in your coding tools, check it, or take it out again.
 Tools: $TOOLS
 The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
 (only you can read it).
+Exit status: 0 when it worked, 1 when something failed, 2 for a bad option, command or tool name.
 EOF
 }
 
@@ -55,18 +59,18 @@ TOOL_LIST='' MODE=install MODEL='' YES='' CMD=''
 while [ $# -gt 0 ]; do
   case $1 in
     --uninstall) MODE=uninstall ;;
-    --model) [ $# -ge 2 ] || die "--model needs a model id"; MODEL=$2; shift ;;
+    --model) [ $# -ge 2 ] || bad_usage "--model needs a model id"; MODEL=$2; shift ;;
     --model=*) MODEL=${1#--model=} ;;
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
-    -*) die "unknown option $1 (try --help)" ;;
-    status|doctor|login|uninstall) [ -z "$CMD" ] || die "one command at a time, please"; CMD=$1 ;;
-    *) case " $TOOLS " in *" $1 "*) ;; *) die "I don't know '$1' yet. Pick one of: $TOOLS" ;; esac
+    -*) bad_usage "unknown option $1 (try --help)" ;;
+    status|doctor|login|uninstall) [ -z "$CMD" ] || bad_usage "one command at a time, please"; CMD=$1 ;;
+    *) case " $TOOLS " in *" $1 "*) ;; *) bad_usage "I don't know '$1' yet. Pick one of: $TOOLS" ;; esac
        case " $TOOL_LIST " in *" $1 "*) ;; *) TOOL_LIST="${TOOL_LIST:+$TOOL_LIST }$1" ;; esac ;;
   esac
   shift
 done
-[ -z "$CMD" ] || [ -z "$TOOL_LIST" ] || [ "$CMD" = uninstall ] || die "$CMD takes no tool names"
+[ -z "$CMD" ] || [ -z "$TOOL_LIST" ] || [ "$CMD" = uninstall ] || bad_usage "$CMD takes no tool names"
 
 TOOL='' STATE='' MANIFEST=''
 state_of() { TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest; }
@@ -86,9 +90,17 @@ cleanup() {
 KEY_CREATED=''
 KEY_OWNED=$TF_DIR/.key-made-by-installer
 KEEP_KEY=''
+# A key with a sign-in record is turned off on TensorFactory (revoke_key). One without (pasted, from
+# TENSORFACTORY_API_KEY, or a record lost before this was fixed) still works: an uninstall says so. The cleanup of a key
+# this same run saved (KEY_CREATED) stays quiet.
 drop_key() {
   [ -z "$KEEP_KEY" ] || return 0
-  if [ -e "$KEY_OWNED" ]; then revoke_key; rm -f "$KEY_FILE" "$KEY_OWNED" "$KEY_INFO"; fi
+  [ -e "$KEY_OWNED" ] || return 0
+  if [ -s "$KEY_INFO" ]; then revoke_key
+  elif [ -z "$KEY_CREATED" ] && [ -s "$KEY_FILE" ]; then
+    say "Deleted the saved key. It is still active on TensorFactory: revoke it on the API keys page ($KEYS_URL) if you no longer need it."
+  fi
+  rm -f "$KEY_FILE" "$KEY_OWNED" "$KEY_INFO"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -283,7 +295,15 @@ save_key() { [ ! -e "$KEY_FILE" ] || chmod 600 "$KEY_FILE"; cat > "$KEY_FILE"; c
 key_ok_file() { if [ -L "$KEY_FILE" ] || { [ -e "$KEY_FILE" ] && [ ! -f "$KEY_FILE" ]; }; then die "$KEY_FILE isn't a plain file, so I won't use it."; fi; }
 get_key() {
   key_ok_file
-  if [ -n "${TENSORFACTORY_API_KEY:-}" ]; then own_key; printf '%s' "$TENSORFACTORY_API_KEY" | save_key; rm -f "$KEY_INFO"; return; fi
+  if [ -n "${TENSORFACTORY_API_KEY:-}" ]; then
+    # The same key as the saved one (tool_hints tells some tools' users to export the file): keep the file and its
+    # sign-in record, so status still names the key and uninstall still turns it off.
+    if [ -s "$KEY_FILE" ] && [ "$TENSORFACTORY_API_KEY" = "$(cat "$KEY_FILE")" ]; then chmod 600 "$KEY_FILE"; return; fi
+    if [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO"; then
+      say "TENSORFACTORY_API_KEY holds another key, so it replaces \"$(sed -n 's/^key_name=//p' "$KEY_INFO")\" from your browser sign-in. That key is still active: revoke it on the API keys page ($KEYS_URL) if you no longer need it."
+    fi
+    own_key; printf '%s' "$TENSORFACTORY_API_KEY" | save_key; rm -f "$KEY_INFO"; return
+  fi
   if [ -s "$KEY_FILE" ]; then chmod 600 "$KEY_FILE"; return; fi
   if [ -n "$YES" ]; then die "no API key. Set TENSORFACTORY_API_KEY, or run me without --yes to sign in with your browser."; fi
   can_ask || die "no API key. Set TENSORFACTORY_API_KEY and run me again."
@@ -397,7 +417,7 @@ revoke_key() {
   rm -f "$TMP/auth-revoke"
   case $s in
     200|204) say "Turned off the key \"$n\" on TensorFactory." ;;
-    *) say "The key \"$n\" is still active on TensorFactory: revoke it on the API keys page of the console if you no longer need it." ;;
+    *) say "The key \"$n\" is still active on TensorFactory: revoke it on the API keys page ($KEYS_URL) if you no longer need it." ;;
   esac
 }
 
@@ -409,7 +429,7 @@ CONTEXT='' PRICE_IN='' PRICE_OUT=''
 read_models() {
   have curl && have jq || return 1
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
-  curl --connect-timeout 10 --max-time 60 -fsS -H "@$TMP/auth" -A "TensorFactory-installer/1" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null \
+  curl --connect-timeout 10 --max-time 60 -fsS -H "@$TMP/auth" -A "$UA" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null \
     && jq -e 'type == "object"' "$TMP/models.json" > /dev/null 2>&1
 }
 pick_model() {
@@ -1165,7 +1185,7 @@ case $CMD in
     rm -f "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"
     if login; then
       KEY_CREATED=''   # a key you asked for stays, even with no tool set up yet
-      [ -z "$was_login" ] || say "Your old key \"$was_login\" is still active: revoke it on the API keys page of the console if you no longer need it."
+      [ -z "$was_login" ] || say "Your old key \"$was_login\" is still active: revoke it on the API keys page ($KEYS_URL) if you no longer need it."
       exit 0
     fi
     rm -f "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"; KEY_CREATED=''
@@ -1196,7 +1216,7 @@ if [ -z "$TOOL_LIST" ]; then
     say "Found: $TOOL_LIST"
   elif can_ask; then
     safe "the URL" "$BASE_URL"; wizard; exit $?
-  else usage; exit 1; fi
+  else usage; exit 2; fi
 fi
 
 safe "the URL" "$BASE_URL"
