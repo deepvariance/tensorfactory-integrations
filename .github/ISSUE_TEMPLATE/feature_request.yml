@@ -1,0 +1,32 @@
+name: Feature request
+description: A tool to support, a command to add, or something to change.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The task you are trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work. A command you would run is a good start.
+    validations:
+      required: false
+  - type: input
+    id: os
+    attributes:
+      label: OS and shell
+      placeholder: Ubuntu 24.04, bash
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `tf --version`, or where you got install.sh.
+    validations:
+      required: false

@@ -38,11 +38,11 @@ Last updated: **2026-12-07**.
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: not yet (0.3.0 on this branch). The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): not yet (0.2.0 on this branch) |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.0**, 0.2.1 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **44** · provider **44** |
+| Tests | CLI **46** · provider **44** · npm CLI **23** · installer **439** |
 
 ---
 
@@ -225,15 +225,19 @@ nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 answered in `packages/npm/bin/tensorfactory.js`, before the installer, so it works on Windows. `tf --help` prints the
 installer's usage, then the two lines that name `sandbox --help` and `--version`.
 
-An API error prints `error.message` on stderr and exits 1. A 404 prints "Sandboxes are not available on
-this account yet." only when `GET /sandboxes` is 404 too (one extra request tells a closed feature from an
-unknown id). A network failure prints one line and exits 1. Wrong usage exits 2. Nothing is retried: a
-create is not idempotent.
+An API error prints `error.message` on stderr and exits 1. With `--json` it prints once on stdout instead: the API's
+JSON answer (key hidden), or `{"error":{"type":"cli","message":...}}` for the CLI's own errors. A 2xx reply that is
+not JSON prints "unexpected reply (not JSON)" with its status and exits 1. A 404 prints "Sandboxes are not available
+on this account yet." only when `GET /sandboxes` is 404 too (one extra request tells a closed feature from an
+unknown id). A network failure prints one line and exits 1. Wrong usage exits 2. Nothing is retried: a create is
+not idempotent.
 
 **Security rules.**
 
 - The key comes from `TENSORFACTORY_API_KEY`, else `${XDG_CONFIG_HOME:-~/.config}/tensorfactory/api_key`
-  (refused when it is not a plain file, as `install.sh` does). Neither: `Not signed in. Run: tf login`, exit 1.
+  (refused when it is not a plain file, as `install.sh` does). Neither: `Not signed in. Run: <name> login`, exit 1,
+  where `<name>` is the command the user ran (`tf`, `tensorfactory` or `npx tensorfactory`). On Windows it says to
+  set `TENSORFACTORY_API_KEY` to a key from the API keys page instead, since login needs a POSIX shell.
 - The key leaves the process only as the `Authorization` header to `TENSORFACTORY_BASE_URL` (default
   `https://api.tensorfactory.ai/v1`). It is never printed and never put in argv. A key with characters
   outside printable ASCII is refused before `fetch`, because `fetch` quotes an invalid header value in its
@@ -547,10 +551,20 @@ npm first, so every other commit to `main` is a no-op rather than a failed re-pu
 Authenticated by **npm trusted publishing (OIDC)**: GitHub mints a short-lived token per run. There is
 no `NPM_TOKEN`, no secret to leak or rotate.
 
-**The CLI package.** `packages/npm` (npm `tensorfactory`: `npx tensorfactory`, `tf`) has its own job, `publish-cli`,
-with the same rules: a push to `main` publishes when `packages/npm/package.json`'s version is not on npm yet. Its gate
-is the repo variable `TF_CLI_NPM_TRUSTED_PUBLISHING`, set after the bootstrap in §7.3 is done for that package. It
-ships its source (`bin/`, `lib/`, `install.sh`): §7.1 covers the root package only.
+**The CLI packages.** Two more jobs in `ci.yml` follow the same rules, each behind its own gate: a repo variable set
+after the bootstrap in §7.3.
+
+| Job | Package | Publishes when | Gate | After a publish |
+|---|---|---|---|---|
+| `publish-cli` | npm `tensorfactory` (`packages/npm`: `npx tensorfactory`, `tf`) | `packages/npm/package.json`'s version is not on npm | `TF_CLI_NPM_TRUSTED_PUBLISHING` | tags the commit `cli-v<version>` and makes a GitHub release, never marked latest, with that version's section of `packages/npm/CHANGELOG.md` (`scripts/release-notes.sh`), or a generic note |
+| `publish-pypi` | PyPI `tensorfactory` (`packages/python`: `uvx tensorfactory`) | `https://pypi.org/pypi/tensorfactory/<version>/json` is a 404 for `pyproject.toml`'s version | `TF_PYPI_TRUSTED_PUBLISHING`, in the GitHub environment `pypi` | nothing more |
+
+Both wait for `cli-packages`: the npm package's tests on Linux (Node 18, 20, 22) and Windows (Node 22), the Python
+package's tests, then `scripts/build-packages.sh` builds both and CI runs each as a user would. `publish-pypi` builds
+with the same script (`scripts/build-packages.sh python` copies `install.sh` in, then makes the sdist and the wheel)
+and uploads with `pypa/gh-action-pypi-publish`. Both packages ship their source (`bin/`, `lib/`, `install.sh`, the
+Python modules): §7.1 covers the root package only. CI is read-only by default. Only `publish-cli` and the installer's
+`release-assets` (§7.5) can write to the repo.
 
 ### 7.1 No-source publish policy
 
@@ -586,8 +600,9 @@ token scoped to this repo and this workflow, useless once the run ends.
 
 ### 7.3 Trusted-publishing bootstrap (one-time)
 
-A trusted publisher **cannot be registered for a package that doesn't exist**, so the first release is
-manual. Until step 4, CI warns and stays green instead of 404ing on every commit.
+A trusted publisher **cannot be registered for an npm package that doesn't exist**, so its first release is
+manual. Until step 4, CI warns and stays green instead of 404ing on every commit. Do it once per npm package: the
+root package (`npm run build` first) and `packages/npm` (`cd packages/npm`, where prepack copies `install.sh` in).
 
 1. **Publish once by hand:** `npm login && npm run build && npm publish --access public`
 2. **Register the publisher** on npmjs.com → package → *Settings* → *Trusted publisher*: GitHub Actions
@@ -597,7 +612,14 @@ manual. Until step 4, CI warns and stays green instead of 404ing on every commit
    two-factor authentication and disallow tokens"**. This is the step that actually buys the security
    and is the easy one to skip: adopting OIDC does nothing on its own if a leaked token can still
    publish. The restriction applies to token auth only: the trusted publisher keeps working.
-4. **Switch CI over:** `gh variable set NPM_TRUSTED_PUBLISHING --body true`
+4. **Switch CI over:** `gh variable set TF_NPM_TRUSTED_PUBLISHING --body true` for the root package,
+   `gh variable set TF_CLI_NPM_TRUSTED_PUBLISHING --body true` for `packages/npm`.
+
+**PyPI** can trust a publisher before the project exists (a *pending publisher*), so its first release needs no
+hand publish. On pypi.org → *Your account* → *Publishing* (or the project's *Settings* → *Publishing*, once it
+exists), add a GitHub publisher: owner `deepvariance` · repo `tensorfactory-integrations` · workflow `ci.yml` ·
+environment `pypi`. Then `gh variable set TF_PYPI_TRUSTED_PUBLISHING --body true`. The environment name must match:
+the job runs in `pypi`, and PyPI rejects a token minted anywhere else.
 
 *Optional, maximum paranoia:* configure the trusted publisher for `npm stage publish` only. CI stages
 a release and a human approves it with an interactive 2FA prompt; `npm stage approve` can't use an OIDC
@@ -613,6 +635,27 @@ token, so even a compromised workflow can't ship unattended.
   private, drop `--provenance`: it hard-fails on private repos.
 - **Committing a new `.vsix`?** `git rm` the old versioned file in the same commit: a glob `git add`
   won't stage the deletion, and CI fails if two `.vsix` files are present.
+- **A failed release step after `publish-cli` publishes** leaves the version on npm with no `cli-v` tag, and a
+  re-run skips it because the version is already on npm. Make it by hand from the commit that shipped:
+  `sh scripts/release-notes.sh packages/npm/CHANGELOG.md <version> > notes.md` then
+  `gh release create cli-v<version> --target <sha> --title "tensorfactory <version> (npm)" --notes-file notes.md --latest=false`.
+  The same goes for a version published by hand, such as the CLI's first.
+- **`cli-v*` releases are never latest.** The latest release, and so `releases/latest/download/install.sh`, belongs
+  to the installer's `v*` releases. A CLI release has no `install.sh` asset. GitHub never marks a pre-release latest,
+  so while `v0.3.0` is the only `v*` release and a pre-release, that link is a 404.
+- **`astral-sh/setup-uv` has no major tags since v8.** Pin a full version (`@v10.4.2`). `@v10` does not exist.
+
+### 7.5 The installer release
+
+`installer.yml` handles the curl installer, which is not a package.
+
+- **`release-assets`:** a pushed `v*` tag (the installer and VS Code releases, `v0.3.0` first) gets `install.sh`, as
+  it is at that tag, and `SHA256SUMS` uploaded as release assets (`gh release upload --clobber`). If the tag has no
+  release yet, it makes one with checksum notes to edit after. To upload again, run the workflow by hand with the tag.
+- **`hosted-installer-drift`:** on each push to `main` and daily, `scripts/check-hosted-installer.sh` compares
+  `https://tensorfactory.ai/install.sh` with the newest `v*` release's `install.sh` asset. A difference is a warning
+  that names both sha256s, never a failure. The fix is a deploy in deepvariance/tensorfactory: set `INSTALL_SH_REF`
+  in `wrangler.jsonc` to the release's full commit sha, which the warning names.
 
 ---
 

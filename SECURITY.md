@@ -4,6 +4,18 @@
 
 We fix security issues in the latest release and on `main`. Older releases do not get fixes.
 
+## Scope
+
+This policy covers everything this repo ships:
+
+- `install.sh`, the setup script served at `tensorfactory.ai/install.sh` and attached to each release
+- the npm package `tensorfactory`, which installs the commands `tensorfactory` and `tf`, including the sandbox commands
+- the PyPI package `tensorfactory` and its Python client
+- the VS Code setup (`npx @tensorfactory/vscode`) and the TensorFactory VS Code extension
+- the guides and config files in this repo
+
+If you are not sure whether an issue belongs here, report it anyway.
+
 ## Report a vulnerability
 
 Report it privately through GitHub: open the [Security tab](https://github.com/deepvariance/tensorfactory-integrations/security)
@@ -14,7 +26,8 @@ Do not open a public issue, pull request or discussion about it.
 
 Please include:
 
-- what is affected (`install.sh`, the VS Code setup, a guide or a config file) and its version or commit
+- what is affected (`install.sh`, the npm or PyPI package, the VS Code setup, a guide or a config file) and its
+  version or commit
 - steps to reproduce it, and what an attacker could do with it
 - your OS and shell, if it matters
 

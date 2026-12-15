@@ -194,6 +194,69 @@ tf uninstall --yes
 check "login: uninstall says the key is still active" says 'still active on TensorFactory'
 check "login: uninstall leaves nothing of ours" nothing_left
 
+# revoke_api: a fake curl that answers DELETE /keys/self with 204 and keeps the Authorization header it got in
+# $HOME/revoked (file:// has no DELETE). Every other call goes to the real curl.
+revoke_api() {
+  # shellcheck disable=SC2016  # the fake curl's script, expanded when it runs
+  printf '#!/bin/sh\ncase "$*" in *DELETE*keys/self*) for a; do case $p in -H) cat "${a#@}" >> "$HOME/revoked";; esac; p=$a; done; printf 204; exit 0;; esac\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"
+  chmod +x "$HOME/bin/curl"
+}
+login_and_set_up() {  # a browser sign-in during the guided setup of opencode
+  cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY; revoke_api
+  cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
+  keys '\n\n\n\ny'
+  tf
+  TF_TTY_IN=$HOME/no-terminal
+}
+# sign in, set up a tool, export the key file as the hints for Zed and others say, set up another tool: the sign-in
+# record stays, so status still names the key and uninstall turns it off
+login_and_set_up
+TENSORFACTORY_API_KEY=$(cat "$CONF/tensorfactory/api_key"); export TENSORFACTORY_API_KEY
+tf zed --yes
+check "exported key: the second tool is set up" grep -q tensorfactory "$CONF/zed/settings.json"
+check "exported key: the sign-in record stays" grep -q '^key_name=CLI: testbox' "$CONF/tensorfactory/key-info"
+check "exported key: says nothing about another key" not_in 'another key' "$HOME/out"
+tf status
+check "exported key: status still names the key" says 'CLI: testbox'
+tf uninstall --yes
+check "exported key: uninstall turns the key off" says 'Turned off the key "CLI: testbox"'
+check "exported key: the revoke sent that key" grep -q "Bearer $KEY" "$HOME/revoked"
+check "exported key: uninstall leaves nothing of ours" nothing_left
+
+# the same, with a different key in TENSORFACTORY_API_KEY: it replaces the signed-in key, which is never turned off
+login_and_set_up
+TENSORFACTORY_API_KEY=tf_other_key; export TENSORFACTORY_API_KEY
+tf zed --yes
+check "other key: replaces the saved key" [ "$(cat "$CONF/tensorfactory/api_key")" = tf_other_key ]
+check "other key: the sign-in record goes" absent "$CONF/tensorfactory/key-info"
+check "other key: says the signed-in key is still active" says 'replaces "CLI: testbox".*still active'
+check "other key: names the API keys page" says 'tensorfactory.ai/settings/keys'
+check "other key: says it on one line" [ "$(grep -c 'another key' "$HOME/out")" = 1 ]
+tf uninstall --yes
+check "other key: uninstall never revokes it" absent "$HOME/revoked"
+check "other key: uninstall says the key is still active" says 'Deleted the saved key. It is still active'
+check "other key: uninstall leaves nothing of ours" nothing_left
+
+# a key from TENSORFACTORY_API_KEY set up and taken out in one go: no sign-in record, so uninstall says it still works
+cli_home
+tf opencode
+tf uninstall --yes
+check "env key: uninstall says the key is still active" says 'still active on TensorFactory: revoke it on the API keys page'
+check "env key: uninstall leaves nothing of ours" nothing_left
+
+# usage errors exit 2, other failures 1
+cli_home
+code_of() { set +e; sh "$SCRIPT" "$@" > "$HOME/out" 2>&1; echo $?; set -e; }
+check "usage: an unknown option exits 2" [ "$(code_of --nope)" = 2 ]
+check "usage: an unknown tool exits 2" [ "$(code_of no-such-tool)" = 2 ]
+check "usage: --model with no id exits 2" [ "$(code_of opencode --model)" = 2 ]
+check "usage: two commands exit 2" [ "$(code_of status doctor)" = 2 ]
+check "usage: a command with a tool name exits 2" [ "$(code_of status opencode)" = 2 ]
+check "usage: no arguments and no terminal exits 2" [ "$(code_of)" = 2 ]
+tf --help
+check "usage: --help lists the exit codes" says '^Exit status: 0 .* 1 .* 2 '
+check "failure: login with no terminal exits 1" [ "$(code_of login)" = 1 ]
+
 # still waiting, then approved
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY; TF_LOGIN_INTERVAL=1
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-pending.json" "$HOME/api/v1/cli/token"

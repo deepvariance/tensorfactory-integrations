@@ -123,7 +123,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(ok.returncode, 0)
         self.assertIn("tensorfactory status", ok.stdout)
         bad = subprocess.run([*cli, "no-such-tool"], check=False, capture_output=True, text=True, env=env)
-        self.assertEqual(bad.returncode, 1)
+        self.assertEqual(bad.returncode, 2)
         self.assertIn("no-such-tool", bad.stderr)
 
 
