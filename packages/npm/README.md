@@ -32,7 +32,12 @@ up first.
 |---|---|
 | Run it once | `npx tensorfactory` |
 | Keep it | `npm install -g tensorfactory` gives you `tensorfactory` and the short name `tf` |
-| Without Node | `curl -fsSL https://tensorfactory.ai/install.sh \| sh` |
+
+Without Node:
+
+```sh
+curl -fsSL https://tensorfactory.ai/install.sh | sh
+```
 
 Check it with `tf --version`.
 
@@ -42,7 +47,7 @@ Check it with `tf --version`.
 tf                      # asks which tools to set up
 tf opencode aider       # sets up the tools you name
 tf status               # shows where TensorFactory is set up
-tf doctor               # checks each setup with a test call and offers to repair it
+tf doctor               # checks every setup, makes one test call and offers to repair it
 tf uninstall            # puts every file back the way it was
 ```
 
@@ -67,7 +72,7 @@ tf sandbox rm sbx_...
 
 | Command | What it does |
 |---|---|
-| `create [--size s\|m\|l\|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | Starts a sandbox. `--tools trivy,gitleaks` installs security tools as it starts |
+| `create [--size <size>] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | Starts a sandbox. Sizes are `s`, `m`, `l` and `xl`. `--tools trivy,gitleaks` installs security tools as it starts |
 | `list`, `get <id>` | Your sandboxes, newest first, or one of them |
 | `exec <id> [--cwd <path>] [--timeout <s>] -- <command>` | Runs a command and exits with its exit code |
 | `run <id> <prompt>` | Asks OpenCode inside the sandbox |
