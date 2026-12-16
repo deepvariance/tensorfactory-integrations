@@ -1,23 +1,139 @@
 # tensorfactory
 
-Set up TensorFactory in your coding tools:
+TensorFactory's API from Python, and the `tf` command that sets up TensorFactory models in your coding tools.
+
+```sh
+pip install tensorfactory
+```
+
+It has no dependencies and needs Python 3.9 or later.
+
+## Call the API
+
+```python
+from tensorfactory import TensorFactory
+
+tf = TensorFactory()  # TENSORFACTORY_API_KEY, or the key `tf login` saved
+print(tf.ask("qwen/qwen4-35b-a3b", "Say hi in five words."))
+```
+
+| Call | What you get |
+|---|---|
+| `tf.ask(model, prompt)` | The reply's text |
+| `tf.chat(model, messages, **params)` | The full chat response |
+| `tf.stream(model, messages, **params)` | Each chunk of the reply as it arrives |
+| `tf.embed(model, texts)` | One vector per text, in order |
+| `tf.generate(model, path=..., **fields)` | An image or a music track, saved to `path` once it is made |
+| `tf.speech(model, text, path=...)` | Spoken audio, as bytes and saved to `path` |
+| `tf.transcribe(model, file)` | The text of an audio file |
+| `tf.video(model, path, **fields)` | A video clip, saved to `path` once it is made |
+| `tf.sandboxes` | Sandboxes: `create`, `list`, `get`, `exec`, `stop`, `resume`, `delete` |
+| `tf.models()`, `tf.limits()` | The models you can call, and your rate limits |
+| `tf.request(method, path, body)` | Any other route of the API |
+
+Model ids, voices, sizes and prices are in `tf.models()` and on the [models page](https://tensorfactory.ai/models).
+Fields are the API's own, so the [API docs](https://tensorfactory.ai/docs/) apply as written.
+
+The first call to a model that is not running waits while it starts, which can take minutes. The client waits up to 30
+minutes for an answer. `TensorFactory(timeout=60)` gives up sooner.
+
+### Stream a reply
+
+```python
+messages = [{"role": "user", "content": "List three bread names."}]
+for chunk in tf.stream("qwen/qwen4-35b-a3b", messages):
+    if chunk.get("choices"):
+        print(chunk["choices"][0]["delta"].get("content") or "", end="", flush=True)
+```
+
+A model that thinks first sends its thoughts in `delta["reasoning"]`.
+
+### Make an image
+
+```python
+from pathlib import Path
+
+tf.generate("qwen-image/text-to-image", prompt="A frosted glass serum bottle on a pale stone plinth", path="bottle.png")
+tf.generate("qwen-image/edit", prompt="Put the mug on a beige studio backdrop", image=Path("mug.jpg"), path="mug.png")
+```
+
+`generate` waits for the run and answers the generation, with its price in `price_usd`. When no GPU is free, a run
+waits for one for up to 20 minutes, then fails with `timed_out` and costs nothing. An image field (`image`,
+`image_2`, `image_3`, `mask`) takes a `Path` or `bytes` for a file on your computer. A string goes to the API as it
+is: an https link, a `data:` URL or an upload id. The link to a finished file works once and is deleted 10 minutes
+after the run, so pass `path` and the file is saved as soon as it is ready.
+
+### Speech, video and embeddings
+
+```python
+tf.speech("qwen/qwen3-tts-1.7b", "Your order has shipped.", voice="Serena", path="shipped.mp3")
+print(tf.transcribe("openai/whisper-large-v3-turbo", "call.mp3")["text"])
+tf.video("wan2.2/text-to-video", "waves.mp4", prompt="Waves rolling onto an empty beach at dawn")
+vectors = tf.embed("baai/bge-m3", ["first text", "second text"])
+```
+
+`wan2.2/image-to-video` takes the image to animate as `input_reference=Path("photo.jpg")`.
+
+### Errors
+
+Every failure raises `TensorFactoryError`. `status` is the HTTP status, or 0 when no answer came back or a job failed.
+`type` is the API's error code, such as `insufficient_credit`, and `retry_after_s` says how long to wait before trying
+again. The [error reference](https://tensorfactory.ai/docs/reference/errors/) lists every code.
+
+```python
+from tensorfactory import TensorFactoryError
+
+try:
+    tf.ask("qwen/qwen4-35b-a3b", "Hi")
+except TensorFactoryError as e:
+    print(e.status, e.type, e)
+```
+
+## Sandboxes
+
+A sandbox is an isolated microVM with its own kernel and OpenCode inside. It can reach TensorFactory's API and the
+hosts you allow, and it never holds your API key. You pay for the time it runs, and a stopped sandbox is not charged.
+
+```python
+box = tf.sandboxes.create(size="m", allow_hosts=["pypi.org"])
+result = tf.sandboxes.exec(box["id"], ["uname", "-a"])
+print(result["exit_code"], result["stdout"])
+tf.sandboxes.delete(box["id"])
+```
+
+`exec` takes a shell command line as a string, or a list of words that each reach the sandbox as one argument. Sizes,
+prices and limits are in the [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open
+to every account yet, and their sizes and prices may change.
+
+## Set up your coding tools
 
 ```sh
 uvx tensorfactory          # or: pipx run tensorfactory
 ```
 
-It runs the same setup as `install.sh` and takes the same commands (`status`, `doctor`, `uninstall`, tool names).
+It finds the coding tools on your computer, signs you in with your browser, and sets each one up with a TensorFactory
+model. Every file it changes is backed up first. After `pip install tensorfactory`, the same command is `tf` (or
+`tensorfactory`, if `tf` is taken on your computer):
 
-Call the API from Python:
-
-```python
-from tensorfactory import TensorFactory
-
-tf = TensorFactory()  # TENSORFACTORY_API_KEY, or the key the setup saved
-print(tf.ask("qwen/qwen4-35b-a3b", "Say hi in five words."))
+```sh
+tf                      # asks which tools to set up
+tf status               # shows where TensorFactory is set up
+tf doctor               # checks every setup, makes one test call and offers to repair it
+tf uninstall            # puts every file back the way it was
+tf sandbox create --size m --allow pypi.org
+tf sandbox exec sbx_... -- uname -a
 ```
 
-`tf.models()` lists the models, and `tf.chat(model, messages, **params)` returns the full response.
-Any OpenAI SDK works too, with `base_url="https://api.tensorfactory.ai/v1"`.
+These are the same commands as `npx tensorfactory`. The setup commands need macOS or Linux (on Windows, use WSL). The
+Python client and `tf sandbox` need only Python, and their tests run on Windows too.
 
-MIT licensed.
+`tf login` saves a key in `~/.config/tensorfactory/api_key`, readable only by you. In scripts and CI, set
+`TENSORFACTORY_API_KEY` instead. The OpenAI SDKs work as well, with `base_url="https://api.tensorfactory.ai/v1"`.
+
+## Links
+
+[Docs](https://tensorfactory.ai/docs/) ·
+[Changelog](https://github.com/deepvariance/tensorfactory-integrations/blob/main/packages/python/CHANGELOG.md) ·
+[Source](https://github.com/deepvariance/tensorfactory-integrations/tree/main/packages/python) ·
+[Report a bug](https://github.com/deepvariance/tensorfactory-integrations/issues) ·
+[Report a security issue](https://github.com/deepvariance/tensorfactory-integrations/blob/main/SECURITY.md) · MIT

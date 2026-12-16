@@ -1,81 +1,466 @@
-"""A small, dependency-free client for TensorFactory's OpenAI-compatible API."""
+"""A dependency-free client for the TensorFactory API (https://tensorfactory.ai/docs/).
+
+The key leaves this process only as the Authorization header of a request to the base URL: never in a URL, never in
+an error message (an error body that echoes it shows "[your key]"). The base URL must be https (plain http only to
+this machine), and redirects are refused, so the header cannot follow one to another host. Signed download links
+are fetched without the key. Nothing is retried: a create is not idempotent.
+"""
 
 from __future__ import annotations
 
+import base64
+import http
 import json
+import mimetypes
 import os
+import re
+import shutil
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+from ._version import __version__
 
 DEFAULT_BASE_URL = "https://api.tensorfactory.ai/v1"
-USER_AGENT = "tensorfactory-python/0.1.0"
+USER_AGENT = f"tensorfactory-python/{__version__}"
+KEY_RE = re.compile(r"[\x21-\x7e]+")
+# An id goes into the URL path: plain characters only, so `..` or `/` cannot reach another route.
+ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+IMAGES = ("image/jpeg", "image/png", "image/webp")
+VIDEOS = ("video/mp4", "video/quicktime")
+KIND_NAMES = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WebP", "video/mp4": "MP4", "video/quicktime": "MOV"}
+# Generation fields that take an image: a link, a data: URL or an upload id, or here also a Path or bytes.
+IMAGE_FIELDS = ("image", "image_2", "image_3", "image_4", "mask")
 
 
 class TensorFactoryError(Exception):
-    """An API error: `status` is the HTTP status (0 when the request never got an answer), `body` the parsed answer."""
+    """An API error.
 
-    def __init__(self, status: int, message: str, body: Any = None):
+    `status` is the HTTP status, 0 when there was none: no answer, a stream that broke or sent an error, or a job
+    that failed. `type`, `field` and `retry_after_s` come from the API's error (`type` is the failed job's error
+    type), `body` is the API's whole answer when it sent one.
+    """
+
+    def __init__(self, status: int, message: str, body: Any = None, *, type: str | None = None,
+                 field: str | None = None, retry_after_s: int | None = None):
         super().__init__(f"{status}: {message}" if status else message)
-        self.status, self.body = status, body
+        self.status, self.message, self.body = status, message, body
+        self.type, self.field, self.retry_after_s = type, field, retry_after_s
+        self._text: str | None = None  # the answer as it came, key hidden: the CLI's --json prints it
 
 
-def _saved_key() -> str | None:
-    """The key install.sh saved, in $XDG_CONFIG_HOME/tensorfactory/api_key (default ~/.config)."""
-    home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would follow a redirect with the Authorization header: answer the 3xx as it is instead."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def saved_key() -> str | None:
+    """The key the setup saved, in $XDG_CONFIG_HOME/tensorfactory/api_key (default ~/.config). Refused when that is
+    not a plain file (a link could point the client at someone else's file), as install.sh does."""
+    file = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "tensorfactory" / "api_key"
+    if os.path.lexists(file) and not (file.is_file() and not file.is_symlink()):
+        raise TensorFactoryError(0, f"{file} isn't a plain file, so it is not used")
     try:
-        return (home / "tensorfactory" / "api_key").read_text().strip() or None
+        return file.read_text().strip() or None
     except OSError:
         return None
+
+
+def _encrypted(u: urllib.parse.SplitResult) -> bool:
+    """https, or plain http to this machine only (for local testing)."""
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname in LOOPBACK)
+
+
+def check_base_url(raw: str) -> str:
+    """The base URL without its trailing slash, or TensorFactoryError when the key would travel unencrypted or with
+    extras (user, query, fragment). The message never repeats the address: it may hold a password."""
+    u = urllib.parse.urlsplit(raw)
+    if not _encrypted(u):
+        raise TensorFactoryError(0, "the API address must be https (http only for localhost)")
+    if not u.hostname or u.username or u.password or u.query or u.fragment:
+        raise TensorFactoryError(0, "the API address must be a plain address, with no user, query or fragment")
+    return raw.rstrip("/")
+
+
+def shell_quote(word: str) -> str:
+    """One word for a sandbox's sh: plain words stay as they are, anything else goes in single quotes."""
+    if re.fullmatch(r"[A-Za-z0-9_@%+=:,./-]+", word):
+        return word
+    return "'" + word.replace("'", "'\\''") + "'"
+
+
+def _seg(value: str, what: str) -> str:
+    if not isinstance(value, str) or not ID_RE.fullmatch(value):
+        raise ValueError(f"{value!r} is not a {what} id")
+    return value
+
+
+def _sniff(data: bytes) -> str | None:
+    """The type of an image or video file from its first bytes."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[4:8] == b"ftyp":
+        return "video/quicktime" if data[8:12] == b"qt  " else "video/mp4"
+    return None
+
+
+def _local(value: Any, field: str, kinds: tuple[str, ...]) -> tuple[str, bytes, str] | None:
+    """A local file (a Path, or bytes) as (file name, bytes, type), checked against `kinds`; None for anything else."""
+    if isinstance(value, os.PathLike):
+        path = Path(value)
+        name, data = path.name, path.read_bytes()
+    elif isinstance(value, (bytes, bytearray)):
+        name, data = field, bytes(value)
+    else:
+        return None
+    mime = _sniff(data)
+    if mime not in kinds:
+        raise ValueError(f"{field} must be a {', '.join(KIND_NAMES[k] for k in kinds)} file")
+    return name, data, mime
+
+
+def _data_url(value: Any, field: str) -> Any:
+    """A local image as a data: URL; a link, a data: URL or an upload id as it is."""
+    file = _local(value, field, IMAGES)
+    if file is None:
+        return value
+    return f"data:{file[2]};base64,{base64.b64encode(file[1]).decode()}"
+
+
+def _form(fields: dict[str, Any], files: dict[str, tuple[str, bytes, str]]) -> tuple[bytes, str]:
+    """A multipart/form-data body and its Content-Type."""
+    boundary = uuid.uuid4().hex
+
+    def q(s: str) -> str:
+        return s.replace('"', "%22").replace("\r", " ").replace("\n", " ")
+
+    def text(v: Any) -> str:
+        return ("true" if v else "false") if isinstance(v, bool) else str(v)
+
+    parts = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{q(k)}"\r\n\r\n{text(v)}\r\n'.encode()
+        for k, v in fields.items() if v is not None
+    ]
+    for k, (name, data, mime) in files.items():
+        head = f'--{boundary}\r\nContent-Disposition: form-data; name="{q(k)}"; filename="{q(name)}"\r\n'
+        parts.append(f"{head}Content-Type: {mime}\r\n\r\n".encode() + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def _origin(url: str) -> str:
+    u = urllib.parse.urlsplit(url)
+    return f"{u.scheme}://{u.netloc}"
+
+
+def _json(status: int, raw: bytes) -> Any:
+    if not raw.strip():
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise TensorFactoryError(status, f"unexpected reply (not JSON) with HTTP {status}") from None
 
 
 class TensorFactory:
     """Client for the API.
 
-    api_key: defaults to TENSORFACTORY_API_KEY, then the key install.sh saved.
+    api_key: defaults to TENSORFACTORY_API_KEY, then the key the setup (`tensorfactory login`) saved.
     base_url: defaults to TENSORFACTORY_BASE_URL, then https://api.tensorfactory.ai/v1.
+    timeout: seconds to wait for each answer to start or continue. While a model starts, the API holds a call open
+        without a byte for up to about 30 minutes (a cold transcription took 188 s on 2026-12-16), so the default
+        waits that long. Lower it to fail fast.
     """
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = 120):
-        self.api_key = api_key or os.environ.get("TENSORFACTORY_API_KEY") or _saved_key()
-        if not self.api_key:
+    def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = 1800):
+        key = (api_key or os.environ.get("TENSORFACTORY_API_KEY") or saved_key() or "").strip()
+        if not key:
             raise TensorFactoryError(0, "no API key: set TENSORFACTORY_API_KEY or run `tensorfactory login`")
-        self.base_url = (base_url or os.environ.get("TENSORFACTORY_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+        if not KEY_RE.fullmatch(key):
+            raise TensorFactoryError(0, "the API key has characters a key cannot have")
+        self.api_key = key
+        self.base_url = check_base_url(base_url or os.environ.get("TENSORFACTORY_BASE_URL") or DEFAULT_BASE_URL)
         self.timeout = timeout
+        self.sandboxes = Sandboxes(self)
 
-    def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base_url + path, data=data, method=method, headers={
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
-        })
+    # ---- HTTP ----
+
+    def _open(self, method: str, target: str, body: Any = None, *, headers: dict[str, str] | None = None,
+              timeout: float | None = None):
+        """Sends one request and answers the open response when it is a 2xx; raises TensorFactoryError otherwise.
+
+        `target` is a path under the base URL, sent with the key, or a signed link (https, or http to this machine),
+        sent without it.
+        """
+        h = {"User-Agent": USER_AGENT}
+        if target.startswith("/"):
+            url = self.base_url + target
+            h["Authorization"] = f"Bearer {self.api_key}"
+        else:
+            u = urllib.parse.urlsplit(target)
+            if not _encrypted(u) or u.username or u.password:
+                raise TensorFactoryError(0, f"refused a link that is not https: {_origin(target)}")
+            url = target
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        h.update(headers or {})
+        req = urllib.request.Request(url, data=body, method=method, headers=h)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                return json.loads(r.read() or b"null")
+            return _opener.open(req, timeout=timeout or self.timeout)
         except urllib.error.HTTPError as e:
-            raw = e.read()
             try:
-                parsed = json.loads(raw)
-            except ValueError:
-                parsed = raw.decode(errors="replace")
-            err = parsed.get("error") if isinstance(parsed, dict) else None
-            msg = (err.get("message") if isinstance(err, dict) else err) or e.reason
-            raise TensorFactoryError(e.code, str(msg), parsed) from None
+                raw = e.read()
+            except OSError:
+                raw = b""
+            e.close()
+            raise self._error(e.code, raw) from None
         except urllib.error.URLError as e:
-            raise TensorFactoryError(0, f"couldn't reach {self.base_url}: {e.reason}") from None
-        except (OSError, ValueError) as e:  # timeouts, dropped connections, a body that isn't JSON
-            raise TensorFactoryError(0, f"no usable answer from {self.base_url}: {e}") from None
+            raise TensorFactoryError(0, f"couldn't reach {_origin(url)}: {e.reason}") from None
+        except (OSError, ValueError) as e:  # timeouts, dropped connections
+            raise TensorFactoryError(0, f"no answer from {_origin(url)}: {e}") from None
+
+    def _call(self, method: str, target: str, body: Any = None, *, headers: dict[str, str] | None = None,
+              timeout: float | None = None) -> tuple[int, bytes]:
+        """One request, read whole: (status, body) for a 2xx answer."""
+        r = self._open(method, target, body, headers=headers, timeout=timeout)
+        try:
+            with r:
+                return r.status, r.read()
+        except (OSError, ValueError) as e:
+            raise TensorFactoryError(0, f"the answer from {_origin(r.geturl())} broke off: {e}") from None
+
+    def _save(self, target: str, path: str | os.PathLike) -> Path:
+        """Downloads to `path` through a file beside it, so a download cut short leaves no half file at `path`."""
+        dest = Path(path)
+        part = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.part")
+        try:
+            with open(part, "xb") as f:
+                with self._open("GET", target) as r:
+                    shutil.copyfileobj(r, f)
+            os.replace(part, dest)
+        except BaseException as e:
+            part.unlink(missing_ok=True)
+            if isinstance(e, (OSError, ValueError)):
+                raise TensorFactoryError(0, f"couldn't save {dest}: {e}") from None
+            raise
+        return dest
+
+    def _error(self, status: int, raw: bytes) -> TensorFactoryError:
+        # A proxy that rejects a request may echo its Authorization header: an error never shows the key.
+        text = raw.decode(errors="replace").replace(self.api_key, "[your key]")
+        try:
+            body: Any = json.loads(text)
+        except ValueError:
+            body = text or None
+        err = body.get("error") if isinstance(body, dict) else None
+        info = err if isinstance(err, dict) else {}
+        msg = info.get("message") or (err if isinstance(err, str) else None)
+        if not msg and 300 <= status < 400:
+            msg = "the answer was a redirect, which is not followed so your key stays with the API"
+        elif not msg:
+            try:
+                msg = http.HTTPStatus(status).phrase
+            except ValueError:
+                msg = "no reason given"
+        e = TensorFactoryError(status, str(msg), body, type=info.get("type"), field=info.get("field"),
+                               retry_after_s=info.get("retry_after_s"))
+        e._text = text
+        return e
+
+    def request(self, method: str, path: str, body: Any = None, *, headers: dict[str, str] | None = None,
+                timeout: float | None = None) -> Any:
+        """Any route, as a path under the base URL (`/limits`, `/generations/<id>/cancel`): answers the JSON reply,
+        None when it is empty. A dict or list `body` is sent as JSON, bytes as they are."""
+        if not path.startswith("/"):
+            raise ValueError("path must start with /, under the base URL")
+        return _json(*self._call(method, path, body, headers=headers, timeout=timeout))
+
+    def download(self, url: str, path: str | os.PathLike) -> Path:
+        """Saves a signed link from a result (a generation's `result.outputs[i].url`) to `path`. The link works
+        once: the file is deleted after its first download."""
+        return self._save(url, path)
+
+    # ---- Models and chat ----
 
     def models(self) -> list[dict[str, Any]]:
-        """The models you can call, as GET /models lists them."""
-        return self._request("GET", "/models")["data"]
+        """The models you can call, as GET /models lists them in OpenAI's shape."""
+        return self.request("GET", "/models")["data"]
 
     def chat(self, model: str, messages: list[dict[str, Any]], **params: Any) -> dict[str, Any]:
         """POST /chat/completions; extra keyword arguments (max_tokens, temperature, tools...) go into the body."""
-        return self._request("POST", "/chat/completions", {"model": model, "messages": messages, **params})
+        return self.request("POST", "/chat/completions", {"model": model, "messages": messages, **params})
 
     def ask(self, model: str, prompt: str, **params: Any) -> str:
         """One user message in, the reply's text out."""
         return self.chat(model, [{"role": "user", "content": prompt}], **params)["choices"][0]["message"]["content"]
+
+    def stream(self, model: str, messages: list[dict[str, Any]], **params: Any) -> Iterator[dict[str, Any]]:
+        """POST /chat/completions with `stream: true`: yields each chunk as it arrives. The text is in
+        `chunk["choices"][0]["delta"].get("content")`; a thinking model's thoughts are in `delta.reasoning`.
+        An error sent in the stream raises TensorFactoryError."""
+        body = {"model": model, "messages": messages, **params, "stream": True}
+        r = self._open("POST", "/chat/completions", body)
+        with r:
+            try:
+                for line in r:
+                    line = line.strip()
+                    if not line.startswith(b"data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == b"[DONE]":
+                        return
+                    chunk = json.loads(data)
+                    if isinstance(chunk, dict) and "error" in chunk and "choices" not in chunk:
+                        raise self._error(0, data)
+                    yield chunk
+            except (OSError, ValueError) as e:
+                raise TensorFactoryError(0, f"the stream broke off: {e}") from None
+
+    # ---- Embeddings, images, audio, video ----
+
+    def embed(self, model: str, input: str | list[str], **params: Any) -> list[Any]:
+        """POST /embeddings: one vector per input string, in input order (a single string gives a list of one)."""
+        r = self.request("POST", "/embeddings", {"model": model, "input": input, **params})
+        return [d["embedding"] for d in sorted(r["data"], key=lambda d: d["index"])]
+
+    def generate(self, model: str, *, path: str | os.PathLike | None = None, **fields: Any) -> dict[str, Any]:
+        """Makes an image (or a music track) and waits for it: POST /generations, then GET /generations/{id} until
+        the run is over. Answers the finished generation; with `path`, also saves its first file there.
+
+        Fields are the API's (prompt, aspect_ratio, resolution, seed, mode, output_format, ...). The image fields
+        (`image`, `image_2`, `image_3`, `image_4`, `mask`) take a link, a data: URL or an upload id, or a local
+        file as a `pathlib.Path` or bytes. A failed or cancelled run raises TensorFactoryError, with the run's
+        error type in `type` and the generation in `body`. Download the files within 10 minutes; each link works
+        once.
+        """
+        body = {"model": model, **{k: _data_url(v, k) if k in IMAGE_FIELDS else v for k, v in fields.items()}}
+        # The same key on a retry would answer the first run: each call is a new image, so a new key.
+        gen = self.request("POST", "/generations", body, headers={"Idempotency-Key": str(uuid.uuid4())})
+        while gen["status"] in ("queued", "running"):
+            gen = self.request("GET", f"/generations/{_seg(gen['id'], 'generation')}?wait=10")
+        if gen["status"] != "done":
+            err = gen.get("error") or {}
+            why = err.get("message") or err.get("type") or "no reason given"
+            raise TensorFactoryError(0, f"the generation {gen['status']}: {why}", gen, type=err.get("type"))
+        if path is not None:
+            result = gen.get("result") or {}
+            outputs = result.get("outputs") or []
+            url = (outputs[0].get("url") if outputs else None) or result.get("image_url")
+            if not url:
+                raise TensorFactoryError(0, "the generation has no file left to download", gen)
+            self._save(url, path)
+        return gen
+
+    def speech(self, model: str, input: str, *, path: str | os.PathLike | None = None, **params: Any) -> bytes:
+        """POST /audio/speech: the spoken text as audio bytes (mp3 or wav, the model's format); with `path`, also
+        saved there. `voice` and `response_format` come from the model's entry in GET /models."""
+        audio = self._call("POST", "/audio/speech", {"model": model, "input": input, **params})[1]
+        if path is not None:
+            Path(path).write_bytes(audio)
+        return audio
+
+    def transcribe(self, model: str, file: str | os.PathLike | bytes, **params: Any) -> dict[str, Any]:
+        """POST /audio/transcriptions: `file` is a path to an audio file, or its bytes. Answers `{"text": ...}`
+        (with `segments` and more for response_format="verbose_json")."""
+        if isinstance(file, (bytes, bytearray)):
+            name, data = "audio", bytes(file)
+        else:
+            name, data = Path(file).name, Path(file).read_bytes()
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        body, ctype = _form({"model": model, **params}, {"file": (name, data, mime)})
+        return self.request("POST", "/audio/transcriptions", body, headers={"Content-Type": ctype})
+
+    def video(self, model: str, path: str | os.PathLike, **fields: Any) -> dict[str, Any]:
+        """Makes a video clip, waits for it and saves it to `path` (an mp4): POST /videos, GET /videos/{id} until
+        it is over, then GET /videos/{id}/content once. Answers the finished job.
+
+        Fields are the API's (prompt, size, seconds, seed). `input_reference` (the image to animate) and
+        `input_video` (partner upscalers) take a data: URL, or a local file as a `pathlib.Path` or bytes. A failed
+        job raises TensorFactoryError with its error code in `type`.
+        """
+        files = {}
+        for k in ("input_reference", "input_video"):
+            file = _local(fields.get(k), k, VIDEOS if k == "input_video" else IMAGES)
+            if file is not None:
+                files[k] = file
+                del fields[k]
+        if files:  # a file goes in a form, as the API asks
+            body, ctype = _form({"model": model, **fields}, files)
+            job = self.request("POST", "/videos", body, headers={"Content-Type": ctype})
+        else:
+            job = self.request("POST", "/videos", {"model": model, **fields})
+        vid = _seg(job["id"], "video")
+        while job["status"] in ("queued", "in_progress"):
+            job = self.request("GET", f"/videos/{vid}?wait=60")
+        if job["status"] != "completed":
+            err = job.get("error") or {}
+            why = err.get("message") or err.get("code") or "no reason given"
+            raise TensorFactoryError(0, f"the video {job['status']}: {why}", job, type=err.get("code"))
+        self._save(f"/videos/{vid}/content", path)
+        return job
+
+    def limits(self) -> dict[str, Any]:
+        """GET /limits: your tier, its limits, your use of them and what the next tier needs."""
+        return self.request("GET", "/limits")
+
+
+class Sandboxes:
+    """Sandboxes: isolated microVMs with OpenCode inside, reachable as `TensorFactory().sandboxes`."""
+
+    def __init__(self, client: TensorFactory):
+        self._c = client
+
+    def create(self, **fields: Any) -> dict[str, Any]:
+        """POST /sandboxes, answered once it runs (normally a second or two). Fields are the API's: size (s, m, l,
+        xl), model, name, allow_hosts, idle_timeout_s, tools."""
+        return self._c.request("POST", "/sandboxes", fields, timeout=120)
+
+    def list(self) -> list[dict[str, Any]]:
+        """Your sandboxes, newest first."""
+        return self._c.request("GET", "/sandboxes")["sandboxes"]
+
+    def get(self, id: str) -> dict[str, Any]:
+        return self._c.request("GET", f"/sandboxes/{_seg(id, 'sandbox')}")
+
+    def exec(self, id: str, command: str | list[str], *, cwd: str | None = None,
+             timeout_s: int | None = None) -> dict[str, Any]:
+        """Runs a command: answers {exit_code, stdout, stderr, duration_ms, truncated}. A string is a shell command
+        line. A list is quoted word by word, so each item reaches the sandbox as one argument."""
+        line = command if isinstance(command, str) else " ".join(shell_quote(w) for w in command)
+        body: dict[str, Any] = {"command": line}
+        if cwd is not None:
+            body["cwd"] = cwd
+        if timeout_s is not None:
+            body["timeout_s"] = timeout_s
+        # The API stops the command at timeout_s (default 120): wait a minute past that for the answer.
+        return self._c.request("POST", f"/sandboxes/{_seg(id, 'sandbox')}/exec", body,
+                               timeout=(timeout_s or 120) + 60)
+
+    def install_tools(self, id: str, tools: list[str]) -> dict[str, Any]:
+        """POST /sandboxes/{id}/tools: installs catalogue tools (trivy, gitleaks, ...) on a running sandbox. An older
+        sandbox answers 409: pass `tools` to create instead."""
+        return self._c.request("POST", f"/sandboxes/{_seg(id, 'sandbox')}/tools", {"tools": tools}, timeout=600)
+
+    def stop(self, id: str) -> dict[str, Any]:
+        """Stops it. A stopped sandbox is not charged."""
+        return self._c.request("POST", f"/sandboxes/{_seg(id, 'sandbox')}/stop", timeout=120)
+
+    def resume(self, id: str) -> dict[str, Any]:
+        return self._c.request("POST", f"/sandboxes/{_seg(id, 'sandbox')}/resume", timeout=120)
+
+    def delete(self, id: str) -> dict[str, Any]:
+        return self._c.request("DELETE", f"/sandboxes/{_seg(id, 'sandbox')}", timeout=120)

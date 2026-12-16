@@ -53,8 +53,8 @@ jobs:
 
   cli-packages:
     # npx tensorfactory and uvx tensorfactory: unit tests, then build both and run each built package. Publishes nothing.
-    # Linux: every Node the npm package's `engines` allows. Windows: the npm package's tests only, on Node 22 (its
-    # `node --test` expands the test glob itself, cmd.exe does not). The installer and the Python package are POSIX-only.
+    # Linux: every Node the npm package's `engines` allows. Windows: both packages' tests, on Node 22 (its
+    # `node --test` expands the test glob itself, cmd.exe does not); the tests that run install.sh skip there.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -73,9 +73,7 @@ jobs:
         working-directory: packages/npm
         run: npm test
       - uses: astral-sh/setup-uv@v10.4.2
-        if: runner.os != 'Windows'
       - name: Python package tests
-        if: runner.os != 'Windows'
         working-directory: packages/python
         run: uv run --no-project --python 3.9 python -m unittest discover -s tests
       - name: Build both and run them as a user would
@@ -87,7 +85,10 @@ jobs:
           tgz="$PWD/packages/npm/dist/tensorfactory-$npm_version.tgz"
           HOME=$(mktemp -d)
           export HOME
-          uvx --from "packages/python/dist/tensorfactory-$py_version-py3-none-any.whl" tensorfactory status | grep -q 'Set it up with: tensorfactory'
+          whl="$PWD/packages/python/dist/tensorfactory-$py_version-py3-none-any.whl"
+          uvx --from "$whl" tensorfactory status | grep -q 'Set it up with: tensorfactory'
+          uvx --from "$whl" tf sandbox --help | grep -q 'Usage: tf sandbox'
+          uvx --from "$whl" tensorfactory --version | grep -qx "tensorfactory $py_version"
           npm exec -y --package="$tgz" -- tensorfactory status | grep -q 'Set it up with: npx tensorfactory'
           npm exec -y --package="$tgz" -- tf sandbox --help | grep -q 'Usage: tf sandbox'
           npm exec -y --package="$tgz" -- tensorfactory --version | grep -qx "tensorfactory $npm_version"

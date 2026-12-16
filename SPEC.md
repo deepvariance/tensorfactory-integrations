@@ -39,6 +39,7 @@ Last updated: **2026-12-07**.
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.0**, 0.3.2 on this branch. The old `@deepvariance/vscode` is at **0.1.8** |
 | Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.2**, 0.2.3 on this branch (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.1.0**, 0.2.0 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -185,7 +186,9 @@ is a client-side choice carried over from the old gateway, not a TensorFactory l
 isolated microVMs with their own kernel and OpenCode inside, whose outbound traffic is blocked except
 TensorFactory's API and the hosts the user allows. It makes API calls only. The code is
 `packages/npm/lib/sandbox.js` (Node built-ins only), the tests `packages/npm/test/sandbox.test.js`. The
-curl and Python doors have no `sandbox` command.
+Python package has the same commands with the same output and exit codes (`packages/python/src/tensorfactory/sandbox.py`,
+standard library only, tests `packages/python/tests/test_cli.py`): a change to one is made in both. The curl door has no
+`sandbox` command.
 
 **API contract.** All routes need `Authorization: Bearer tf_...`. Errors use the API's standard body
 `{error: {type, message, field, retry_after_s}}`. While the feature is closed for the caller, every route
@@ -223,7 +226,9 @@ nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 
 `tf --version` (or `-V`) prints `tensorfactory <version>` from `packages/npm/package.json` and makes no request. It is
 answered in `packages/npm/bin/tensorfactory.js`, before the installer, so it works on Windows. `tf --help` prints the
-installer's usage, then the two lines that name `sandbox --help` and `--version`.
+installer's usage, then the two lines that name `sandbox --help` and `--version`. The Python package does the same in
+`packages/python/src/tensorfactory/cli.py`, its version from `src/tensorfactory/_version.py` (CI checks it equals
+`pyproject.toml`'s).
 
 The wordmark (`install.sh` `banner`: `assets/banner.png` in half blocks, its trail in the brand purple) is drawn in two
 places only (the owner, 2026-12-16): above `--help`, and at the top of the guided setup when nothing is set up yet or
@@ -262,6 +267,47 @@ not idempotent.
   cannot drive the terminal. `exec` output is passed through as it came: it is the user's own program.
 
 Not in this version: interactive shells and file copy.
+
+### 4.7 The Python client
+
+PyPI `tensorfactory` is also a client for the API: `from tensorfactory import TensorFactory`
+(`packages/python/src/tensorfactory/client.py`, standard library only: no runtime dependency). Its calls follow the
+API's OpenAPI file (`docs-site/openapi.yaml` in the tensorfactory repo) and send its field names unchanged.
+
+| Call | Request |
+|---|---|
+| `models()`, `limits()` | `GET /models` (its `data`), `GET /limits` |
+| `chat(model, messages, **params)`, `ask(...)` | `POST /chat/completions`; `ask` answers `choices[0].message.content` |
+| `stream(model, messages, **params)` | the same with `stream: true`: yields each `data:` chunk until `[DONE]`; a chunk with `error` and no `choices` raises |
+| `embed(model, input, **params)` | `POST /embeddings`, the vectors in `index` order |
+| `generate(model, path=None, **fields)` | `POST /generations` with a new `Idempotency-Key` (a UUID), then `GET /generations/{id}?wait=10` until `done`, `failed` or `cancelled`; saves the first output to `path` |
+| `speech(model, input, path=None, **params)` | `POST /audio/speech`, the audio bytes |
+| `transcribe(model, file, **params)` | `POST /audio/transcriptions` as multipart/form-data |
+| `video(model, path, **fields)` | `POST /videos` (multipart when `input_reference` or `input_video` is a local file, else JSON), `GET /videos/{id}?wait=60` until `completed` or `failed`, then `GET /videos/{id}/content` to `path` |
+| `sandboxes.create/list/get/exec/install_tools/stop/resume/delete` | the routes in §4.6, plus `POST /sandboxes/{id}/tools` |
+| `request(method, path, body)` | any route under the base URL |
+
+Local files: a `pathlib.Path` or `bytes` in an image field of `generate` (`image`, `image_2`, `image_3`, `image_4`,
+`mask`) becomes a `data:` URL, its type read from its first bytes (JPEG, PNG or WebP, else `ValueError`). A string is
+sent unchanged (a link, a `data:` URL or an upload id). No upload flow: an edit's images total at most 7 MiB, which fits
+the 10 MiB body as base64.
+
+Errors: every failure raises `TensorFactoryError(status, message, body)` with `type`, `field` and `retry_after_s` from
+the API's error body. `status` is 0 when no HTTP error came back: no answer, a broken stream, or a job that ended
+`failed` or `cancelled` (then `type` is the job's error type and `body` the job). Nothing is retried; `generate` mints
+a new key per call, so a retry is a new image.
+
+Timeout: the default is 1800 s per read. A non-streaming chat or speech call that finds no box waits silently for one,
+up to the model's `wait_s` (900 s unless its model file says more, tensorfactory `worker/serverless-models.js`
+`CALL_WAIT_S`), then runs up to 600 s, so a shorter read timeout fails cold calls the API would answer: a cold
+transcription took 188 s on 2026-12-16, past 0.1.0's 120 s.
+
+The security rules of §4.6 hold here too: the key comes from the `api_key` argument, `TENSORFACTORY_API_KEY`, or the
+key file (refused when not a plain file); it must be printable ASCII; the base URL must be https (http only to
+loopback) with no user, query or fragment, and its errors never repeat it; redirects are refused (urllib would forward
+`Authorization`); an error body has the key replaced by `[your key]`. Signed file links (`result.outputs[].url`) are
+fetched without the key, and only over https (or http to loopback). A download goes to a `.part` file beside `path`
+first, so a broken one leaves nothing at `path`.
 
 ---
 
@@ -566,7 +612,8 @@ after the bootstrap in §7.3.
 | `publish-pypi` | PyPI `tensorfactory` (`packages/python`: `uvx tensorfactory`) | `https://pypi.org/pypi/tensorfactory/<version>/json` is a 404 for `pyproject.toml`'s version | `TF_PYPI_TRUSTED_PUBLISHING`, in the GitHub environment `pypi` | nothing more |
 
 Both wait for `cli-packages`: the npm package's tests on Linux (Node 18, 20, 22) and Windows (Node 22), the Python
-package's tests, then `scripts/build-packages.sh` builds both and CI runs each as a user would. `publish-pypi` builds
+package's tests on Python 3.9 (Linux and Windows; the tests that run `install.sh` skip on Windows), then
+`scripts/build-packages.sh` builds both and CI runs each as a user would. `publish-pypi` builds
 with the same script (`scripts/build-packages.sh python` copies `install.sh` in, then makes the sdist and the wheel)
 and uploads with `pypa/gh-action-pypi-publish`. Both packages ship their source (`bin/`, `lib/`, `install.sh`, the
 Python modules): §7.1 covers the root package only. CI is read-only by default. Only `publish-cli` and the installer's

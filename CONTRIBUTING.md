@@ -17,6 +17,7 @@ sh scripts/check.sh                 # every config parses and every guide has a 
 npm test                            # the setup CLI's tests (npx @tensorfactory/vscode)
 (cd extension && npm test)          # the VS Code extension's tests, for changes under extension/
 (cd packages/npm && npm test)       # the npm CLI's tests (npx tensorfactory, tf)
+(cd packages/python && uv run --no-project --python 3.9 python -m unittest discover -s tests)   # the PyPI package's tests
 sh test/install/run.sh              # install.sh's tests
 shellcheck -x -s sh install.sh scripts/*.sh test/install/*.sh
 ```

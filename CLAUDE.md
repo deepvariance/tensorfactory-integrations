@@ -24,6 +24,7 @@ Branch prefixes: `fix/`, `feature/`, `change/`.
 npm test                            # CLI
 cd extension && npm test            # provider
 cd packages/npm && npm test         # npm CLI and sandbox commands
+cd packages/python && uv run --no-project --python 3.9 python -m unittest discover -s tests   # PyPI client and CLI
 sh test/install/run.sh              # install.sh
 shellcheck -x -s sh install.sh scripts/*.sh test/install/*.sh
 ```
