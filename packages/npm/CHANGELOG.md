@@ -2,7 +2,9 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
-## 0.2.1 (unreleased)
+## 0.2.1 (2026-12-15)
+
+First release on npm.
 
 - The README and the package page link to docs pages that exist, and the CI badge shows again.
 - Hints name the command you ran: `tf`, `tensorfactory` or `npx tensorfactory`.
@@ -17,7 +19,7 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
 
 ## 0.2.0 (2026-12-15)
 
-First public release.
+Prepared but never published to npm. Its changes ship in 0.2.1.
 
 - `npx tensorfactory` runs `install.sh`, which sets up TensorFactory models in your coding tools.
 - `tf sandbox` starts and drives sandboxes: `create`, `list`, `get`, `exec`, `run`, `stop`, `resume` and `rm`.
