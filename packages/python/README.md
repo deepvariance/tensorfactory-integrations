@@ -20,4 +20,4 @@ print(tf.ask("qwen/qwen4-35b-a3b", "Say hi in five words."))
 `tf.models()` lists the models, and `tf.chat(model, messages, **params)` returns the full response.
 Any OpenAI SDK works too, with `base_url="https://api.tensorfactory.ai/v1"`.
 
-Beta: models and availability may change, and it is not for production use. MIT licensed.
+MIT licensed.

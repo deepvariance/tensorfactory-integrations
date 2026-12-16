@@ -13,10 +13,7 @@ endpoint. This repo connects that endpoint to the tools you already use.</p>
 <p align="center">
   <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
 </p>
-
-> **Beta.** Models and availability may change. Not for production use.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/demo.gif" alt="The setup command finds the coding tools on a computer, signs in, sets each one up, then shows their status" width="820">
