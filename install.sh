@@ -30,12 +30,13 @@ COLOR=''
 if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && [ -t 1 ]; then COLOR=1; fi
 paint() { if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
 # The wordmark of assets/banner.png in half blocks, for --help and a first guided setup. Drawn only on a terminal at
-# least as wide as it, in a UTF-8 locale (the blocks), never with TERM=dumb. False when nothing was drawn.
+# least as wide as it, in a UTF-8 locale (the blocks), never with TERM=dumb. The width is the terminal's own (stty on
+# /dev/tty: inside $(...) stdout is a pipe); a width it can't read draws nothing. False when nothing was drawn.
 banner() {
   [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] || return 1
   case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;; *) return 1 ;; esac
-  bw=$(tput cols 2>/dev/null) || bw=80
-  case $bw in ''|*[!0-9]*) bw=80 ;; esac
+  bw=$( (stty size < /dev/tty) 2>/dev/null | cut -d' ' -f2)
+  case $bw in ''|*[!0-9]*) return 1 ;; esac
   [ "$bw" -ge 64 ] || return 1
   say "█        $(paint '38;5;141' '·  · ·· ·∙·∙∙:∙:::∙:') █▀▀           █"
   say '█▀▀  █▀▀█ █▀▀█ █▀▀▀ █▀▀█ █▀▀▀ █▄  ▀▀▀█ █▀▀▀ █▀▀  █▀▀█ █▀▀▀ █  █'
