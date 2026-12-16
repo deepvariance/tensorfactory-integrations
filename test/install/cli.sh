@@ -335,4 +335,51 @@ check "doctor --yes: says so" says 'set up again'
 tf uninstall --yes
 check "doctor: uninstall afterwards leaves nothing" nothing_left
 
+# the wordmark: on --help and a first guided setup, on a terminal only. on_pty runs the script with its output on a real
+# terminal (80 columns, a UTF-8 locale, colour allowed whatever the caller's NO_COLOR and COLUMNS say); the screen is
+# in $HOME/tty-out. PTY_ENV: more settings for that run
+ART='▀▀▀  ▀▀▀▀ ▀  ▀'
+PTY_ENV=''
+# shellcheck disable=SC2086  # PTY_ENV is a list of VAR=value words
+on_pty() {
+  ( unset NO_COLOR COLUMNS
+    "$PY" "$ROOT/test/install/pty_run.py" "$HOME/keys" "$HOME/tty-out" -- \
+      env TERM=xterm LC_ALL=C.UTF-8 TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty $PTY_ENV sh "$SCRIPT" "$@" ) || :
+}
+seen() { grep -q "$1" "$HOME/tty-out"; }
+cli_home; keys ''
+on_pty --help
+check "wordmark: --help on a terminal draws it" seen "$ART"
+check "wordmark: the usage follows it" seen 'Set up TensorFactory in your coding tools'
+check "wordmark: its trail is coloured" seen '38;5;141m'
+PTY_ENV='NO_COLOR=1'; on_pty --help
+check "wordmark: NO_COLOR draws it without colour" seen "$ART"
+check "wordmark: NO_COLOR sends no colour code" not_in '38;5;141m' "$HOME/tty-out"
+tf --help
+check "wordmark: not in --help sent to a file" not_in '▀' "$HOME/out"
+PTY_ENV='COLUMNS=60'; on_pty --help
+check "wordmark: not on a terminal narrower than it" not_in '▀' "$HOME/tty-out"
+check "wordmark: a narrow terminal still gets the usage" seen 'Set up TensorFactory in your coding tools'
+PTY_ENV='LC_ALL=C'; on_pty --help
+check "wordmark: not outside a UTF-8 locale" not_in '▀' "$HOME/tty-out"
+PTY_ENV='TERM=dumb'; on_pty --help
+check "wordmark: not on a dumb terminal" not_in '▀' "$HOME/tty-out"
+PTY_ENV=''; on_pty status
+check "wordmark: not on status" not_in '▀' "$HOME/tty-out"
+# the guided setup: the installer script draws it each time; a wrapper (TF_CMD) only before anything is set up
+cli_home; fake_tool opencode; keys 'q'
+on_pty
+check "wordmark: the installer's guided setup draws it" seen "$ART"
+check "wordmark: no second title under it" not_in 'TensorFactory setup' "$HOME/tty-out"
+check "wordmark: quitting says Stopped" seen 'Stopped\.'
+PTY_ENV='TF_CMD=tf'; on_pty
+check "wordmark: a first setup through tf draws it" seen "$ART"
+tf opencode
+on_pty
+check "wordmark: a later setup through tf has the plain title" seen 'TensorFactory setup'
+check "wordmark: a later setup through tf does not draw it" not_in '▀' "$HOME/tty-out"
+PTY_ENV=''; on_pty
+check "wordmark: the installer script still draws it later" seen "$ART"
+tf uninstall --yes
+
 done_tests

@@ -38,7 +38,7 @@ Last updated: **2026-12-07**.
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.0**, 0.3.2 on this branch. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.2** (0.2.0 was never published) |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.2**, 0.2.3 on this branch (0.2.0 was never published) |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -224,6 +224,12 @@ nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 `tf --version` (or `-V`) prints `tensorfactory <version>` from `packages/npm/package.json` and makes no request. It is
 answered in `packages/npm/bin/tensorfactory.js`, before the installer, so it works on Windows. `tf --help` prints the
 installer's usage, then the two lines that name `sandbox --help` and `--version`.
+
+The wordmark (`install.sh` `banner`: `assets/banner.png` in half blocks, its trail in the brand purple) is drawn in two
+places only (the owner, 2026-12-16): above `--help`, and at the top of the guided setup when nothing is set up yet or
+when the script runs by itself (`curl | sh`). It needs a terminal on stdout at least 64 columns wide, a UTF-8 locale
+and a `TERM` other than `dumb`. No other command draws it. Messages stay short: no line promises what the next
+question already shows.
 
 An API error prints `error.message` on stderr and exits 1. With `--json` it prints once on stdout instead: the API's
 JSON answer (key hidden), or `{"error":{"type":"cli","message":...}}` for the CLI's own errors. A 2xx reply that is
