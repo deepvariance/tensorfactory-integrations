@@ -338,7 +338,7 @@ check "doctor: uninstall afterwards leaves nothing" nothing_left
 # the wordmark: on --help and a first guided setup, on a terminal only. on_pty runs the script with its output on a real
 # terminal (PTY_COLS columns, a UTF-8 locale, colour allowed whatever the caller's NO_COLOR says); the screen is in
 # $HOME/tty-out and the script's exit status in PTY_RC. PTY_ENV: more settings for that run
-ART='▀▀▀  ▀▀▀▀ ▀  ▀'
+ART='▀▀▀ ▀▀▀▀ ▀  ▀'
 PTY_ENV='' PTY_COLS=80 PTY_RC=0
 # shellcheck disable=SC2086  # PTY_ENV is a list of VAR=value words
 on_pty() {
@@ -362,8 +362,8 @@ check "wordmark: not in --help sent to a file" not_in '▀' "$HOME/out"
 PTY_COLS=60; on_pty --help; PTY_COLS=80
 check "wordmark: not on a terminal narrower than it" not_in '▀' "$HOME/tty-out"
 check "wordmark: a narrow terminal still gets the usage" seen 'Set up TensorFactory in your coding tools'
-PTY_COLS=64; on_pty --help; PTY_COLS=80
-check "wordmark: drawn at 64 columns, its least width" seen "$ART"
+PTY_COLS=61; on_pty --help; PTY_COLS=80
+check "wordmark: drawn at 61 columns, its least width" seen "$ART"
 PTY_ENV='LC_ALL=C'; on_pty --help
 check "wordmark: not outside a UTF-8 locale" not_in '▀' "$HOME/tty-out"
 PTY_ENV='TERM=dumb'; on_pty --help

@@ -2,6 +2,10 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.2.4 (2026-12-16)
+
+- The wordmark is one line tall with its smoke between the f and the t. It draws from 61 columns.
+
 ## 0.2.3 (2026-12-16)
 
 - `tf --help` and a first guided setup draw the TensorFactory wordmark. It shows on a terminal at least 64 columns wide in a UTF-8 locale, and never in output sent to a file or a pipe.
