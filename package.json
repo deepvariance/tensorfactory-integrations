@@ -1,6 +1,6 @@
 {
   "name": "@tensorfactory/vscode",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "description": "One-command setup for TensorFactory in VS Code's built-in Chat.",
   "type": "module",
   "bin": {

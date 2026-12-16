@@ -37,8 +37,8 @@ Last updated: **2026-12-07**.
 | Key | the user's own, from the API keys page of the TensorFactory console (`TENSORFACTORY_API_KEY`, or typed in) |
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
-| Published (npm) | `@tensorfactory/vscode`: not yet (0.3.0 on this branch). The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.0**, 0.2.1 on this branch |
+| Published (npm) | `@tensorfactory/vscode`: **0.3.0**, 0.3.2 on this branch. The old `@deepvariance/vscode` is at **0.1.8** |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.2** (0.2.0 was never published) |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -828,3 +828,4 @@ or a comment.
 | 0.1.8 | Fire `onDidChange` on activation; set `chat.defaultModel`; ask before turning on the agent window (extension 0.3.8) | Agent Sessions only offered "Auto": our model was never resolved into VS Code's cache: testers then had to hunt for it in the picker, and the agent window needs two experimental settings nobody had |
 | 0.2.0 | Moved to TensorFactory: the user's own key (`TENSORFACTORY_API_KEY` or a prompt) instead of register + invite; models from `GET /v1/models` with the default from `most_run`; `--base-url` replaces `--gateway`, `--email` and `--invite` are gone (extension 0.4.0) | the old gateway is retired |
 | 0.3.0 | Renamed to `@tensorfactory/vscode`, extension `tensorfactory.tensorfactory-vscode`, vendor and commands `tensorfactory`; the CLI removes the old extension and migrates `argv.json`; chat models found in a `data`-only list (extension 0.5.0); 0.2.0 was never published | the product is TensorFactory, and the owner asked for the rename |
+| 0.3.2 | API base URL `https://api.tensorfactory.ai/v1`; the default model holds 64K context and is available, with a non-boolean `capabilities.tools` read as tools (rebuilt extension 0.5.0); the README drops the beta labels. 0.3.1 was skipped: `v0.3.1` is the installer release tag | the owner: "bring out everything out of beta"; the four changes since 0.3.0 were unreleased |
