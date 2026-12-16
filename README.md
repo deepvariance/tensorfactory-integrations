@@ -33,8 +33,8 @@ take a pinned copy from a [release](https://github.com/deepvariance/tensorfactor
 read it, then run it:
 
 ```sh
-curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.0/install.sh
-curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.0/SHA256SUMS
+curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.1/install.sh
+curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.1/SHA256SUMS
 shasum -a 256 -c SHA256SUMS   # on Linux: sha256sum -c SHA256SUMS
 less install.sh
 sh install.sh
