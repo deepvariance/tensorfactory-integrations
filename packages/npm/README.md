@@ -12,7 +12,6 @@ Set up open models in your coding tools with one command. Run them in a secure s
   <a href="https://www.npmjs.com/package/tensorfactory"><img alt="npm" src="https://img.shields.io/npm/v/tensorfactory"></a>
   <a href="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deepvariance/tensorfactory-integrations/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue">
-  <img alt="beta" src="https://img.shields.io/badge/status-beta-orange">
 </p>
 
 <p align="center">
@@ -26,8 +25,6 @@ npx tensorfactory
 It finds the coding tools on your computer, signs you in with your browser, and sets each one up with a
 [TensorFactory](https://tensorfactory.ai) model. Nothing changes until you confirm, and every file it touches is backed
 up first.
-
-> **Beta.** Models and availability may change. Not for production use.
 
 ## Install
 
@@ -87,7 +84,7 @@ tf sandbox rm sbx_...
 
 Every command takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
 [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open to every account yet, and
-their sizes and prices may change during the beta.
+their sizes and prices may change.
 
 ## Your API key
 

@@ -2,6 +2,10 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.2.2 (2026-12-16)
+
+- The README no longer labels the package beta.
+
 ## 0.2.1 (2026-12-15)
 
 First release on npm.
