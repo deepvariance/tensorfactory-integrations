@@ -24,6 +24,25 @@ die() { printf 'tensorfactory: %s\n' "$*" >&2; exit 1; }
 bad_usage() { printf 'tensorfactory: %s\n' "$*" >&2; exit 2; }
 have() { command -v "$1" >/dev/null 2>&1; }
 sum_of() { if [ -e "$1" ]; then cksum < "$1" | tr -d ' \t'; else echo absent; fi; }
+# Colour only on a terminal, and never with NO_COLOR or TERM=dumb. Defined here, before the options are read: --help
+# draws the wordmark.
+COLOR=''
+if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && [ -t 1 ]; then COLOR=1; fi
+paint() { if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
+# The wordmark of assets/banner.png in half blocks, for --help and a first guided setup. Drawn only on a terminal at
+# least as wide as it, in a UTF-8 locale (the blocks), never with TERM=dumb. The width is the terminal's own (stty on
+# /dev/tty: inside $(...) stdout is a pipe); a width it can't read draws nothing. False when nothing was drawn.
+banner() {
+  [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] || return 1
+  case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;; *) return 1 ;; esac
+  bw=$( (stty size < /dev/tty) 2>/dev/null | cut -d' ' -f2)
+  case $bw in ''|*[!0-9]*) return 1 ;; esac
+  [ "$bw" -ge 64 ] || return 1
+  say "█        $(paint '38;5;141' '·  · ·· ·∙·∙∙:∙:::∙:') █▀▀           █"
+  say '█▀▀  █▀▀█ █▀▀█ █▀▀▀ █▀▀█ █▀▀▀ █▄  ▀▀▀█ █▀▀▀ █▀▀  █▀▀█ █▀▀▀ █  █'
+  say '█    █▀▀▀ █  █ ▀▀▀█ █  █ █    █   █▀▀█ █    █    █  █ █    █▄▄█'
+  say '▀▀▀  ▀▀▀▀ ▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀    ▀   ▀▀▀▀ ▀▀▀▀ ▀▀▀  ▀▀▀▀ ▀    ▄▄▄█'
+}
 
 name_of() {
   case $1 in
@@ -35,6 +54,7 @@ name_of() {
 }
 
 usage() {
+  if banner; then say ''; fi
   cat <<EOF
 Set up TensorFactory in your coding tools, check it, or take it out again.
 
@@ -110,7 +130,7 @@ umask 077
 
 # ---------- the terminal ----------
 # Questions are read from the terminal, never stdin (under curl | sh, stdin is this script). TF_TTY_IN and TF_TTY_OUT
-# let tests drive the menus with a file of key presses. Colour only on a terminal, and never with NO_COLOR or TERM=dumb.
+# let tests drive the menus with a file of key presses.
 TTY_IN=${TF_TTY_IN:-/dev/tty}
 TTY_OUT=${TF_TTY_OUT:-/dev/tty}
 TTY_SAVED='' TTY_OPEN='' KEYS=''
@@ -128,9 +148,6 @@ raw_on() { if [ -n "$TTY_SAVED" ]; then stty -icanon -echo min 1 time 0 <&3 2>/d
 raw_off() { if [ -n "$TTY_SAVED" ]; then stty "$TTY_SAVED" <&3 2>/dev/null || :; printf '\033[?25h' >&4; fi; }
 tty_restore() { if [ -n "$TTY_OPEN" ]; then raw_off; if [ -t 3 ]; then stty echo <&3 2>/dev/null || :; fi; fi; }
 LIVE=''
-COLOR=''
-if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && [ -t 1 ]; then COLOR=1; fi
-paint() { if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
 tick() { paint 32 '✓'; }
 cross() { paint 31 '✗'; }
 dim() { paint 2 "$1"; }
@@ -238,7 +255,7 @@ menu() {
              any=''; i=1; while [ "$i" -le "$M_N" ]; do eval "[ -n \"\$M_LOCK_$i\" ] || [ -n \"\$M_ON_$i\" ] || any=1"; i=$((i + 1)); done
              i=1; while [ "$i" -le "$M_N" ]; do eval "[ -n \"\$M_LOCK_$i\" ] || M_ON_$i=\$any"; i=$((i + 1)); done; fi ;;
       enter) break ;;
-      quit) raw_off; ask_out "Stopped. Nothing changed.
+      quit) raw_off; ask_out "Stopped.
 "; return 1 ;;
     esac
     if [ -n "$LIVE" ]; then printf '\033[%dA' "$M_SHOWN" >&4; menu_draw "$cur"; fi
@@ -329,7 +346,7 @@ paste_key() {
   stty echo <&3 2>/dev/null || true
   ask_out '
 '
-  [ -n "$k" ] || die "no key given, nothing changed."
+  [ -n "$k" ] || die "no key given."
   own_key; printf '%s' "$k" | save_key; k=''; rm -f "$KEY_INFO"
 }
 
@@ -400,7 +417,7 @@ login_poll() {
     case $(jq -r '.error // empty' "$TMP/token.json" 2>/dev/null) in
       authorization_pending|'') ;;
       slow_down) wait_s=$((wait_s + 5)) ;;
-      access_denied) say "  $(cross) You chose Deny in the browser, so no key was made. Nothing changed."; LOGIN_RC=2; return 1 ;;
+      access_denied) say "  $(cross) You chose Deny in the browser, so no key was made."; LOGIN_RC=2; return 1 ;;
       expired_token) break ;;
       *) return 1 ;;
     esac
@@ -852,7 +869,7 @@ undo_files() {  # put back every file in the manifest; sets $kept to the files t
 
 uninstall() {
   if [ ! -s "$MANIFEST" ]; then
-    say "TensorFactory isn't set up in $TOOL by this script. Nothing to do."; rm -rf "$STATE"
+    say "TensorFactory isn't set up in $TOOL by this script."; rm -rf "$STATE"
   else
     undo_files
     if [ -n "$kept" ]; then
@@ -968,7 +985,7 @@ tool_hints() {
   [ "$TOOL" != droid ] || say "Pick it in Droid under Custom Models in /model."
   [ "$TOOL" != omp ] || say "The first time, oh-my-pi sends a few short test requests to learn how the model's thinking switches on and off."
   [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
-  [ -n "${WIZARD:-}" ] || say "Undo it any time: $ME $TOOL --uninstall"
+  [ -n "${WIZARD:-}" ] || say "Undo: $ME $TOOL --uninstall"
 }
 # run_tool <tool>: set it up in a subshell. A setup that stops halfway is rolled back, so it leaves every file as it
 # found it, and the other tools in this run go on.
@@ -1083,7 +1100,7 @@ doctor() {
       bad="its model $m is no longer listed"
     fi
     if [ -n "$bad" ]; then say "  $(cross) $n: $bad"; problems=$((problems + 1)); fixes="$fixes $t"
-    else say "  $(tick) $n${m:+: $m}"; [ -z "$changed" ] || say "    $(dim "you edited $changed since setup, which is fine")"; fi
+    else say "  $(tick) $n${m:+: $m}"; [ -z "$changed" ] || say "    $(dim "edited since setup: $changed")"; fi
   done
   [ -n "$(installed_tools)" ] || say "  $(dim "No tool is set up yet. Set one up with: $ME")"
   if [ -s "$KEY_FILE" ] && [ -n "$models_ok" ] && [ -n "$(installed_tools)" ]; then
@@ -1109,7 +1126,10 @@ doctor() {
 # ---------- the guided setup ----------
 wizard() {
   WIZARD=1
-  say "$(bold 'TensorFactory setup')  $(dim 'nothing changes until you confirm')"
+  # the wordmark at a first setup (no key, no tool set up yet), and each time this runs as the installer script itself
+  # (no wrapper's TF_CMD: curl | sh). Otherwise, or where it can't be drawn, one plain title
+  if { [ -z "${TF_CMD:-}" ] || { [ ! -d "$TF_DIR/installs" ] && [ ! -s "$KEY_FILE" ]; }; } && banner; then :
+  else say "$(bold 'TensorFactory setup')"; fi
   say ''
   # found tools first and ticked, then the ones already set up, then the rest
   ORDER=''
@@ -1125,7 +1145,7 @@ wizard() {
   menu multi 'Which tools should use TensorFactory?' || exit 1
   CHOSEN=''
   for i in $PICKS; do CHOSEN="$CHOSEN $(echo "$ORDER" | cut -d' ' -f"$((i + 1))")"; done
-  if [ -z "$CHOSEN" ]; then say "Nothing picked, so nothing changed. Run me again any time."; return 0; fi
+  if [ -z "$CHOSEN" ]; then say "Nothing picked."; return 0; fi
   say ''
   get_key
   if [ -n "$MODEL" ]; then safe "the model id" "$MODEL"; fi
@@ -1146,7 +1166,7 @@ wizard() {
   safe "the model id" "$MODEL"
   names=''; for t in $CHOSEN; do names="${names:+$names, }$(name_of "$t")"; done
   say ''
-  ask_yes "Set up $names with $MODEL?" || { say "Stopped. Nothing changed."; return 0; }
+  ask_yes "Set up $names with $MODEL?" || { say "Stopped."; return 0; }
   say ''
   for t in $CHOSEN; do if ! found "$t" > /dev/null; then offer_install "$t"; fi; done
   ok_n=0 fail_n=0
@@ -1165,7 +1185,7 @@ wizard() {
     else say "$(cross) The test call failed. $CALL_FIX"; fi
   fi
   say ''
-  say "$(dim "See it any time: $ME status    Check it: $ME doctor    Undo it all: $ME uninstall")"
+  say "$(dim "Status: $ME status    Check: $ME doctor    Undo: $ME uninstall")"
   [ "$fail_n" -eq 0 ]
 }
 

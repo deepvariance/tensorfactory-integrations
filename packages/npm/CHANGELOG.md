@@ -2,6 +2,11 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.2.3 (2026-12-16)
+
+- `tf --help` and a first guided setup draw the TensorFactory wordmark. It shows on a terminal at least 64 columns wide in a UTF-8 locale, and never in output sent to a file or a pipe.
+- Shorter messages in the guided setup, `doctor` and `uninstall`. The setup's last line reads `Status: tf status    Check: tf doctor    Undo: tf uninstall`.
+
 ## 0.2.2 (2026-12-16)
 
 - The README no longer labels the package beta.

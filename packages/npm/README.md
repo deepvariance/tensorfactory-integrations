@@ -23,8 +23,7 @@ npx tensorfactory
 ```
 
 It finds the coding tools on your computer, signs you in with your browser, and sets each one up with a
-[TensorFactory](https://tensorfactory.ai) model. Nothing changes until you confirm, and every file it touches is backed
-up first.
+[TensorFactory](https://tensorfactory.ai) model. Every file it changes is backed up first.
 
 ## Install
 

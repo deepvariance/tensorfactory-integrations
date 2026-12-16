@@ -2,12 +2,16 @@
 
 Usage: python3 pty_run.py <keys file> <screen file> -- <command...>
 The keys are sent one byte at a time after a short pause; what the command draws on the terminal goes to the screen
-file. Exits with the command's status (124 after 60 seconds).
+file. The terminal is 24 rows by PTY_COLS columns (80 when unset). Exits with the command's status (124 after 60
+seconds).
 """
+import fcntl
 import os
 import pty
 import select
+import struct
 import sys
+import termios
 import time
 
 keys_file, screen_file, _, *cmd = sys.argv[1:]
@@ -15,6 +19,7 @@ with open(keys_file, "rb") as f:
     keys = f.read()
 pid, fd = pty.fork()
 if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, int(os.environ.get("PTY_COLS", "80")), 0, 0))
     os.execvp(cmd[0], cmd)
 with open(screen_file, "wb") as screen:
     start, sent, nxt = time.monotonic(), 0, time.monotonic() + 0.5

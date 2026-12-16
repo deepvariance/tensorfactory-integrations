@@ -25,8 +25,8 @@ curl -fsSL https://tensorfactory.ai/install.sh | sh
 
 With Node: `npx tensorfactory`.
 
-It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Nothing changes until you
-confirm, and every file it touches is backed up first. [All options](docs/install.md)
+It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Every file it changes is
+backed up first. [All options](docs/install.md)
 
 It edits your tools' config files and saves a key file, so read it before you run it: [install.sh](install.sh). Or
 take a pinned copy from a [release](https://github.com/deepvariance/tensorfactory-integrations/releases), check it,
