@@ -587,7 +587,10 @@ minification or not. Don't turn them on for a published build.
 > someone determined. Never put a secret in the bundle and assume minification protects it.
 
 **One README.** A single committed `README.md` ships to GitHub, npm, and the marketplace `.vsix`. The
-banner uses an absolute `raw.githubusercontent` URL so it renders on all three (repo is public). The
+banner uses an absolute `raw.githubusercontent` URL so it renders on all three (repo is public). It is the pixel
+wordmark in a `<picture>`: `assets/banner-dark.png` (white) for dark mode, `assets/banner.png` (ink) as the `<img>`
+that npm and the marketplace show on their white pages. Both are 800 px wide, shown at 400. Keep the `banner.png`
+path: READMEs already published to npm point at it, so replacing the file updates those pages without a release. The
 extension `package` script and the CI `.vsix` step copy it into `extension/` before packaging; nothing
 is swapped. No marketplace account is needed: the `.vsix` rides inside the npm tarball.
 
