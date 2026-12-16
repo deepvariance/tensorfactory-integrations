@@ -1,16 +1,17 @@
 [project]
 name = "tensorfactory"
-version = "0.1.0"
-description = "Set up TensorFactory in your coding tools (uvx tensorfactory), and a small client for its API"
+version = "0.2.0"
+description = "TensorFactory's API from Python (chat, images, speech, video, embeddings, sandboxes) and the tf command for your coding tools"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
 dependencies = []
-keywords = ["tensorfactory", "cli", "llm", "open-models", "coding-agent", "openai-compatible"]
+keywords = ["tensorfactory", "cli", "llm", "open-models", "coding-agent", "openai-compatible", "sandbox", "image-generation", "text-to-speech", "embeddings"]
 classifiers = [
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
@@ -30,6 +31,7 @@ Documentation = "https://tensorfactory.ai/docs/"
 
 [project.scripts]
 tensorfactory = "tensorfactory.cli:main"
+tf = "tensorfactory.cli:main"
 
 [build-system]
 requires = ["hatchling"]
