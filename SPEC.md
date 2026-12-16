@@ -227,7 +227,7 @@ installer's usage, then the two lines that name `sandbox --help` and `--version`
 
 The wordmark (`install.sh` `banner`: `assets/banner.png` in half blocks, its trail in the brand purple) is drawn in two
 places only (the owner, 2026-12-16): above `--help`, and at the top of the guided setup when nothing is set up yet or
-when the script runs by itself (`curl | sh`). It needs a terminal on stdout at least 64 columns wide, a UTF-8 locale
+when the script runs by itself (`curl | sh`). It needs a terminal on stdout at least 61 columns wide, a UTF-8 locale
 and a `TERM` other than `dumb`. No other command draws it. Messages stay short: no line promises what the next
 question already shows.
 
