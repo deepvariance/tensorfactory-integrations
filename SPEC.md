@@ -43,7 +43,7 @@ Last updated: **2026-12-07**.
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **23** · Python package **36** · installer **439** |
+| Tests | CLI **46** · provider **44** · npm CLI **23** · Python package **37** · installer **439** |
 
 ---
 
@@ -308,7 +308,8 @@ transcription took 188 s on 2026-12-16, past 0.1.0's 120 s.
 The security rules of §4.6 hold here too: the key comes from the `api_key` argument, `TENSORFACTORY_API_KEY`, or the
 key file (refused when not a plain file); it must be printable ASCII; the base URL must be https (http only to
 loopback) with no user, query or fragment, and its errors never repeat it; redirects are refused (urllib would forward
-`Authorization`); an error body has the key replaced by `[your key]`. Signed file links (`result.outputs[].url`) are
+`Authorization`); an error body, and a failed job's message and `body`, have the key replaced by `[your key]`
+(`_hide`). Signed file links (`result.outputs[].url`) are
 fetched without the key, and only over https (or http to loopback). A download goes to a `.part` file beside `path`
 first, so a broken one leaves nothing at `path`.
 

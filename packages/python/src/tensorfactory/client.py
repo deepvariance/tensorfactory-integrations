@@ -259,9 +259,23 @@ class TensorFactory:
             raise
         return dest
 
+    def _hide(self, value: Any) -> Any:
+        """`value` with the key replaced by "[your key]" in every string, so no error shows it."""
+        if isinstance(value, str):
+            return value.replace(self.api_key, "[your key]")
+        if isinstance(value, dict):
+            return {k: self._hide(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._hide(v) for v in value]
+        return value
+
+    def _job_error(self, what: str, job: dict[str, Any], kind: str | None, why: Any) -> TensorFactoryError:
+        """A failed or cancelled job (or one with nothing to download), its text and its job with the key hidden."""
+        return TensorFactoryError(0, self._hide(f"the {what}: {why or 'no reason given'}"), self._hide(job), type=kind)
+
     def _error(self, status: int, raw: bytes) -> TensorFactoryError:
         # A proxy that rejects a request may echo its Authorization header: an error never shows the key.
-        text = raw.decode(errors="replace").replace(self.api_key, "[your key]")
+        text = self._hide(raw.decode(errors="replace"))
         try:
             body: Any = json.loads(text)
         except ValueError:
@@ -354,14 +368,13 @@ class TensorFactory:
             gen = self.request("GET", f"/generations/{_seg(gen['id'], 'generation')}?wait=10")
         if gen["status"] != "done":
             err = gen.get("error") or {}
-            why = str(err.get("message") or err.get("type") or "no reason given").replace(self.api_key, "[your key]")
-            raise TensorFactoryError(0, f"the generation {gen['status']}: {why}", gen, type=err.get("type"))
+            raise self._job_error(f"generation {gen['status']}", gen, err.get("type"), err.get("message") or err.get("type"))
         if path is not None:
             result = gen.get("result") or {}
             outputs = result.get("outputs") or []
             url = (outputs[0].get("url") if outputs else None) or result.get("image_url")
             if not url:
-                raise TensorFactoryError(0, "the generation has no file left to download", gen)
+                raise self._job_error("generation has no file left to download", gen, None, "it may have expired")
             self._save(url, path)
         return gen
 
@@ -408,8 +421,7 @@ class TensorFactory:
             job = self.request("GET", f"/videos/{vid}?wait=60")
         if job["status"] != "completed":
             err = job.get("error") or {}
-            why = str(err.get("message") or err.get("code") or "no reason given").replace(self.api_key, "[your key]")
-            raise TensorFactoryError(0, f"the video {job['status']}: {why}", job, type=err.get("code"))
+            raise self._job_error(f"video {job['status']}", job, err.get("code"), err.get("message") or err.get("code"))
         self._save(f"/videos/{vid}/content", path)
         return job
 

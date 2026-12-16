@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import tempfile
 import time
@@ -180,6 +181,17 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(TensorFactoryError) as e:
             self.tf.generate("m", prompt="p", path=out)
         self.assertEqual((e.exception.type, out.exists()), ("real_person", False))
+
+    def test_failed_job_that_echoes_the_key_hides_it(self):
+        tf = TensorFactory(api_key="tf_secret123", base_url=self.api.url)
+        echo = {"type": "model_error", "message": "bad header Bearer tf_secret123"}
+        self.api.routes[("POST", "/v1/generations")] = ok({**GEN, "status": "failed", "error": echo, "x": ["tf_secret123"]})
+        self.api.routes[("POST", "/v1/videos")] = ok({"id": "video_1", "status": "failed", "error": {**echo, "code": "x"}})
+        for run in (lambda: tf.generate("m", prompt="p"), lambda: tf.video("v", self.tmp / "c.mp4", prompt="p")):
+            with self.assertRaises(TensorFactoryError) as e:
+                run()
+            self.assertNotIn("tf_secret123", str(e.exception) + json.dumps(e.exception.body))
+            self.assertIn("[your key]", str(e.exception))
 
     def test_speech_answers_the_audio_and_saves_it(self):
         self.api.routes[("POST", "/v1/audio/speech")] = ok(b"ID3audio", headers={"Content-Type": "audio/mpeg"})
