@@ -2,7 +2,7 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-16)
 
 - The client calls the rest of the API: `stream` (chat as it is written), `embed`, `generate` (images and music, saved
   to a file once made), `speech`, `transcribe`, `video` (saved to a file once made), `limits`, and

@@ -43,7 +43,7 @@ Last updated: **2026-12-07**.
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **23** · installer **439** |
+| Tests | CLI **46** · provider **44** · npm CLI **23** · Python package **36** · installer **439** |
 
 ---
 
