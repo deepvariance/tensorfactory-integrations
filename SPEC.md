@@ -187,8 +187,11 @@ isolated microVMs with their own kernel and OpenCode inside, whose outbound traf
 TensorFactory's API and the hosts the user allows. It makes API calls only. The code is
 `packages/npm/lib/sandbox.js` (Node built-ins only), the tests `packages/npm/test/sandbox.test.js`. The
 Python package has the same commands with the same output and exit codes (`packages/python/src/tensorfactory/sandbox.py`,
-standard library only, tests `packages/python/tests/test_cli.py`): a change to one is made in both. The curl door has no
-`sandbox` command.
+standard library only, tests `packages/python/tests/test_cli.py`): a change to one is made in both. Only the wording of
+a network failure differs: npm prints `Couldn't reach <base>: <code or "no answer in N s">.`, Python the client's own
+`Couldn't reach <origin>: <reason>.` or `No answer from <origin>: <reason>.`, and a refused redirect is npm's network
+error but Python's `TensorFactory answered HTTP 302.`. The exit code is 1 in both.
+The curl door has no `sandbox` command.
 
 **API contract.** All routes need `Authorization: Bearer tf_...`. Errors use the API's standard body
 `{error: {type, message, field, retry_after_s}}`. While the feature is closed for the caller, every route

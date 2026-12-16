@@ -1,5 +1,6 @@
 """`tf sandbox <command>`: TensorFactory sandboxes over the API, with the same commands, output and exit codes as the
-npm package's lib/sandbox.js (SPEC.md §4.6). Standard library only, so it runs on Windows too.
+npm package's lib/sandbox.js (SPEC.md §4.6), except the wording of network failures. Standard library only, so it runs
+on Windows too.
 
 The key comes from TENSORFACTORY_API_KEY or the setup's key file and leaves this process only as the Authorization
 header of a request to the base URL (client.py). Nothing is retried: a create is not idempotent.
@@ -127,7 +128,7 @@ def call(ctx: dict[str, Any], method: str, route: str, body: Any = None, timeout
         data = json.loads(text)
     except ValueError:
         data = None
-    if not data:
+    if not isinstance(data, (dict, list)) and not data:  # as npm: {} and [] are answers, null, 0, false and "" are not
         raise Exit(1, f"TensorFactory sent an unexpected reply (not JSON) with HTTP {status}.")
     return text, data
 

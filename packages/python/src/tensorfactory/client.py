@@ -354,7 +354,7 @@ class TensorFactory:
             gen = self.request("GET", f"/generations/{_seg(gen['id'], 'generation')}?wait=10")
         if gen["status"] != "done":
             err = gen.get("error") or {}
-            why = err.get("message") or err.get("type") or "no reason given"
+            why = str(err.get("message") or err.get("type") or "no reason given").replace(self.api_key, "[your key]")
             raise TensorFactoryError(0, f"the generation {gen['status']}: {why}", gen, type=err.get("type"))
         if path is not None:
             result = gen.get("result") or {}
@@ -408,7 +408,7 @@ class TensorFactory:
             job = self.request("GET", f"/videos/{vid}?wait=60")
         if job["status"] != "completed":
             err = job.get("error") or {}
-            why = err.get("message") or err.get("code") or "no reason given"
+            why = str(err.get("message") or err.get("code") or "no reason given").replace(self.api_key, "[your key]")
             raise TensorFactoryError(0, f"the video {job['status']}: {why}", job, type=err.get("code"))
         self._save(f"/videos/{vid}/content", path)
         return job

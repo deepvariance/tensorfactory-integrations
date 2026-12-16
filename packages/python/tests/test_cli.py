@@ -128,6 +128,8 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.run_cli("list")[1], "No sandboxes.\n")
         self.api.routes[("POST", "/v1/sandboxes/sbx_1/stop")] = ok({**SBX, "status": "stopped"})
         self.assertEqual(self.run_cli("stop", "sbx_1")[:2], (0, "sbx_1  stopped\n"))
+        self.api.routes[("DELETE", "/v1/sandboxes/sbx_1")] = ok({})  # an empty object is an answer, as in npm
+        self.assertEqual(self.run_cli("rm", "sbx_1")[:2], (0, "-  -\n"))
 
     def test_help_works_signed_out(self):
         del os.environ["TENSORFACTORY_API_KEY"]
