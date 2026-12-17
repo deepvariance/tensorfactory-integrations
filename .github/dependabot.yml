@@ -21,3 +21,17 @@ updates:
     groups:
       npm-cli:
         patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /extension
+    schedule:
+      interval: weekly
+    groups:
+      npm-extension:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directories: [/litellm, /packages/python]
+    schedule:
+      interval: weekly
+    groups:
+      pip:
+        patterns: ["*"]

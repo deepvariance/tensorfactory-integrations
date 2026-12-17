@@ -623,6 +623,12 @@ and uploads with `pypa/gh-action-pypi-publish`. Both packages ship their source 
 Python modules): §7.1 covers the root package only. CI is read-only by default. Only `publish-cli` and the installer's
 `release-assets` (§7.5) can write to the repo.
 
+**What CI runs is pinned and scanned.** Every action is pinned by its full commit SHA, with the version as a comment.
+Dependabot (`.github/dependabot.yml`, weekly) proposes new pins, and updates for npm (the root, `extension/`,
+`packages/npm`) and pip (`litellm/`, `packages/python`). `codeql.yml` scans the workflows, the JavaScript and
+TypeScript, and the Python on each pull request, each push to `main` and weekly. Keep GitHub's CodeQL default setup
+off: while it is on, GitHub refuses `codeql.yml`'s results.
+
 ### 7.1 No-source publish policy
 
 **No source code is ever published.** Both artifacts ship minified bundles only:
@@ -681,6 +687,10 @@ exists), add a GitHub publisher: owner `deepvariance` · repo `tensorfactory-int
 environment `pypi`. Then `gh variable set TF_PYPI_TRUSTED_PUBLISHING --body true`. The environment name must match:
 the job runs in `pypi`, and PyPI rejects a token minted anywhere else.
 
+A PyPI release can wait for a person: repo *Settings* → *Environments* → `pypi` → *Required reviewers* (add who
+approves releases), and *Deployment branches and tags* → *Selected branches and tags* → `main`. `publish-pypi` then
+pauses after the tests until a reviewer approves it in the run. The workflow does not change.
+
 *Optional, maximum paranoia:* configure the trusted publisher for `npm stage publish` only. CI stages
 a release and a human approves it with an interactive 2FA prompt; `npm stage approve` can't use an OIDC
 token, so even a compromised workflow can't ship unattended.
@@ -692,7 +702,9 @@ token, so even a compromised workflow can't ship unattended.
   match the run to a trusted publisher. Check org, repo, and workflow filename character for character.
 - **Provenance is on.** The repo is public, so `npm publish --provenance` generates a signed attestation
   linking the tarball to the commit and workflow. Needs `id-token: write` (set). If the repo ever goes
-  private, drop `--provenance`: it hard-fails on private repos.
+  private, drop `--provenance`: it hard-fails on private repos. PyPI gets the same: under trusted publishing,
+  `pypa/gh-action-pypi-publish` uploads a signed attestation with each file, naming the repo, `ci.yml` and the
+  environment `pypi`.
 - **Committing a new `.vsix`?** `git rm` the old versioned file in the same commit: a glob `git add`
   won't stage the deletion, and CI fails if two `.vsix` files are present.
 - **A failed release step after `publish-cli` publishes** leaves the version on npm with no `cli-v` tag, and a
@@ -703,7 +715,8 @@ token, so even a compromised workflow can't ship unattended.
 - **`cli-v*` releases are never latest.** The latest release, and so `releases/latest/download/install.sh`, belongs
   to the installer's `v*` releases. A CLI release has no `install.sh` asset. GitHub never marks a pre-release latest,
   so while `v0.3.0` is the only `v*` release and a pre-release, that link is a 404.
-- **`astral-sh/setup-uv` has no major tags since v8.** Pin a full version (`@v10.4.2`). `@v10` does not exist.
+- **`astral-sh/setup-uv` has no major tags since v8.** Its version comment is the full version (`# v10.4.2`). `@v10`
+  does not exist.
 
 ### 7.5 The installer release
 
