@@ -613,7 +613,7 @@ after the bootstrap in §7.3.
 | Job | Package | Publishes when | Gate | After a publish |
 |---|---|---|---|---|
 | `publish-cli` | npm `tensorfactory` (`packages/npm`: `npx tensorfactory`, `tf`) | `packages/npm/package.json`'s version is not on npm | `TF_CLI_NPM_TRUSTED_PUBLISHING` | tags the commit `cli-v<version>` and makes a GitHub release, never marked latest, with that version's section of `packages/npm/CHANGELOG.md` (`scripts/release-notes.sh`), or a generic note |
-| `publish-pypi` | PyPI `tensorfactory` (`packages/python`: `uvx tensorfactory`) | `https://pypi.org/pypi/tensorfactory/<version>/json` is a 404 for `pyproject.toml`'s version | `TF_PYPI_TRUSTED_PUBLISHING`, in the GitHub environment `pypi` | nothing more |
+| `publish-pypi` | PyPI `tensorfactory` (`packages/python`: `uvx tensorfactory`) | the job `pypi-check` finds `https://pypi.org/pypi/tensorfactory/<version>/json` a 404 for `pyproject.toml`'s version | `TF_PYPI_TRUSTED_PUBLISHING`; the job runs in the GitHub environment `pypi` | nothing more |
 
 Both wait for `cli-packages`: the npm package's tests on Linux (Node 18, 20, 22) and Windows (Node 22), the Python
 package's tests on Python 3.9 (Linux and Windows; the tests that run `install.sh` skip on Windows), then
@@ -689,7 +689,9 @@ the job runs in `pypi`, and PyPI rejects a token minted anywhere else.
 
 A PyPI release can wait for a person: repo *Settings* → *Environments* → `pypi` → *Required reviewers* (add who
 approves releases), and *Deployment branches and tags* → *Selected branches and tags* → `main`. `publish-pypi` then
-pauses after the tests until a reviewer approves it in the run. The workflow does not change.
+pauses after the tests until a reviewer approves it in the run. GitHub asks the reviewer before a job in the
+environment starts, so the version check runs first in its own job, `pypi-check`, outside the environment: only a push
+that bumps `pyproject.toml`'s version reaches `publish-pypi` and asks for approval. Keep the check out of `pypi`.
 
 *Optional, maximum paranoia:* configure the trusted publisher for `npm stage publish` only. CI stages
 a release and a human approves it with an interactive 2FA prompt; `npm stage approve` can't use an OIDC
