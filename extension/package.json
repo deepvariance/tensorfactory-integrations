@@ -42,9 +42,9 @@
     "package": "npm run build && cp ../README.md README.md && cp ../LICENSE LICENSE && vsce package"
   },
   "devDependencies": {
-    "@types/vscode": "^1.104.0",
-    "@vscode/vsce": "^3.2.0",
-    "esbuild": "^0.24.0"
+    "@types/vscode": "^1.150.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2"
   },
   "enabledApiProposals": [
     "languageModelThinkingPart"
