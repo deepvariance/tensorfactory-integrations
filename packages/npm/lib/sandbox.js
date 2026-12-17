@@ -131,7 +131,7 @@ function apiKey() {
 }
 
 /** One API call. Answers {status, text, json}; json is null when the body is not JSON. */
-async function request(ctx, method, route, body, timeoutMs) {
+async function request(ctx, method, route, body, timeoutMs, onTimeout = '') {
   const headers = { authorization: `Bearer ${ctx.key}`, accept: 'application/json', 'user-agent': USER_AGENT };
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res;
@@ -148,7 +148,8 @@ async function request(ctx, method, route, body, timeoutMs) {
   } catch (err) {
     const code = err && err.cause && typeof err.cause.code === 'string' ? clean(err.cause.code) : 'network error';
     const why = err && err.name === 'TimeoutError' ? `no answer in ${Math.round(timeoutMs / 1000)} s` : code;
-    throw new Exit(1, `Couldn't reach ${ctx.base}: ${why}.`);
+    const hint = err && err.name === 'TimeoutError' && onTimeout ? ` ${onTimeout}` : '';
+    throw new Exit(1, `Couldn't reach ${ctx.base}: ${why}.${hint}`);
   }
   let json = null;
   try {
@@ -159,8 +160,8 @@ async function request(ctx, method, route, body, timeoutMs) {
   return { status: res.status, text, json };
 }
 
-async function call(ctx, method, route, body, timeoutMs = 60_000) {
-  const r = await request(ctx, method, route, body, timeoutMs);
+async function call(ctx, method, route, body, timeoutMs = 60_000, onTimeout = '') {
+  const r = await request(ctx, method, route, body, timeoutMs, onTimeout);
   const ok = r.status >= 200 && r.status < 300;
   if (ok && r.json) return r;
   if (ok) throw new Exit(1, `TensorFactory sent an unexpected reply (not JSON) with HTTP ${r.status}.`);
@@ -290,8 +291,11 @@ const COMMANDS = {
     if (values.idle !== undefined) body.idle_timeout_s = wholeNumber('--idle', values.idle);
     if (values.tools !== undefined) body.tools = values.tools.split(',').map((t) => t.trim()).filter(Boolean);
     Object.assign(ctx, connect());
-    // The API waits for the sandbox to start (normally a second or two, at most a minute) before it answers.
-    const r = await call(ctx, 'POST', '/sandboxes', body, 120_000);
+    // The API answers once the sandbox has started (up to 60 s) and has installed each tool (up to 600 s each):
+    // wait 120 s plus 600 s a tool.
+    const tools = body.tools ? body.tools.length : 0;
+    const hint = `The sandbox may still be starting. Check it with: ${me()} sandbox list`;
+    const r = await call(ctx, 'POST', '/sandboxes', body, 120_000 + 600_000 * tools, hint);
     print(ctx, r, describe);
     return 0;
   },

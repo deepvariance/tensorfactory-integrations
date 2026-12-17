@@ -39,7 +39,9 @@ before(async () => {
     req.on('end', () => {
       const r = { method: req.method, url: req.url, auth: req.headers.authorization, raw, body: raw ? JSON.parse(raw) : undefined };
       seen.push(r);
-      const [status, body] = reply(r);
+      const answer = reply(r);
+      if (answer === null) return; // never answers: the CLI's own timeout fires
+      const [status, body] = answer;
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(typeof body === 'string' ? body : JSON.stringify(body));
     });
@@ -47,7 +49,10 @@ before(async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
 });
-after(() => server.close());
+after(() => {
+  server.closeAllConnections();
+  server.close();
+});
 beforeEach(() => {
   seen = [];
   reply = () => [200, BOX];
@@ -57,6 +62,13 @@ const emptyHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tf-sbx-'));
 // Loaded with node -r: the CLI then takes the Windows branches on any OS.
 const asWindows = path.join(emptyHome(), 'as-windows.js');
 fs.writeFileSync(asWindows, "Object.defineProperty(process, 'platform', { value: 'win32' });\n");
+
+// Loaded with node -r: prints each request timeout to stderr, then lets it fire after 200 ms.
+const shortTimeout = path.join(emptyHome(), 'short-timeout.js');
+fs.writeFileSync(
+  shortTimeout,
+  "const t = AbortSignal.timeout.bind(AbortSignal);\nAbortSignal.timeout = (ms) => { process.stderr.write(`timeout-ms ${ms}\\n`); return t(200); };\n",
+);
 
 /** Runs the CLI with no real key or config in reach; a hang fails the test instead of stalling the run. */
 function cli(args, env = {}, nodeArgs = []) {
@@ -283,4 +295,20 @@ test('help works signed out and names the command it was started as', async () =
   const viaTf = spawnSync(process.execPath, [tf, 'sandbox', '--help'], { encoding: 'utf8', env: { ...process.env, TF_CMD: '', TENSORFACTORY_API_KEY: '' } });
   assert.equal(viaTf.status, 0);
   assert.match(viaTf.stdout, /Usage: tf sandbox <command>/);
+});
+
+test('create with 2 tools waits for both installs before it gives up', async () => {
+  reply = () => [201, BOX];
+  const r = await cli(['sandbox', 'create', '--tools', 'trivy,gitleaks'], {}, ['-r', shortTimeout]);
+  assert.equal(r.status, 0, r.stderr);
+  const ms = Number(/timeout-ms (\d+)/.exec(r.stderr)[1]);
+  assert.ok(ms >= 1_320_000, `timeout ${ms} ms`);
+});
+
+test('create that gets no answer says the sandbox may still be starting', async () => {
+  reply = () => null;
+  const r = await cli(['sandbox', 'create'], {}, ['-r', shortTimeout]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /timeout-ms 120000/);
+  assert.match(r.stderr, /may still be starting\. Check it with: tensorfactory sandbox list/);
 });
