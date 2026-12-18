@@ -14,6 +14,10 @@ updates:
     groups:
       npm-root:
         patterns: ["*"]
+    ignore:
+      # @clack/prompts 1.x needs Node 20.12 (node:util styleText), and the CLI supports Node 18 (engines.node).
+      - dependency-name: "@clack/prompts"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /packages/npm
     schedule:
