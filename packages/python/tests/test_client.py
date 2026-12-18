@@ -11,6 +11,7 @@ from unittest import mock
 from stub import PNG, Api, body_json, ok, steps
 
 from tensorfactory import TensorFactory, TensorFactoryError
+from tensorfactory import client as tf_client
 
 GEN = {"id": "gen-1", "status": "queued", "model": "m", "result": None, "error": None}
 
@@ -116,6 +117,7 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(TensorFactoryError) as e:
             tf.request("GET", "/slow")
         self.assertEqual(e.exception.status, 0)
+        self.assertEqual(e.exception.type, "timeout")
 
     def test_unreachable(self):
         with self.assertRaises(TensorFactoryError) as e:
@@ -239,6 +241,21 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(body_json(self.api.seen[0]), {"command": "echo 'a b' 'it'\\''s'", "cwd": "/tmp"})
         with self.assertRaises(ValueError):
             self.tf.sandboxes.get("../keys/self")
+
+    def test_sandbox_create_and_tool_install_wait_for_each_tool(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok({"id": "sbx_1"}, 201)
+        self.api.routes[("POST", "/v1/sandboxes/sbx_1/tools")] = ok({"id": "sbx_1"})
+        asked, real = [], tf_client._opener.open
+
+        def recorded(req, timeout=None):
+            asked.append(timeout)
+            return real(req, timeout=timeout)
+
+        with mock.patch.object(tf_client._opener, "open", side_effect=recorded):
+            self.tf.sandboxes.create()
+            self.tf.sandboxes.create(tools=["trivy", "gitleaks"])
+            self.tf.sandboxes.install_tools("sbx_1", ["trivy", "gitleaks", "semgrep"])
+        self.assertEqual(asked, [120, 120 + 2 * 600, 120 + 3 * 600])
 
 
 if __name__ == "__main__":

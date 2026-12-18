@@ -15,6 +15,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,7 +43,8 @@ class TensorFactoryError(Exception):
 
     `status` is the HTTP status, 0 when there was none: no answer, a stream that broke or sent an error, or a job
     that failed. `type`, `field` and `retry_after_s` come from the API's error (`type` is the failed job's error
-    type), `body` is the API's whole answer when it sent one.
+    type, and "timeout" when no answer came within the client's timeout), `body` is the API's whole answer when it
+    sent one.
     """
 
     def __init__(self, status: int, message: str, body: Any = None, *, type: str | None = None,
@@ -166,6 +168,17 @@ def _origin(url: str) -> str:
     return f"{u.scheme}://{u.netloc}"
 
 
+def _timeout(reason: Any) -> str | None:
+    """The error type of a request that got no answer in time: "timeout" (socket.timeout is TimeoutError from 3.10)."""
+    return "timeout" if isinstance(reason, socket.timeout) else None
+
+
+def _tools_wait(tools: Any) -> int:
+    """Seconds to wait for a create or tool install: the API answers once it has installed each tool (up to 600 s
+    each, one after another), on top of the up to 60 s a sandbox takes to start."""
+    return 120 + 600 * (len(tools) if isinstance(tools, (list, tuple)) else 0)
+
+
 def _json(status: int, raw: bytes) -> Any:
     if not raw.strip():
         return None
@@ -229,9 +242,10 @@ class TensorFactory:
             e.close()
             raise self._error(e.code, raw) from None
         except urllib.error.URLError as e:
-            raise TensorFactoryError(0, f"couldn't reach {_origin(url)}: {e.reason}") from None
+            raise TensorFactoryError(0, f"couldn't reach {_origin(url)}: {e.reason}",
+                                     type=_timeout(e.reason)) from None
         except (OSError, ValueError) as e:  # timeouts, dropped connections
-            raise TensorFactoryError(0, f"no answer from {_origin(url)}: {e}") from None
+            raise TensorFactoryError(0, f"no answer from {_origin(url)}: {e}", type=_timeout(e)) from None
 
     def _call(self, method: str, target: str, body: Any = None, *, headers: dict[str, str] | None = None,
               timeout: float | None = None) -> tuple[int, bytes]:
@@ -241,7 +255,8 @@ class TensorFactory:
             with r:
                 return r.status, r.read()
         except (OSError, ValueError) as e:
-            raise TensorFactoryError(0, f"the answer from {_origin(r.geturl())} broke off: {e}") from None
+            raise TensorFactoryError(0, f"the answer from {_origin(r.geturl())} broke off: {e}",
+                                     type=_timeout(e)) from None
 
     def _save(self, target: str, path: str | os.PathLike) -> Path:
         """Downloads to `path` through a file beside it, so a download cut short leaves no half file at `path`."""
@@ -437,9 +452,10 @@ class Sandboxes:
         self._c = client
 
     def create(self, **fields: Any) -> dict[str, Any]:
-        """POST /sandboxes, answered once it runs (normally a second or two). Fields are the API's: size (s, m, l,
-        xl), model, name, allow_hosts, idle_timeout_s, tools."""
-        return self._c.request("POST", "/sandboxes", fields, timeout=120)
+        """POST /sandboxes, answered once it runs (normally a second or two) and has installed its `tools` (up to
+        10 minutes each). Fields are the API's: size (s, m, l, xl), model, name, allow_hosts, idle_timeout_s,
+        tools."""
+        return self._c.request("POST", "/sandboxes", fields, timeout=_tools_wait(fields.get("tools")))
 
     def list(self) -> list[dict[str, Any]]:
         """Your sandboxes, newest first."""
@@ -465,7 +481,8 @@ class Sandboxes:
     def install_tools(self, id: str, tools: list[str]) -> dict[str, Any]:
         """POST /sandboxes/{id}/tools: installs catalogue tools (trivy, gitleaks, ...) on a running sandbox. An older
         sandbox answers 409: pass `tools` to create instead."""
-        return self._c.request("POST", f"/sandboxes/{_seg(id, 'sandbox')}/tools", {"tools": tools}, timeout=600)
+        return self._c.request("POST", f"/sandboxes/{_seg(id, 'sandbox')}/tools", {"tools": tools},
+                               timeout=_tools_wait(tools))
 
     def stop(self, id: str) -> dict[str, Any]:
         """Stops it. A stopped sandbox is not charged."""

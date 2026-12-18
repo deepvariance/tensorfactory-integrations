@@ -2,6 +2,15 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.2.1 (2026-12-18)
+
+- `tf sandbox create --tools` and `tf.sandboxes.create(tools=[...])` wait for the tools to install: 2 minutes, plus 10
+  minutes for each tool. `tf.sandboxes.install_tools` waits the same. Create used to give up after 2 minutes and
+  `install_tools` after 10, while the API was still installing.
+- When `tf sandbox create` gets no answer in that time, the message says the sandbox may still be starting and to check
+  it with `tf sandbox list`.
+- A request that gets no answer within the client's timeout raises `TensorFactoryError` with `type` `"timeout"`.
+
 ## 0.2.0 (2026-12-16)
 
 - The client calls the rest of the API: `stream` (chat as it is written), `embed`, `generate` (images and music, saved
