@@ -27,7 +27,7 @@ print(tf.ask("qwen/qwen4-35b-a3b", "Say hi in five words."))
 | `tf.speech(model, text, path=...)` | Spoken audio, as bytes and saved to `path` |
 | `tf.transcribe(model, file)` | The text of an audio file |
 | `tf.video(model, path, **fields)` | A video clip, saved to `path` once it is made |
-| `tf.sandboxes` | Sandboxes: `create`, `list`, `get`, `exec`, `stop`, `resume`, `delete` |
+| `tf.sandboxes` | Sandboxes: `create`, `list`, `get`, `exec`, `install_tools`, `stop`, `resume`, `delete` |
 | `tf.models()`, `tf.limits()` | The models you can call, and your rate limits |
 | `tf.request(method, path, body)` | Any other route of the API |
 
@@ -100,6 +100,9 @@ result = tf.sandboxes.exec(box["id"], ["uname", "-a"])
 print(result["exit_code"], result["stdout"])
 tf.sandboxes.delete(box["id"])
 ```
+
+`create(tools=["trivy", "gitleaks"])` installs security tools before it answers, which can take up to 10 minutes a
+tool, and `install_tools(id, [...])` adds them to a running sandbox.
 
 `exec` takes a shell command line as a string, or a list of words that each reach the sandbox as one argument. Sizes,
 prices and limits are in the [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open
