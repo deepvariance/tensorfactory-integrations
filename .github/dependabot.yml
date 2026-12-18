@@ -28,6 +28,11 @@ updates:
     groups:
       npm-extension:
         patterns: ["*"]
+    ignore:
+      # @types/vscode is the oldest VS Code the extension supports (engines.vscode). vsce refuses to package when it
+      # is newer, so it moves only with engines.vscode, by hand.
+      - dependency-name: "@types/vscode"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: pip
     directories: [/litellm, /packages/python]
     schedule:
