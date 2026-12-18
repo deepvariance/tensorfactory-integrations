@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,6 +12,7 @@ from unittest import mock
 from stub import Api, body_json, ok
 
 from tensorfactory import __version__, cli, sandbox
+from tensorfactory import client as tf_client
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 SBX = {"id": "sbx_1", "name": None, "status": "running", "size": "s", "model": "qwen/qwen4-35b-a3b",
@@ -44,6 +46,35 @@ class SandboxTest(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = sandbox.main(list(argv))
         return code, out.getvalue(), err.getvalue()
+
+    def run_cli_waiting_briefly(self, *argv):
+        """run_cli, but every request waits 0.2 s for its answer: answers (code, out, err, the timeouts asked for)."""
+        asked, real = [], tf_client._opener.open
+
+        def short(req, timeout=None):
+            asked.append(timeout)
+            return real(req, timeout=0.2)
+
+        with mock.patch.object(tf_client._opener, "open", side_effect=short):
+            return (*self.run_cli(*argv), asked)
+
+    def test_create_with_two_tools_waits_for_both_installs(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(SBX, 201)
+        code, _, err, asked = self.run_cli_waiting_briefly("create", "--tools", "trivy,gitleaks")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(asked, [120 + 2 * 600])
+
+    def test_create_that_gets_no_answer_says_the_sandbox_may_still_be_starting(self):
+        slow = lambda req: (time.sleep(1), (201, {}, SBX))[1]  # noqa: E731
+        self.api.routes[("POST", "/v1/sandboxes")] = slow
+        code, _, err, asked = self.run_cli_waiting_briefly("create")
+        self.assertEqual(code, 1)
+        self.assertEqual(asked, [120])
+        self.assertIn("The sandbox may still be starting. Check it with: tf sandbox list\n", err)
+        self.api.routes[("GET", "/v1/sandboxes")] = slow
+        code, _, err, _ = self.run_cli_waiting_briefly("list")
+        self.assertEqual(code, 1)
+        self.assertNotIn("may still be starting", err)
 
     def test_create_sends_only_the_flags_given_and_describes_it(self):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(SBX, 201)

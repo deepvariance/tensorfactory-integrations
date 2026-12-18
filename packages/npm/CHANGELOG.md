@@ -2,6 +2,11 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.2.5 (2026-12-18)
+
+- `tf sandbox create --tools` waits for the tools to install: 2 minutes, plus 10 minutes for each tool. It used to give up after 2 minutes while the API was still installing them.
+- When a create gets no answer in that time, the message says the sandbox may still be starting and to check it with `tf sandbox list`.
+
 ## 0.2.4 (2026-12-16)
 
 - The wordmark is one line tall with its smoke between the f and the t. It draws from 61 columns.

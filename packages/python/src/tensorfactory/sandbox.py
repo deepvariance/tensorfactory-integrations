@@ -16,7 +16,8 @@ import sys
 import urllib.parse
 from typing import Any, Callable
 
-from .client import DEFAULT_BASE_URL, ID_RE, KEY_RE, TensorFactory, TensorFactoryError, saved_key, shell_quote
+from .client import (DEFAULT_BASE_URL, ID_RE, KEY_RE, TensorFactory, TensorFactoryError, _tools_wait, saved_key,
+                     shell_quote)
 
 KEYS_URL = "https://tensorfactory.ai/settings/keys"
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -107,13 +108,16 @@ def connect() -> TensorFactory:
     return client
 
 
-def call(ctx: dict[str, Any], method: str, route: str, body: Any = None, timeout: float = 60) -> tuple[str, Any]:
-    """One API call: (the answer as it came, its JSON) for a 2xx JSON answer; Exit for anything else."""
+def call(ctx: dict[str, Any], method: str, route: str, body: Any = None, timeout: float = 60,
+         on_timeout: str = "") -> tuple[str, Any]:
+    """One API call: (the answer as it came, its JSON) for a 2xx JSON answer; Exit for anything else. `on_timeout`
+    is added to the message when no answer came in `timeout` seconds."""
     try:
         status, raw = ctx["client"]._call(method, route, body, timeout=timeout)
     except TensorFactoryError as e:
         if not e.status:
-            raise Exit(1, f"{e.message[:1].upper()}{e.message[1:]}.") from None
+            hint = f" {on_timeout}" if on_timeout and e.type == "timeout" else ""
+            raise Exit(1, f"{e.message[:1].upper()}{e.message[1:]}.{hint}") from None
         answer = e._text if isinstance(e.body, (dict, list)) else None
         if e.status == 404 and (route == "/sandboxes" or closed(ctx)):
             raise Exit(1, "Sandboxes are not available on this account yet.", answer) from None
@@ -284,8 +288,10 @@ def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
     if "tools" in values:
         body["tools"] = [t.strip() for t in values["tools"].split(",") if t.strip()]
     ctx["client"] = connect()
-    # The API waits for the sandbox to start (normally a second or two, at most a minute) before it answers.
-    emit(ctx, *call(ctx, "POST", "/sandboxes", body, 120), describe)
+    # The API answers once the sandbox has started (up to 60 s) and has installed each tool (up to 600 s each):
+    # wait 120 s plus 600 s a tool.
+    hint = f"The sandbox may still be starting. Check it with: {me()} sandbox list"
+    emit(ctx, *call(ctx, "POST", "/sandboxes", body, _tools_wait(body.get("tools")), hint), describe)
     return 0
 
 

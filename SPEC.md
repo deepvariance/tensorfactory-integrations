@@ -37,13 +37,13 @@ Last updated: **2026-12-07**.
 | Key | the user's own, from the API keys page of the TensorFactory console (`TENSORFACTORY_API_KEY`, or typed in) |
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
-| Published (npm) | `@tensorfactory/vscode`: **0.3.0**, 0.3.2 on this branch. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.2**, 0.2.3 on this branch (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.1.0**, 0.2.0 on this branch |
+| Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.4**, 0.2.5 on this branch (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.2.0**, 0.2.1 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **23** · Python package **37** · installer **439** |
+| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **40** · installer **439** |
 
 ---
 
@@ -190,7 +190,10 @@ Python package has the same commands with the same output and exit codes (`packa
 standard library only, tests `packages/python/tests/test_cli.py`): a change to one is made in both. Only the wording of
 a network failure differs: npm prints `Couldn't reach <base>: <code or "no answer in N s">.`, Python the client's own
 `Couldn't reach <origin>: <reason>.` or `No answer from <origin>: <reason>.`, and a refused redirect is npm's network
-error but Python's `TensorFactory answered HTTP 302.`. The exit code is 1 in both.
+error but Python's `TensorFactory answered HTTP 302.`. The exit code is 1 in both. `create` waits 120 s plus 600 s for
+each tool in `--tools` (the API answers once each one is installed), and when no answer comes in that time both add
+`The sandbox may still be starting. Check it with: tf sandbox list`. The Python client's `sandboxes.create` and
+`sandboxes.install_tools` wait the same, and its timeout errors have `type` `"timeout"`.
 The curl door has no `sandbox` command.
 
 **API contract.** All routes need `Authorization: Bearer tf_...`. Errors use the API's standard body
@@ -199,10 +202,11 @@ is 404 `not_found`.
 
 | Route | Request | Success |
 |---|---|---|
-| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (≤20, each a hostname or `*.hostname`, lower-case, no scheme, port or path), idle_timeout_s?: integer 60-3600 (default 300)}` | 201 sandbox |
+| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (≤20, each a hostname or `*.hostname`, lower-case, no scheme, port or path), idle_timeout_s?: integer 60-3600 (default 300), tools?: string[] (≤8 catalogue names such as trivy or gitleaks, each installed before the answer, up to 600 s each)}` | 201 sandbox |
 | `GET /v1/sandboxes` | | 200 `{sandboxes: [sandbox]}`: the caller's, not deleted, newest first, at most 100 |
 | `GET /v1/sandboxes/{id}` | | 200 sandbox |
 | `POST /v1/sandboxes/{id}/exec` | `{command: string (1-8000 chars), cwd?: string (absolute path, default "/workspace"), timeout_s?: integer 1-600 (default 120)}` | 200 `{exit_code, stdout, stderr, duration_ms, truncated}`, stdout and stderr each cut at 1,048,576 bytes |
+| `POST /v1/sandboxes/{id}/tools` | `{tools: string[] (1-6 catalogue names, installed one after another, up to 600 s each)}` | 200 `{sandbox: id, results: [{tool, installed, exit_code, stderr}]}`, 502 with the same body when one failed; 409 when the sandbox has run too long to open new hosts (create it with `tools` instead) |
 | `POST /v1/sandboxes/{id}/stop` | | 200 sandbox (`stopped`) |
 | `POST /v1/sandboxes/{id}/resume` | | 200 sandbox (`running`) |
 | `DELETE /v1/sandboxes/{id}` | | 200 sandbox (`deleted`) |
