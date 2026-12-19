@@ -43,7 +43,7 @@ Last updated: **2026-12-19**.
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **32** · Python package **44** · installer **550** |
+| Tests | CLI **46** · provider **44** · npm CLI **32** · Python package **45** · installer **550** |
 
 ---
 
@@ -324,7 +324,7 @@ whether to install or uninstall or completely remove or submit feedback", a comm
 "searchable like autocomplete", "an option for performance test as well and status of the cloud service and status of
 each model, like in a scrolling screen", "simple but powerful. Same thing for the Python library as well".
 
-`tf` with no arguments on a terminal opens a menu (`install.sh` `main_menu`); each row is also a command, so nothing
+`tf` with no arguments on a terminal opens a menu (`install.sh` `show_main_menu`); each row is also a command, so nothing
 needs the menu:
 
 | Row | Command | What it does |
@@ -337,10 +337,10 @@ needs the menu:
 | Remove TensorFactory completely | `remove [--yes]` | every tool, the saved key, `~/.config/tensorfactory` |
 | Send feedback | `feedback` | a filled-in GitHub issue or email, for the user to send |
 
-- **Search lists** (`search_list`): the model pickers (setup, speedtest) and the models list take typed words: a row
+- **Search lists** (`show_search_list`): the model pickers (setup, speedtest) and the models list take typed words: a row
   stays when it holds every word, any case, in its id or its note. Up/down, page up/down, Backspace, Enter, Esc.
   Letters are text there, so `j`/`k`/`q` don't move or quit as they do in the other menus. A lone Esc is told from an
-  arrow key by a 0.3 s wait (`skey`); 0.1 s split the arrow keys of the pty tests, whose keys arrive 0.15 s apart.
+  arrow key by a 0.3 s wait (`read_search_key`); 0.1 s split the arrow keys of the pty tests, whose keys arrive 0.15 s apart.
   Without arrow keys (`TF_PLAIN`) it asks for words, then a number.
 - **`models`**: the API is up when `GET /models` answers JSON with `items` or `data`; it shows the time it took and
   how many models are available and how many `soon`. A row: id, then kind (`language` shows as chat), price
@@ -362,13 +362,17 @@ needs the menu:
   typed here, then opened as `issues/new?title=&body=` on this repo or a `mailto:` to support@tensorfactory.ai; the
   user sends it. The body adds the version (`TF_VERSION`, set by the wrappers), `uname -sr` and the tools set up,
   never the key or paths.
-- **Folders**: setup notes each folder it makes (`$STATE/dirs`, `new_dirs`) and uninstall removes them once empty
-  (`undo_dirs`), deepest first. A tool counts as found from its folder only when the folder holds a file setup didn't
-  write (`lived_in`): an empty folder, or one with only a setup's files, was left over.
+- **Folders**: setup notes each folder it makes (`$STATE/dirs`, `note_new_folders`) and uninstall removes them once empty
+  (`remove_made_folders`), deepest first. A tool counts as found from its folder only when the folder holds a file setup didn't
+  write (`holds_tool_files`): an empty folder, or one with only a setup's files, was left over.
 
 Python: `TensorFactory().status()` answers `{"up", "ms", "models"}` (or `{"up": False, "error"}` without raising);
 `speedtest(model, runs=3, max_tokens=128)` answers the middle `first_token_s` and `tokens_per_s`, each run, the tokens
-used and `cost_usd`.
+used and `cost_usd`. `build_feedback_links(message, kind)` (no key, no request) answers the issue and email links
+`tf feedback` opens, the body adding the package version and OS.
+
+New functions in `install.sh` follow the tensorfactory repo's `docs/architecture/code-style.md` where it fits shell:
+verb-first names in full words, functions under 40 lines, comments that say what code does.
 
 ---
 
@@ -940,7 +944,7 @@ or a comment.
 | CI passed a stale/duplicate `.vsix` | `git add *.vsix` staged the new file but not the old one's deletion; the check globbed two files. | assert exactly one `.vsix`; `git rm` the old |
 | `npm test` failed on a fresh clone | Root `node --test` recursed into `extension/`, whose tests need `dist/`. | scope the glob: `node --test test/*.test.js` |
 | `node --test test/` crashed | Node tried to `require()` the directory. | use `test/*.test.js` |
-| `tf` offered Kilo Code on a Mac without it | Setup made `~/.config/kilo` for its file; uninstall put the file back but left the folder, and `found` took any existing config folder as the tool. A later `--yes` or guided setup then set up Kilo again (seen 2026-12-19: the folder was born 2026-12-07 during installer testing). | setup notes the folders it makes and uninstall removes them (`new_dirs`, `undo_dirs`); a folder counts only with a file setup didn't write (`lived_in`) |
+| `tf` offered Kilo Code on a Mac without it | Setup made `~/.config/kilo` for its file; uninstall put the file back but left the folder, and `found` took any existing config folder as the tool. A later `--yes` or guided setup then set up Kilo again (seen 2026-12-19: the folder was born 2026-12-07 during installer testing). | setup notes the folders it makes and uninstall removes them (`note_new_folders`, `remove_made_folders`); a folder counts only with a file setup didn't write (`holds_tool_files`) |
 
 ---
 

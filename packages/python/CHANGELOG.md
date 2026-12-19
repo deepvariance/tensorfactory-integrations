@@ -2,7 +2,7 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-19)
 
 - `tf` on its own opens a menu: set up, service and model status, speed test, check and repair, take TensorFactory out
   of some tools, remove it completely, or send feedback. Every row is also a command. `tf setup` is the guided setup
@@ -18,7 +18,7 @@ All notable changes to the PyPI package `tensorfactory` (the Python client, and 
 - Uninstall also removes the folders setup made. A tool is no longer counted as installed because of an empty folder,
   or a folder with nothing but TensorFactory's own file in it.
 - The client has `status()`, whether the API answers and every model's state, and `speedtest(model)`, the same timing
-  as `tf speedtest`.
+  as `tf speedtest`. `build_feedback_links(message, kind)` gives a filled-in GitHub issue link and email link.
 
 ## 0.2.1 (2026-12-18)
 

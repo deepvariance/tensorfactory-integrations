@@ -13,6 +13,7 @@ import http
 import json
 import mimetypes
 import os
+import platform
 import re
 import shutil
 import socket
@@ -43,6 +44,25 @@ SPEED_PROMPT = "Count from 1 to 200, separated by spaces."
 STATUS_FIELDS = ("id", "name", "kind", "status", "price_per_million_tokens_usd", "context_length", "stats")
 # The clock status() and speedtest() read (tests replace it)
 _now = time.monotonic
+# Where feedback goes, as `tf feedback` sends it: an issue on the integrations repo, or an email
+ISSUES_URL = "https://github.com/deepvariance/tensorfactory-integrations/issues/new"
+SUPPORT_EMAIL = "support@tensorfactory.ai"
+
+
+def build_feedback_links(message: str, kind: str = "Feedback") -> dict[str, str]:
+    """Links that open your feedback filled in, as `tf feedback` does: "issue" starts a GitHub issue, "email" a
+    message to support@tensorfactory.ai. Nothing is sent from here: open one and send it yourself. The text adds this
+    package's version and the OS, never the key."""
+    if not message.strip():
+        raise ValueError("the message is empty")
+    subject = f"{kind}: {message.strip()[:70]}"
+    body = f"{message.strip()}\n\n---\ntensorfactory {__version__} (Python) on {platform.system()} {platform.release()}"
+
+    def q(text: str) -> str:
+        return urllib.parse.quote(text, safe="")
+
+    return {"issue": f"{ISSUES_URL}?title={q(subject)}&body={q(body)}",
+            "email": f"mailto:{SUPPORT_EMAIL}?subject={q(subject)}&body={q(body)}"}
 
 
 def _middle(values: list[Any]) -> Any:

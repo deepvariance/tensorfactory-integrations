@@ -100,6 +100,9 @@ print(r["first_token_s"], r["tokens_per_s"], r["cost_usd"])
 `status()` reports an API that doesn't answer as `{"up": False, "error": ...}` instead of raising. `speedtest()` times
 3 streamed replies of up to 128 tokens and gives the middle values, each run, and what they cost.
 
+`build_feedback_links("It hangs on step 2", "Problem")` gives two links with your message filled in: `"issue"` starts a
+GitHub issue and `"email"` a message to support@tensorfactory.ai. Nothing is sent until you send it.
+
 ## Sandboxes
 
 A sandbox is an isolated microVM with its own kernel and OpenCode inside. It can reach TensorFactory's API and the

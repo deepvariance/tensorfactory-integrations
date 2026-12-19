@@ -197,6 +197,17 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.tf.speedtest("m1", runs=0)
 
+    def test_feedback_links_fill_in_an_issue_and_an_email_without_the_key(self):
+        os.environ["TENSORFACTORY_API_KEY"] = "tf_secret_key"
+        links = tf_client.build_feedback_links("It hangs on step 2", "Problem")
+        self.assertTrue(links["issue"].startswith(
+            "https://github.com/deepvariance/tensorfactory-integrations/issues/new?title=Problem%3A%20It%20hangs"))
+        self.assertTrue(links["email"].startswith("mailto:support@tensorfactory.ai?subject=Problem%3A%20It%20hangs"))
+        self.assertIn(f"tensorfactory%20{tf_client.__version__}", links["issue"])
+        self.assertNotIn("tf_secret_key", links["issue"] + links["email"])
+        with self.assertRaises(ValueError):
+            tf_client.build_feedback_links("  ")
+
     def test_embed_answers_vectors_in_input_order(self):
         data = [{"index": 1, "embedding": [0.2]}, {"index": 0, "embedding": [0.1]}]
         self.api.routes[("POST", "/v1/embeddings")] = ok({"data": data})

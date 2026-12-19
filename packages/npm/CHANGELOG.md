@@ -2,7 +2,7 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-19)
 
 - `tf` on its own opens a menu: set up, service and model status, speed test, check and repair, take TensorFactory out
   of some tools, remove it completely, or send feedback. Every row is also a command. `tf setup` is the guided setup
