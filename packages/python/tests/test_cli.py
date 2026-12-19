@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -200,6 +201,14 @@ class CliTest(unittest.TestCase):
         bad = self.run_module("no-such-tool")
         self.assertEqual(bad.returncode, 2)
         self.assertIn("no-such-tool", bad.stderr)
+
+    @unittest.skipIf(os.name == "nt", "install.sh needs a POSIX shell")
+    def test_remove_says_how_to_remove_the_python_command(self):
+        with tempfile.TemporaryDirectory() as home:
+            r = self.run_module("remove", "--yes", env={"HOME": home, "XDG_CONFIG_HOME": f"{home}/.config"})
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Nothing of TensorFactory's is on this computer", r.stdout)
+        self.assertIn("uv tool uninstall tensorfactory", r.stdout)
 
 
 if __name__ == "__main__":

@@ -47,12 +47,26 @@ The examples below use `tf`. Without a global install, use `npx tensorfactory` i
 ## Set up your coding tools
 
 ```sh
-tf                      # asks which tools to set up
+tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback
+tf setup                # asks which tools to set up
 tf opencode aider       # sets up the tools you name
 tf status               # shows where TensorFactory is set up
 tf doctor               # checks every setup, makes one test call and offers to repair it
 tf uninstall            # puts every file back the way it was
+tf remove               # also deletes the saved key and every record TensorFactory kept here
 ```
+
+In every model list you can type part of a name to narrow it down.
+
+## Check the service and time a model
+
+```sh
+tf models               # is the API up, and each model's price, context and recent record
+tf speedtest            # times 3 short replies: first token and tokens per second, and what they cost
+tf feedback             # opens a filled-in GitHub issue or email with your message, for you to send
+```
+
+`tf models` needs no key. `tf speedtest --model <id>` skips the list, so it works in scripts.
 
 Works with OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Interpreter, Codex CLI, Qwen Code, Crush, oh-my-pi,
 Hermes Agent, OpenClaw and Factory Droid. Nine of them have a recorded test run, listed in the

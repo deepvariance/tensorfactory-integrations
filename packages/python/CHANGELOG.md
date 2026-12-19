@@ -2,6 +2,24 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.3.0 (unreleased)
+
+- `tf` on its own opens a menu: set up, service and model status, speed test, check and repair, take TensorFactory out
+  of some tools, remove it completely, or send feedback. Every row is also a command. `tf setup` is the guided setup
+  that `tf` used to start.
+- `tf remove` takes TensorFactory out of every tool, deletes the saved key (a key from a browser sign-in is turned off
+  too) and deletes everything in `~/.config/tensorfactory`. It asks first, or takes `--yes`.
+- `tf models` shows whether the API is up and every model's kind, price, context and, where the API has them, how its
+  recent runs went. On a terminal you can type to search and press Enter to see one model. It needs no key.
+- `tf speedtest` times 3 streamed replies from a model: how soon the first token comes and the tokens per second,
+  and what the test cost. `--model <id>` skips the list.
+- `tf feedback` opens a filled-in GitHub issue or email with your message and the version. You send it.
+- You can type to search every model list, in setup too.
+- Uninstall also removes the folders setup made. A tool is no longer counted as installed because of an empty folder,
+  or a folder with nothing but TensorFactory's own file in it.
+- The client has `status()`, whether the API answers and every model's state, and `speedtest(model)`, the same timing
+  as `tf speedtest`.
+
 ## 0.2.1 (2026-12-18)
 
 - `tf sandbox create --tools` and `tf.sandboxes.create(tools=[...])` wait for the tools to install: 2 minutes, plus 10

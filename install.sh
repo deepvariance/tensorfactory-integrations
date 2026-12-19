@@ -1,8 +1,9 @@
 #!/bin/sh
-# Usage: curl -fsSL <url>/install.sh | sh                                   (asks what to set up)
+# Usage: curl -fsSL <url>/install.sh | sh                                   (opens the menu)
 #        curl -fsSL <url>/install.sh | sh -s -- <tool>... [--model <id>] [--yes] [--uninstall]
-#        sh install.sh status | doctor | login | uninstall
-# Sets up TensorFactory in coding tools, checks the setup, or takes it out again. Tools: see TOOLS below.
+#        sh install.sh setup | status | models | speedtest | doctor | login | uninstall | remove | feedback
+# Sets up TensorFactory in coding tools, checks the setup and the service, times a model, or takes it all out again.
+# Tools: see TOOLS below.
 # shellcheck disable=SC2016  # the single-quoted strings are jq filters, expanded by jq
 set -eu
 
@@ -17,6 +18,10 @@ END_MARK='<<< tensorfactory'
 UA='TensorFactory-installer/2'   # the User-Agent of every request this script makes
 KEYS_URL=https://tensorfactory.ai/settings/keys   # the API keys page, where a key is made or revoked
 ME=${TF_CMD:-install.sh}   # how hints name this command (the npm and Python wrappers set tensorfactory)
+# The npm and Python wrappers set TF_WRAPPER (npm or pypi) and TF_VERSION: feedback names the version, remove says how to
+# remove the command itself.
+ISSUES_URL=https://github.com/deepvariance/tensorfactory-integrations/issues/new
+SUPPORT_EMAIL=support@tensorfactory.ai
 
 say() { printf '%s\n' "$*"; }
 # Exit codes: 0 done, 1 something failed, 2 a bad option, command, tool name or argument (bad_usage).
@@ -56,16 +61,21 @@ name_of() {
 usage() {
   if banner; then say ''; fi
   cat <<EOF
-Set up TensorFactory in your coding tools, check it, or take it out again.
+Set up TensorFactory in your coding tools, check the service, time a model, or take it all out again.
 
-  $ME                          ask which tools to set up (needs a terminal)
+  $ME                          open the menu (needs a terminal)
+  $ME setup                    pick the tools to set up
   $ME <tool>... [--model <id>] set up these tools
   $ME --yes                    set up every tool found on this computer, without asking
   $ME <tool> --uninstall       put that tool's files back the way they were
   $ME uninstall                take TensorFactory out of every tool
+  $ME remove                   remove everything this command put on this computer, the saved key too
   $ME status                   show where TensorFactory is set up
+  $ME models                   the service and each model: up or not, prices, speed (type to search)
+  $ME speedtest [--model <id>] time a model: how soon its first token comes, and tokens per second
   $ME doctor                   check the setup and offer to repair it
   $ME login                    sign in with your browser and save a new API key
+  $ME feedback                 report a problem or send an idea
 
 Tools: $TOOLS
 The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
@@ -84,7 +94,8 @@ while [ $# -gt 0 ]; do
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) bad_usage "unknown option $1 (try --help)" ;;
-    status|doctor|login|uninstall) [ -z "$CMD" ] || bad_usage "one command at a time, please"; CMD=$1 ;;
+    status|doctor|login|uninstall|setup|models|speedtest|remove|feedback)
+      [ -z "$CMD" ] || bad_usage "one command at a time, please"; CMD=$1 ;;
     *) case " $TOOLS " in *" $1 "*) ;; *) bad_usage "I don't know '$1' yet. Pick one of: $TOOLS" ;; esac
        case " $TOOL_LIST " in *" $1 "*) ;; *) TOOL_LIST="${TOOL_LIST:+$TOOL_LIST }$1" ;; esac ;;
   esac
@@ -168,6 +179,27 @@ key() {
         case $k2 in *65*) echo up ;; *66*) echo down ;; *) echo quit ;; esac ;;
     106) echo down ;; 107) echo up ;; 113|3) echo quit ;; 97) echo all ;;
     *) printf '%b\n' "\\0$(printf '%03o' "$k")" ;;
+  esac
+}
+# skey: one key press in a search list, where letters are typed text: up, down, pgup, pgdn, enter, back, quit (Esc or
+# end of input), the character itself, or none. On a terminal a lone Esc is told from an arrow key by a 0.3 s wait.
+skey() {
+  k=$(dd bs=1 count=1 <&3 2>/dev/null | od -An -tu1 | tr -d ' \n')
+  case $k in
+    '') echo quit ;;
+    10|13) echo enter ;;
+    127|8) echo back ;;
+    9) echo down ;;
+    27) if [ -n "$TTY_SAVED" ]; then stty min 0 time 3 <&3 2>/dev/null || :; fi
+        k2=$(dd bs=1 count=2 <&3 2>/dev/null | od -An -tu1 | tr -s ' \n' ' ')
+        case $k2 in *' 91 53 '|*' 91 54 ') dd bs=1 count=1 <&3 > /dev/null 2>&1 || : ;; esac   # the ~ of page up/down
+        if [ -n "$TTY_SAVED" ]; then stty min 1 time 0 <&3 2>/dev/null || :; fi
+        case $k2 in
+          *' 91 65 '|*' 79 65 ') echo up ;; *' 91 66 '|*' 79 66 ') echo down ;;
+          *' 91 53 ') echo pgup ;; *' 91 54 ') echo pgdn ;; *) echo quit ;;
+        esac ;;
+    92) echo none ;;   # a backslash would reach awk -v as an escape
+    *) if [ "$k" -ge 32 ] && [ "$k" -le 126 ]; then printf '%b\n' "\\0$(printf '%03o' "$k")"; else echo none; fi ;;
   esac
 }
 # ask_line <question> <default>: one line of text from the terminal, the default on an empty answer
@@ -303,6 +335,112 @@ menu_plain() {
     [ "$a" -ge 1 ] && [ "$a" -le "$M_N" ] || a=1
     menu_result "$a"
   fi
+}
+
+# ---------- the search list ----------
+# The rows are menu_add's M_LABEL_<n> and M_NOTE_<n>. search_list <title> <pick|browse> shows them under a search line:
+# typing narrows the list to the rows holding every typed word (any case), up/down and page up/down move, Esc stops.
+# pick: Enter picks the row, PICKS is its number. browse: Enter shows the row (search_show <n>, which may set S_ACT and
+# return 0 to leave the list), then the list again. Without arrow keys (TF_PLAIN, or a terminal that can't do them) it
+# asks for words, then a number. False on Esc or the end of input.
+S_SHOWN=0 S_ACT='' S_COLS=0
+search_hay() {
+  i=1
+  while [ "$i" -le "$M_N" ]; do eval "printf '%s %s\n' \"\$M_LABEL_$i\" \"\$M_NOTE_$i\""; i=$((i + 1)); done \
+    | tr '[:upper:]' '[:lower:]' > "$TMP/hay"
+}
+search_hits() {  # S_HITS: the row numbers that hold every word of Q, S_COUNT: how many
+  S_HITS=$(awk -v q="$Q" 'BEGIN { n = split(tolower(q), w, " ") }
+    { for (i = 1; i <= n; i++) if (!index($0, w[i])) next; printf "%d ", NR }' "$TMP/hay")
+  S_COUNT=$(printf '%s' "$S_HITS" | wc -w | tr -d ' ')
+}
+search_row() {  # $1 row number, $2 1 for the cursor's row: one line, cut to the terminal's width
+  eval "l=\$M_LABEL_$1 nt=\$M_NOTE_$1"
+  if [ -n "$2" ]; then c=$(paint 36 '›'); else c=' '; fi
+  if [ "$S_COLS" -gt 50 ]; then nt=$(printf '%s' "$nt" | cut -c1-$((S_COLS - 46))); fi
+  printf "$e"'  %s %-40s %s\n' "$c" "$l" "$(dim "$nt")"
+}
+search_draw() {  # $1 the cursor, a place in S_HITS: the search line, up to 12 rows around the cursor, a count
+  e=''; [ -z "$LIVE" ] || e='\033[2K'
+  printf "$e"'  %s %s%s\n' "$(paint 36 'Search:')" "$Q" "$(dim '_')" >&4
+  top=1
+  if [ "$S_COUNT" -gt 12 ]; then top=$(($1 - 6)); [ "$top" -ge 1 ] || top=1; [ $((top + 11)) -le "$S_COUNT" ] || top=$((S_COUNT - 11)); fi
+  j=0 rows=0
+  for n in $S_HITS; do
+    j=$((j + 1)); [ "$j" -ge "$top" ] || continue; [ "$rows" -lt 12 ] || break
+    if [ "$j" = "$1" ]; then search_row "$n" 1 >&4; else search_row "$n" '' >&4; fi
+    rows=$((rows + 1))
+  done
+  if [ "$S_COUNT" -eq 0 ]; then printf "$e"'  %s\n' "$(dim 'Nothing matches. Backspace widens the search.')" >&4; rows=1; fi
+  printf "$e"'  %s\n' "$(dim "$S_COUNT of $M_N")" >&4
+  S_SHOWN=$((rows + 2))
+}
+search_clear() {  # take the drawn list off the screen (a file just keeps it)
+  if [ -n "$LIVE" ] && [ "$S_SHOWN" -gt 0 ]; then
+    printf '\033[%dA' "$S_SHOWN" >&4; i=0; while [ "$i" -lt "$S_SHOWN" ]; do printf '\033[2K\n' >&4; i=$((i + 1)); done
+    printf '\033[%dA' "$S_SHOWN" >&4
+  fi
+  S_SHOWN=0
+}
+search_list() {
+  S_KIND=$2 S_ACT='' Q='' PICKS=''; tty_open
+  [ -t 4 ] && LIVE=1 || LIVE=''
+  S_COLS=$( (stty size <&3) 2>/dev/null | cut -d' ' -f2); case $S_COLS in ''|*[!0-9]*) S_COLS=0 ;; esac
+  search_hay; search_hits
+  if [ -z "$KEYS" ]; then search_plain "$1"; return; fi
+  if [ "$S_KIND" = pick ]; then hint='type to search, up/down to move, enter to pick, esc to stop'
+  else hint='type to search, up/down to move, enter to see one, esc to leave'; fi
+  ask_out "$(bold "$1")  $(dim "$hint")
+"
+  cur=1; raw_on; search_draw "$cur"
+  while :; do
+    a=$(skey)
+    case $a in
+      up) [ "$cur" -le 1 ] || cur=$((cur - 1)) ;;
+      down) [ "$cur" -ge "$S_COUNT" ] || cur=$((cur + 1)) ;;
+      pgup) cur=$((cur - 10)); [ "$cur" -ge 1 ] || cur=1 ;;
+      pgdn) cur=$((cur + 10)); [ "$cur" -le "$S_COUNT" ] || cur=$S_COUNT; [ "$cur" -ge 1 ] || cur=1 ;;
+      back) Q=${Q%?}; search_hits; cur=1 ;;
+      none) continue ;;
+      quit) search_clear; raw_off; [ "$S_KIND" = browse ] || ask_out "Stopped.
+"; return 1 ;;
+      enter) if [ "$S_COUNT" -gt 0 ]; then
+               PICKS=$(printf '%s' "$S_HITS" | cut -d' ' -f"$cur")
+               [ "$S_KIND" = pick ] && break
+               search_clear; raw_off
+               if search_show "$PICKS"; then return 0; fi
+               raw_on
+             fi ;;
+      *) Q="$Q$a"; search_hits; cur=1 ;;
+    esac
+    search_clear; search_draw "$cur"
+  done
+  search_clear; raw_off
+  eval "ask_out \"  \$(tick) \$M_LABEL_$PICKS
+\""
+}
+search_plain() {  # $1 title: words to search for, the matching rows numbered, then a number (pick)
+  while :; do
+    ask_out "$1: words to search for, or Enter for all: "
+    IFS= read -r Q <&3 || return 1
+    [ -t 3 ] || ask_out "$Q
+"
+    search_hits
+    [ "$S_COUNT" -eq 0 ] || break
+    ask_out "Nothing matches.
+"
+  done
+  j=0
+  for n in $S_HITS; do j=$((j + 1)); eval "ask_out \"\$(printf '  %2d) %-40s %s' \"\$j\" \"\$M_LABEL_$n\" \"\$M_NOTE_$n\")
+\""; done
+  [ "$S_KIND" = pick ] || return 0
+  ask_out "Number (Enter for 1): "
+  IFS= read -r a <&3 || return 1
+  case $a in ''|*[!0-9]*) a=1 ;; esac
+  [ "$a" -ge 1 ] && [ "$a" -le "$S_COUNT" ] || a=1
+  PICKS=$(printf '%s' "$S_HITS" | cut -d' ' -f"$a")
+  eval "ask_out \"  \$(tick) \$M_LABEL_$PICKS
+\""
 }
 
 # ---------- the key ----------
@@ -512,12 +650,24 @@ seal() {  # record each file's checksum once every change is in
 # put <file>: write stdin to the file in one step (a temp file beside it, then a rename), keeping its mode.
 # A symlinked file (a dotfiles repo) is written through the link instead, so the link stays.
 put() {
-  d=$(dirname "$1"); mkdir -p "$d"
+  d=$(dirname "$1"); new_dirs "$d"; mkdir -p "$d"
   if [ -L "$1" ]; then cat > "$1"; return; fi
   t=$(mktemp "$d/.tensorfactory.XXXXXX")
   if [ -e "$1" ]; then cp -p "$1" "$t"; fi
   if cat > "$t" && mv -f "$t" "$1"; then return; fi
   rm -f "$t"; die "couldn't write $1"
+}
+
+# new_dirs <folder>: during a setup, note in $STATE/dirs each folder about to be made on the way to it. Uninstall removes
+# them again once they are empty: a folder left behind would look like the tool's own (found).
+new_dirs() {
+  [ -n "${INSTALLING:-}" ] && [ -n "$STATE" ] || return 0
+  nd=$1
+  while [ ! -d "$nd" ]; do printf '%s\n' "$nd" >> "$STATE/dirs"; nd=$(dirname "$nd"); done
+}
+undo_dirs() {  # remove the folders setup made, deepest first, each only once it is empty again
+  [ -s "$STATE/dirs" ] || return 0
+  awk '{ print length($0) "\t" $0 }' "$STATE/dirs" | sort -rn | cut -f2- | while IFS= read -r d; do rmdir "$d" 2>/dev/null || :; done
 }
 
 # jq_set <file> <paths> <filter> [jq args...]: apply a jq filter to a JSON file (missing file = {}); refuse anything jq
@@ -872,8 +1022,9 @@ uninstall() {
     say "TensorFactory isn't set up in $TOOL by this script."; rm -rf "$STATE"
   else
     undo_files
+    undo_dirs
     if [ -n "$kept" ]; then
-      rm -f "$MANIFEST" "$STATE/info"; say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
+      rm -f "$MANIFEST" "$STATE/info" "$STATE/dirs"; say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
     else
       rm -rf "$STATE"; say "Took TensorFactory out of $TOOL. Every file is back the way it was."
     fi
@@ -893,8 +1044,16 @@ vsc_ext() {  # a VS Code-family extension folder whose name starts with $1
 }
 cmd_or_dir() {  # $1 command, $2 folder
   if have "$1"; then echo "$1 command"
-  elif [ -d "$2" ]; then case $2 in "$HOME"/*) echo "settings in ~/${2#"$HOME"/}" ;; *) echo "settings in $2" ;; esac
+  elif lived_in "$2"; then case $2 in "$HOME"/*) echo "settings in ~/${2#"$HOME"/}" ;; *) echo "settings in $2" ;; esac
   else return 1; fi
+}
+# lived_in <folder>: true when it holds a file this script didn't write. An empty folder, or one with nothing but a
+# setup's own files, is left over (by an uninstalled tool, or an earlier setup) and is no sign the tool is here.
+lived_in() {
+  [ -d "$1" ] || return 1
+  if ls "$TF_DIR"/installs/*/manifest > /dev/null 2>&1; then cut -f1 "$TF_DIR"/installs/*/manifest > "$TMP/ours"
+  else : > "$TMP/ours"; fi
+  find "$1" \( -type f -o -type l \) 2>/dev/null | grep -Fvx -f "$TMP/ours" | grep -q .
 }
 found() {
   case $1 in
@@ -1011,16 +1170,18 @@ run_tool() {
 }
 
 # ---------- models, prices and the test call ----------
-# chat_models: one line per chat model, most-run first: id <tab> "$in / $out per 1M tokens, N K context"
+# A price as the console shows it: cents for a dollar or more, the exact figure below a cent. A context size: 1M, 256K.
+JQ_USD='def usd: if . == null then null elif . < 0.01 then "$\(.)" else "$" + ((. * 100 | round) / 100 | tostring
+  | if test("\\.[0-9]$") then . + "0" elif test("\\.") then . else . + ".00" end) end;
+  def size: if . >= 1000000 then "\((. / 1048576 * 10 | round) / 10)M" else "\((. / 1024) | round)K" end;'
+# chat_models: one line per chat model, most-run first: id <tab> "$in / $out per 1M tokens, 256K context"
 chat_models() {
-  jq -r '
+  jq -r "$JQ_USD"'
     def chat: if has("kind") then .kind == "language" or .kind == "chat"
       else .context_length != null or (try (.capabilities.context != null) catch false) end;
-    def usd: if . == null then null elif . < 0.01 then "$\(.)" else "$" + ((. * 100 | round) / 100 | tostring
-      | if test("\\.[0-9]$") then . + "0" elif test("\\.") then . else . + ".00" end) end;
     def note: ((.price_per_million_tokens_usd // {}) as $p
       | [if $p.input != null then "\($p.input | usd) in / \($p.output | usd) out per 1M tokens" else empty end,
-         ((.context_length // (try .capabilities.context catch null)) | numbers | "\((. / 1024) | floor)K context")]
+         ((.context_length // (try .capabilities.context catch null)) | numbers | "\(size) context")]
       | join(", "));
     def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
     def tools: (try .capabilities.tools catch null) as $c | if ($c | type) == "boolean" then $c else .tools == true end;
@@ -1030,7 +1191,19 @@ chat_models() {
     | $all | sort_by(.id as $i | ($top | index($i)) // 1e9)[]
     | "\(.id)\t\(note)\(if $flags and (tools | not) then ", no tool calls" else "" end)"' --arg first "$MODEL" "$TMP/models.json"
 }
-model_note() { chat_models | awk -F '\t' -v m="$1" '$1 == m { print $2; exit }'; }
+# pick_from_list <title> <word for the first row>: the chat models in a search list, the one pick_model chose (MODEL)
+# first; sets MODEL, its prices and context. False when stopped.
+pick_from_list() {
+  chat_models > "$TMP/chat"
+  menu_reset; first=1
+  while IFS='	' read -r id note; do
+    if [ -n "$first" ]; then note="$2, $note"; first=''; fi
+    menu_add "$id" "$note" '' ''
+  done < "$TMP/chat"
+  search_list "$1" pick || return 1
+  MODEL=$(sed -n "${PICKS}p" "$TMP/chat" | cut -f1)
+  pick_model
+}
 # test_call: one 1-token Chat Completions call with the saved key. It proves the key, the address and the model answer;
 # it doesn't start the tool itself. Sets CALL_FIX to a plain next step when it fails.
 CALL_FIX=''
@@ -1124,13 +1297,17 @@ doctor() {
 }
 
 # ---------- the guided setup ----------
+# title <plain title>: the wordmark at a first run (no key, no tool set up yet) and each time this runs as the installer
+# script itself (no wrapper's TF_CMD: curl | sh). Otherwise, or where it can't be drawn, the plain title.
+title() {
+  if { [ -z "${TF_CMD:-}" ] || { [ ! -d "$TF_DIR/installs" ] && [ ! -s "$KEY_FILE" ]; }; } && banner; then :
+  else say "$(bold "$1")"; fi
+  say ''
+}
 wizard() {
   WIZARD=1
-  # the wordmark at a first setup (no key, no tool set up yet), and each time this runs as the installer script itself
-  # (no wrapper's TF_CMD: curl | sh). Otherwise, or where it can't be drawn, one plain title
-  if { [ -z "${TF_CMD:-}" ] || { [ ! -d "$TF_DIR/installs" ] && [ ! -s "$KEY_FILE" ]; }; } && banner; then :
-  else say "$(bold 'TensorFactory setup')"; fi
-  say ''
+  # the menu already drew its title; `setup` on its own draws one
+  if [ -z "${MENU:-}" ]; then title 'TensorFactory setup'; fi
   # found tools first and ticked, then the ones already set up, then the rest
   ORDER=''
   for t in $TOOLS; do if ! set_up "$t" && found "$t" > /dev/null; then ORDER="$ORDER $t"; fi; done
@@ -1148,21 +1325,11 @@ wizard() {
   if [ -z "$CHOSEN" ]; then say "Nothing picked."; return 0; fi
   say ''
   get_key
-  if [ -n "$MODEL" ]; then safe "the model id" "$MODEL"; fi
+  tag='suggested'
+  if [ -n "$MODEL" ]; then safe "the model id" "$MODEL"; tag='your --model'; fi
   pick_model
   say ''
-  menu_reset
-  menu_add "Use $MODEL" "$(model_note "$MODEL")" '' ''
-  menu_add 'Pick another model' '' '' ''
-  menu single 'Which model should they start with?' || exit 1
-  if [ "$PICKS" = 2 ]; then
-    menu_reset
-    chat_models > "$TMP/chat"
-    while IFS='	' read -r id note; do menu_add "$id" "$note" '' ''; done < "$TMP/chat"
-    menu single 'Models' || exit 1
-    MODEL=$(sed -n "${PICKS}p" "$TMP/chat" | cut -f1)
-    pick_model
-  fi
+  pick_from_list 'Which model should they start with?' "$tag" || exit 1
   safe "the model id" "$MODEL"
   names=''; for t in $CHOSEN; do names="${names:+$names, }$(name_of "$t")"; done
   say ''
@@ -1189,6 +1356,291 @@ wizard() {
   [ "$fail_n" -eq 0 ]
 }
 
+# ---------- the service and the models ----------
+# What a model is, its price, context and recent record, for the models list and a model's page
+JQ_MODEL="$JQ_USD"'
+  def kindname: {language: "chat", chat: "chat", image: "image", video: "video", speech: "speech to text",
+    tts: "text to speech", embedding: "embeddings", music: "music", decision: "decisions"}[.kind // ""] // (.kind // "model");
+  def price: (.price_per_million_tokens_usd // {}) as $p
+    | if $p.input != null and ($p.output // 0) > 0 then "\($p.input | usd) in / \($p.output | usd) out per 1M tokens"
+      elif $p.input != null then "\($p.input | usd) per 1M tokens"
+      elif (.price_per_image_usd | type) == "number" then "\(.price_per_image_usd | usd) per image"
+      else empty end;
+  def ctx: .context_length | numbers | select(. > 0) | "\(size) context";
+  def stat: .stats | objects | select(.p95_s != null) | "p95 \(.p95_s) s, \(.success_pct)% of \(.runs) runs worked";
+  def soon: (.status // "available") != "available";
+  def models: [(.items // .data // [])[] | objects];'
+# service: is the API up? GET /models needs no key. SERVICE_MS: how long it took; the list is in $TMP/models.json
+SERVICE_MS='' SERVICE_ERR=''
+service() {
+  have curl || die "curl is needed to reach TensorFactory."
+  have jq || die "jq is needed to read the model list."
+  r=$(curl --connect-timeout 10 --max-time 60 -fsS -o "$TMP/models.json" -w '%{time_total}' -A "$UA" "$BASE_URL/models" 2> "$TMP/curl-err") || r=''
+  if [ -n "$r" ] && jq -e '(.items // .data) | type == "array"' "$TMP/models.json" > /dev/null 2>&1; then
+    SERVICE_MS=$(awk -v s="$r" 'BEGIN { printf "%d", s * 1000 + 0.5 }'); return 0
+  fi
+  SERVICE_ERR=$(sed 's/^curl: ([0-9]*) //' "$TMP/curl-err" | head -1); return 1
+}
+# model_rows: id <tab> a line about it, for every model on the list: the ones you can call first, most-run first
+model_rows() {
+  jq -r "$JQ_MODEL"'(.most_run // []) as $top
+    | models | sort_by([soon, ((.id as $i | $top | index($i)) // 1e9), .id])[]
+    | "\(.id)\t" + (if soon then "coming soon" else ([kindname, price, ctx, stat] | join(", ")) end)' "$TMP/models.json"
+}
+# models_cmd: the service's state, then every model. On a terminal the list can be searched, and Enter shows a model
+# (search_show); elsewhere it is printed whole.
+models_cmd() {
+  if ! service; then
+    say "$(cross) TensorFactory's API isn't answering at $BASE_URL/models${SERVICE_ERR:+: $SERVICE_ERR}"
+    say "$(dim "Try again in a minute. If it lasts, tell us: $ME feedback")"; return 1
+  fi
+  up=$(jq "$JQ_MODEL"'[models[] | select(soon | not)] | length' "$TMP/models.json")
+  soon=$(jq "$JQ_MODEL"'[models[] | select(soon)] | length' "$TMP/models.json")
+  s=''; [ "$soon" = 0 ] || s=", $soon coming soon"
+  say "$(tick) TensorFactory's API is up: it answered in $SERVICE_MS ms. $up models you can call$s."
+  model_rows > "$TMP/rows"
+  if [ -t 1 ] && can_ask; then tty_open; fi
+  if [ -z "$TTY_OPEN" ] || [ -z "$KEYS" ]; then awk -F '\t' '{ printf "  %-40s %s\n", $1, $2 }' "$TMP/rows"; return 0; fi
+  menu_reset
+  while IFS='	' read -r id note; do menu_add "$id" "$note" '' ''; done < "$TMP/rows"
+  say ''
+  search_list 'Models' browse || return 0
+  if [ "$S_ACT" = speed ]; then
+    MODEL=$(sed -n "${PICKS}p" "$TMP/rows" | cut -f1); say ''; speedtest; return $?
+  fi
+}
+# search_show <row>: one model's page under the models list. t times a chat model (S_ACT=speed: the list closes), any
+# other key goes back to the list.
+search_show() {
+  id=$(sed -n "${1}p" "$TMP/rows" | cut -f1)
+  jq -r --arg id "$id" "$JQ_MODEL"'models[] | select(.id == $id)
+    | "  \(.id)\(if soon then "  (coming soon)" else "" end)",
+      "    What:     \(kindname)\((try .capabilities.inputs catch null) | arrays | select(length > 0) | ", takes \(join(" and "))")\(
+        if (try .capabilities.tools catch null) == true then ", calls tools" else "" end)",
+      (price | "    Price:    \(.)"),
+      (.context_length | numbers | select(. > 0) | "    Context:  \(size) tokens"),
+      (.stats | objects | select(.p95_s != null)
+        | "    Recently: \(.success_pct)% of \(.runs) runs worked in the last \(.window_days) days, p95 \(.p95_s) s")' \
+    "$TMP/models.json" > "$TMP/page"
+  chat=''; if chat_models | cut -f1 | grep -Fqx "$id"; then chat=1; fi
+  sed 's/^/ /' "$TMP/page" >&4
+  if [ -n "$chat" ]; then ask_out "$(dim '    t to time it, any other key to go back')"
+  else ask_out "$(dim '    any key to go back')"; fi
+  raw_on; a=$(skey); raw_off
+  lines=$(($(wc -l < "$TMP/page")))
+  if [ -n "$LIVE" ]; then
+    printf '\r\033[2K' >&4; i=0; while [ "$i" -lt "$lines" ]; do printf '\033[1A\033[2K' >&4; i=$((i + 1)); done
+  else ask_out '
+'; fi
+  case $a in t|T) if [ -n "$chat" ]; then S_ACT=speed; return 0; fi ;; esac
+  return 1
+}
+
+# ---------- the speed test ----------
+# speed_run: one streamed reply of up to 128 tokens, timed by curl's trace as it arrives. RUN_TTFT: seconds from sending
+# the request to the first text or thinking; RUN_TPS: the tokens after the first over the time they took (empty when
+# they all came in one piece); RUN_TOKENS and RUN_PROMPT: the usage; RUN_ERR says why it failed. The trace holds the
+# request's headers, the key among them: it only goes through the pipe to awk, which never prints a header.
+SPEED_PROMPT='Count from 1 to 200, separated by spaces.'
+SPEED_AWK='
+  function secs(t,  a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+  function flush() {
+    if (kind == "head" && st == "" && match(buf, /HTTP\/[0-9.]+ [0-9][0-9][0-9]/)) st = substr(buf, RSTART + RLENGTH - 3, 3)
+    if (kind == "data") {
+      if (buf ~ /"(content|reasoning|reasoning_content)":"[^"]/) { if (first == "") first = bts; last = bts }
+      if (match(buf, /"completion_tokens":[0-9]+/)) tok = substr(buf, RSTART + 20, RLENGTH - 20)
+      if (match(buf, /"prompt_tokens":[0-9]+/)) pt = substr(buf, RSTART + 16, RLENGTH - 16)
+      if (msg == "" && match(buf, /"message":"[^"]*"/)) msg = substr(buf, RSTART + 11, RLENGTH - 12)
+    }
+    buf = ""
+  }
+  /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\.[0-9]+ / {
+    flush(); ts = secs($1); if (base != "" && ts < base) ts += 86400
+    if (base == "") base = ts
+    kind = ""
+    if (index($0, "=> Send data") && t0 == "") t0 = ts
+    else if (index($0, "<= Recv data")) kind = "data"
+    else if (index($0, "<= Recv header")) kind = "head"
+    bts = ts; next
+  }
+  /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f]: / { if (kind != "") buf = buf substr($0, 7); next }
+  END {
+    flush(); if (t0 == "") t0 = base
+    printf "%s|%s|%s|%d|%d|%s\n", st, (first == "" ? "" : sprintf("%.2f", first - t0)),
+      (first == "" ? "" : sprintf("%.3f", last - first)), tok, pt, msg
+  }'
+speed_run() {
+  RUN_ERR='' RUN_TTFT='' RUN_TPS='' RUN_TOKENS=0 RUN_PROMPT=0
+  jq -n --arg m "$MODEL" --arg p "$SPEED_PROMPT" '{model: $m, max_tokens: 128, stream: true,
+    stream_options: {include_usage: true}, messages: [{role: "user", content: $p}]}' > "$TMP/speed.json"
+  { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
+  r=$(curl --connect-timeout 10 --max-time 300 -sS -N -o /dev/null --trace-time --trace-ascii - -X POST -A "$UA" -H "@$TMP/auth" \
+      -H 'Content-Type: application/json' --data-binary "@$TMP/speed.json" "$BASE_URL/chat/completions" 2>/dev/null | awk "$SPEED_AWK") || r=''
+  rm -f "$TMP/auth"
+  IFS='|' read -r st RUN_TTFT gen RUN_TOKENS RUN_PROMPT msg <<EOF
+$r
+EOF
+  if [ -n "$st" ] && [ "$st" != 200 ]; then RUN_ERR="TensorFactory answered $st${msg:+: $msg}"; return 1; fi
+  if [ -z "$RUN_TTFT" ]; then RUN_ERR="no reply came back${msg:+: $msg}"; return 1; fi
+  RUN_TPS=$(awk -v g="$gen" -v t="$RUN_TOKENS" 'BEGIN { if (g > 0 && t > 1) printf "%.0f", (t - 1) / g }')
+}
+middle() { sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }'; }   # stdin: numbers; the middle one
+# speedtest: three timed replies from one model (--model, or picked from the list), their middle values and their cost
+speedtest() {
+  have curl || die "curl is needed for the speed test."
+  have jq || die "jq is needed for the speed test."
+  get_key
+  if [ -n "$MODEL" ]; then
+    safe "the model id" "$MODEL"
+    read_models || die "couldn't read $BASE_URL/models. Check the key and your connection."
+    chat_models | cut -f1 | grep -Fqx "$MODEL" || die "$MODEL isn't a chat model you can call now. See the models with: $ME models"
+    pick_model
+  else
+    can_ask || die "name the model: $ME speedtest --model <id> (see them with: $ME models)"
+    pick_model
+    pick_from_list 'Which model should I time?' 'suggested' || exit 1
+    say ''
+  fi
+  say "Timing $(bold "$MODEL"): 3 streamed replies of up to 128 tokens each."
+  : > "$TMP/runs"; i=1 used_in=0 used_out=0
+  while [ "$i" -le 3 ]; do
+    if speed_run; then
+      say "  run $i: first token in $RUN_TTFT s, ${RUN_TPS:-?} tokens per second ($RUN_TOKENS tokens)"
+      printf '%s %s\n' "$RUN_TTFT" "${RUN_TPS:--}" >> "$TMP/runs"
+      used_in=$((used_in + RUN_PROMPT)) used_out=$((used_out + RUN_TOKENS))
+    else
+      say "  $(cross) run $i: $RUN_ERR"
+      case $RUN_ERR in *answered\ 4*) break ;; esac   # a refused key, model or credit won't change on the next try
+    fi
+    i=$((i + 1))
+  done
+  [ -s "$TMP/runs" ] || { say "$(cross) No run finished, so there is nothing to show."; return 1; }
+  n=$(wc -l < "$TMP/runs" | tr -d ' ')
+  ttft=$(cut -d' ' -f1 "$TMP/runs" | middle)
+  tps=$(cut -d' ' -f2 "$TMP/runs" | grep -v '^-$' | middle) || tps=''
+  if [ "$n" -gt 1 ]; then of=" (the middle of $n runs)"; else of=''; fi
+  say "$(tick) $MODEL: first token in $ttft s, ${tps:-?} tokens per second$of."
+  if [ -n "$PRICE_IN" ] && [ -n "$PRICE_OUT" ]; then
+    cost=$(awk -v a="$used_in" -v b="$used_out" -v i="$PRICE_IN" -v o="$PRICE_OUT" 'BEGIN { printf "%.6f", (a * i + b * o) / 1000000 }')
+    say "  $(dim "It used $used_in input and $used_out output tokens: about \$$cost.")"
+  fi
+}
+
+# ---------- feedback ----------
+# feedback: a problem or an idea, written here, then opened filled in as a GitHub issue or an email for you to read and
+# send. Nothing is sent from here, and the key never goes in.
+urlenc() { jq -rn --arg s "$1" '$s | @uri'; }
+feedback() {
+  have jq || die "jq is needed to fill in the feedback. Or write to $SUPPORT_EMAIL"
+  can_ask || die "feedback needs a terminal. Or open an issue at $ISSUES_URL, or write to $SUPPORT_EMAIL"
+  menu_reset
+  menu_add 'Something does not work' '' '' ''
+  menu_add 'An idea or a request' '' '' ''
+  menu_add 'Something else' '' '' ''
+  menu single 'What would you like to tell us?' || exit 1
+  case $PICKS in 1) kind='Problem' ;; 2) kind='Idea' ;; *) kind='Feedback' ;; esac
+  tty_open; raw_off
+  ask_out 'Your message, on one line (Enter on its own to stop): '
+  IFS= read -r msg <&3 || msg=''
+  [ -t 3 ] || ask_out "$msg
+"
+  [ -n "$msg" ] || { say "Nothing written, so nothing to send."; return 0; }
+  tools=$(for t in $(installed_tools); do printf '%s, ' "$(name_of "$t")"; done); tools=${tools%, }
+  about="tensorfactory ${TF_VERSION:-(install.sh)} on $(uname -sr 2>/dev/null || echo unknown), set up in: ${tools:-no tool}"
+  subject="$kind: $(printf '%s' "$msg" | cut -c1-70)"
+  body="$msg
+
+---
+$about"
+  menu_reset
+  menu_add 'Open a GitHub issue' 'in your browser, filled in: you press Submit' '' ''
+  menu_add "Email $SUPPORT_EMAIL" 'in your mail app, filled in: you press Send' '' ''
+  menu_add 'Show it here' 'to copy and send it yourself' '' ''
+  menu single 'How should it go?' || exit 1
+  case $PICKS in
+    1) url="$ISSUES_URL?title=$(urlenc "$subject")&body=$(urlenc "$body")"; open_browser "$url"
+       say "Opened a filled-in GitHub issue. Nothing is sent until you press Submit there."
+       say "$(dim "If no browser opened, go to: $url")" ;;
+    2) open_browser "mailto:$SUPPORT_EMAIL?subject=$(urlenc "$subject")&body=$(urlenc "$body")"
+       say "Opened an email to $SUPPORT_EMAIL. Nothing is sent until you press Send."
+       say "$(dim "If no mail app opened, write to $SUPPORT_EMAIL with this:")"; say "$subject"; say "$body" ;;
+    *) say "Send this to $SUPPORT_EMAIL or open an issue at $ISSUES_URL:"; say ''; say "$subject"; say "$body" ;;
+  esac
+}
+
+# ---------- taking it out ----------
+# takeout: pick which of the set-up tools to take TensorFactory out of
+takeout() {
+  list=$(installed_tools)
+  [ -n "$list" ] || { say "TensorFactory isn't set up in any tool yet, so there is nothing to take out."; return 0; }
+  menu_reset
+  for t in $list; do menu_add "$(name_of "$t")" "set up with $(sed -n 's/^model=//p' "$TF_DIR/installs/$t/info" 2>/dev/null)" '' ''; done
+  menu multi 'Take TensorFactory out of which tools?' || exit 1
+  [ -n "$PICKS" ] || { say "Nothing picked, so nothing changed."; return 0; }
+  # shellcheck disable=SC2086  # the list splits into its words
+  for i in $PICKS; do t=$(echo $list | cut -d' ' -f"$i"); state_of "$t"; uninstall; done
+}
+# remove_all: every tool set up here, the saved key (a key from a browser sign-in is turned off too) and every record of
+# this script's; then what is left for you to do: a profile line that reads the key, the command itself
+remove_all() {
+  list=$(installed_tools)
+  if [ -z "$list" ] && [ ! -e "$KEY_FILE" ] && [ ! -d "$TF_DIR" ]; then say "Nothing of TensorFactory's is on this computer."
+  else
+    say "$(bold 'Remove TensorFactory completely.') This takes away:"
+    for t in $list; do say "  - TensorFactory in $(name_of "$t"): its files go back the way they were"; done
+    if [ -s "$KEY_INFO" ] && grep -q '^source=login' "$KEY_INFO"; then
+      say "  - the saved API key \"$(sed -n 's/^key_name=//p' "$KEY_INFO")\", which is also turned off on TensorFactory"
+    elif [ -e "$KEY_FILE" ]; then say "  - the saved API key in $(tilde "$KEY_FILE") (it stays active on TensorFactory)"; fi
+    say "  - everything else in $(tilde "$TF_DIR")"
+    if [ -z "$YES" ]; then
+      can_ask || die "this removes everything above. Add --yes to go ahead."
+      ask_no "Remove all of it?" || { say "Kept everything."; return 0; }
+    fi
+    KEEP_KEY=1
+    for t in $list; do state_of "$t"; uninstall; done
+    KEEP_KEY=''
+    if [ -e "$KEY_FILE" ] || [ -e "$KEY_INFO" ]; then mkdir -p "$TF_DIR"; : > "$KEY_OWNED"; drop_key; fi   # yours too, here
+    rm -rf "$TF_DIR"
+    say "$(tick) Removed TensorFactory from this computer."
+  fi
+  for f in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
+    if [ -f "$f" ] && grep -q 'tensorfactory/api_key' "$f"; then
+      say "$(tilde "$f") still reads the key (export TENSORFACTORY_API_KEY=...): delete that line."; fi
+  done
+  case ${TF_WRAPPER:-} in
+    npm) say "$(dim 'To remove this command too: npm uninstall -g tensorfactory (nothing to do if you ran it with npx)')" ;;
+    pypi) say "$(dim 'To remove this command too: uv tool uninstall tensorfactory, pipx uninstall tensorfactory or pip uninstall tensorfactory (nothing to do if you ran it with uvx)')" ;;
+  esac
+}
+
+# ---------- the menu ----------
+# main_menu: what to do, when the command runs on a terminal with nothing else asked
+main_menu() {
+  MENU=1
+  title 'TensorFactory'
+  n=$(installed_tools | wc -w | tr -d ' ')
+  if [ "$n" -gt 0 ]; then setup_note="set up in $n now"; else setup_note='pick your coding tools'; fi
+  menu_reset
+  menu_add 'Set up TensorFactory in my tools' "$setup_note" '' ''
+  menu_add 'Service and model status' 'which models are up, their prices and speed' '' ''
+  menu_add 'Speed test a model' 'first token and tokens per second' '' ''
+  menu_add 'Check and repair my setup' '' '' ''
+  menu_add 'Take TensorFactory out of some tools' '' '' ''
+  menu_add 'Remove TensorFactory completely' 'every tool, the saved key and our records' '' ''
+  menu_add 'Send feedback' 'a problem or an idea' '' ''
+  menu single 'What would you like to do?' || exit 1
+  say ''
+  case $PICKS in
+    1) wizard ;;
+    2) models_cmd ;;
+    3) speedtest ;;
+    4) doctor ;;
+    5) takeout ;;
+    6) remove_all ;;
+    7) feedback ;;
+  esac
+}
+
 # ---------- main ----------
 # TENSORFACTORY_BASE_URL may point anywhere (a deliberate override): say so when the key would go to another host
 case $BASE_URL in
@@ -1198,6 +1650,15 @@ esac
 case $CMD in
   status) status; exit 0 ;;
   doctor) doctor; exit $? ;;
+  models) models_cmd; exit $? ;;
+  speedtest) speedtest; exit $? ;;
+  remove) remove_all; exit $? ;;
+  feedback) feedback; exit $? ;;
+  setup)
+    if [ -z "$YES" ]; then
+      can_ask || die "setup needs a terminal. Name the tools instead ($ME <tool>...), or add --yes to set up the ones found here."
+      safe "the URL" "$BASE_URL"; wizard; exit $?
+    fi ;;
   login)
     YES=''; can_ask || die "login needs a terminal. Set TENSORFACTORY_API_KEY instead."
     key_ok_file
@@ -1238,7 +1699,7 @@ if [ -z "$TOOL_LIST" ]; then
     [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: $ME <tool>"
     say "Found: $TOOL_LIST"
   elif can_ask; then
-    safe "the URL" "$BASE_URL"; wizard; exit $?
+    safe "the URL" "$BASE_URL"; main_menu; exit $?
   else usage; exit 2; fi
 fi
 
