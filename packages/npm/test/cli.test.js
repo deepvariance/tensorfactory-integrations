@@ -41,6 +41,14 @@ test('--help names the sandbox commands after the installer usage', posix, () =>
   assert.match(r.stdout, /tensorfactory status[\s\S]*tensorfactory sandbox --help/);
 });
 
+test('remove says how to remove the npm command itself', posix, () => {
+  const home = tmp();
+  const r = run(bin, ['remove', '--yes'], { HOME: home, XDG_CONFIG_HOME: path.join(home, '.config') });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /Nothing of TensorFactory's is on this computer/);
+  assert.match(r.stdout, /npm uninstall -g tensorfactory/);
+});
+
 test('returns install.sh exit status: 2 for a tool it does not know', posix, () => {
   const r = run(bin, ['no-such-tool']);
   assert.equal(r.status, 2);

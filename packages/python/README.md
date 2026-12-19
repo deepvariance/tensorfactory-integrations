@@ -89,6 +89,20 @@ except TensorFactoryError as e:
     print(e.status, e.type, e)
 ```
 
+### Check the service and time a model
+
+```python
+s = tf.status()             # {"up": True, "ms": 182, "models": [{"id": ..., "status": "available", ...}, ...]}
+r = tf.speedtest("qwen/qwen4-35b-a3b")
+print(r["first_token_s"], r["tokens_per_s"], r["cost_usd"])
+```
+
+`status()` reports an API that doesn't answer as `{"up": False, "error": ...}` instead of raising. `speedtest()` times
+3 streamed replies of up to 128 tokens and gives the middle values, each run, and what they cost.
+
+`build_feedback_links("It hangs on step 2", "Problem")` gives two links with your message filled in: `"issue"` starts a
+GitHub issue and `"email"` a message to support@tensorfactory.ai. Nothing is sent until you send it.
+
 ## Sandboxes
 
 A sandbox is an isolated microVM with its own kernel and OpenCode inside. It can reach TensorFactory's API and the
@@ -119,13 +133,20 @@ model. Every file it changes is backed up first. After `pip install tensorfactor
 `tensorfactory`, if `tf` is taken on your computer):
 
 ```sh
-tf                      # asks which tools to set up
+tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback
+tf setup                # asks which tools to set up
 tf status               # shows where TensorFactory is set up
+tf models               # is the API up, and each model's price, context and recent record
+tf speedtest            # times 3 short replies from a model: first token and tokens per second
 tf doctor               # checks every setup, makes one test call and offers to repair it
 tf uninstall            # puts every file back the way it was
+tf remove               # also deletes the saved key and every record TensorFactory kept here
+tf feedback             # opens a filled-in GitHub issue or email with your message, for you to send
 tf sandbox create --size m --allow pypi.org
 tf sandbox exec sbx_... -- uname -a
 ```
+
+In every model list you can type part of a name to narrow it down.
 
 These are the same commands as `npx tensorfactory`. The setup commands need macOS or Linux (on Windows, use WSL). The
 Python client and `tf sandbox` need only Python, and their tests run on Windows too.

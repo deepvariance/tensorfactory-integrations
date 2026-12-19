@@ -15,6 +15,9 @@ const argv = process.argv.slice(2);
 // How hints name this command: the name the user ran (tf, tensorfactory, or npx tensorfactory), lib/name.js.
 process.env.TF_CMD = require('../lib/name.js').commandName(process.env, process.argv[1]);
 const cmd = process.env.TF_CMD;
+// The installer names this package's version in feedback, and says how to remove the command after `remove`.
+process.env.TF_WRAPPER = 'npm';
+process.env.TF_VERSION = require('../package.json').version;
 
 /** What --help adds under the installer's usage: the commands only this package has */
 const HELP_TAIL = `

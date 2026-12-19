@@ -11,15 +11,22 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 
 | Run it with | It does |
 |---|---|
-| nothing | asks which tools to set up (needs a terminal) |
+| nothing | opens a menu of everything below (needs a terminal) |
+| `setup` | asks which tools to set up |
 | `opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`, `omp`, `hermes`, `openclaw`, `droid` |
 | `--yes` | sets up every tool it finds, without asking (for scripts and CI) |
 | `--model <id>` | starts with this model instead of the default |
 | `<tool> --uninstall` | puts that tool's files back the way they were |
 | `uninstall` | does that for every tool |
+| `remove` | takes TensorFactory out of every tool and deletes the saved key and its records. It asks first, or add `--yes` |
 | `status` | shows where TensorFactory is set up |
+| `models` | shows whether the API is up and every model's price, context and recent record. On a terminal, type to search |
+| `speedtest` | times 3 short replies from a model: its first token and tokens per second, and what they cost. Add `--model <id>` to skip the list |
 | `doctor` | checks every setup, makes one 1-token test call and offers to repair it |
 | `login` | signs in with your browser and saves a new key |
+| `feedback` | opens a filled-in GitHub issue or email with your message. You send it |
+
+In every model list you can type part of a name to narrow it down.
 
 If a tool you tick isn't installed, it offers that tool's own installer and runs it only if you answer `y`
 ([the commands and their sources](installers.md)).
