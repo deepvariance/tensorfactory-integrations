@@ -109,11 +109,11 @@ set_up() { [ -s "$TF_DIR/installs/$1/manifest" ]; }
 setup_model() { sed -n 's/^model=//p' "$TF_DIR/installs/$1/info" 2>/dev/null || :; }
 installed_tools() { for t in $TOOLS; do if set_up "$t"; then printf '%s ' "$t"; fi; done; }
 
-# Without the complete manifest we can't tell which settings to restore. A leftover backup isn't a fresh install.
+# Older uninstallers kept backup/ alone after removing an edited setup. An empty manifest isn't that state.
 record_ok() {
   state_of "$1"
   if [ ! -s "$MANIFEST" ]; then
-    [ ! -e "$STATE/info" ] && [ ! -e "$STATE/dirs" ] && [ ! -d "$STATE/backup" ]
+    [ ! -e "$MANIFEST" ] && [ ! -e "$STATE/info" ] && [ ! -e "$STATE/dirs" ]
     return
   fi
   recorded=$(sed -n 's/^manifest=//p' "$STATE/info" 2>/dev/null || :)
@@ -127,6 +127,15 @@ record_fix() {
 # Run before choosing tools or writing a shared key, not in the rollback of an in-progress setup.
 require_records() {
   for tool in $TOOLS; do record_ok "$tool" || die "$(record_fix)"; done
+}
+
+# Only after confirmation, before this particular folder is reused or deleted. Leave other tools' copies in place.
+archive_old_backup() {
+  old_state=$TF_DIR/installs/$1
+  [ -d "$old_state/backup" ] && [ ! -e "$old_state/manifest" ] && [ ! -e "$old_state/info" ] && [ ! -e "$old_state/dirs" ] || return 0
+  destination=$(mktemp -d "$CONF_HOME/tensorfactory-backup.XXXXXX")
+  mv "$old_state/backup" "$destination/$1" || die "Couldn't save $old_state/backup. Nothing was removed from $old_state."
+  say "Kept the earlier $(name_of "$1") backup in $destination/$1"
 }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
@@ -1103,6 +1112,7 @@ undo_files() {
 
 uninstall() {
   if [ ! -s "$MANIFEST" ]; then
+    archive_old_backup "$TOOL"
     say "TensorFactory isn't set up in $TOOL by this script."; rm -rf "$STATE"
   else
     if [ $# -eq 0 ] && ! prepare_undo; then return 1; fi
@@ -1432,6 +1442,7 @@ wizard() {
   for t in $CHOSEN; do if ! found "$t" > /dev/null; then offer_install "$t"; fi; done
   ok_n=0 fail_n=0
   for t in $CHOSEN; do
+    archive_old_backup "$t"
     try_tool "$t" > "$TMP/log" 2>&1
     if [ "$RC" -eq 0 ]; then
       ok_n=$((ok_n + 1)); say "$(tick) $(bold "$(name_of "$t")")"; sed 1d "$TMP/log" | tildes | sed 's/^/    /'
@@ -1715,6 +1726,7 @@ remove_everything() {
       ask_no "Remove all of it?" || { say "Kept everything."; return 0; }
     fi
     for t in $list; do state_of "$t"; prepare_undo || return 1; done
+    for t in $TOOLS; do archive_old_backup "$t"; done
     KEEP_KEY=1
     for t in $list; do state_of "$t"; uninstall remove; done
     KEEP_KEY=''
@@ -1833,6 +1845,7 @@ safe "the model id" "$MODEL"
 fails=0
 for t in $TOOL_LIST; do
   here=''; if found "$t" > /dev/null; then here=1; fi   # before setup: setup makes the config folder
+  archive_old_backup "$t"
   try_tool "$t"; [ "$RC" -eq 0 ] || fails=$((fails + 1))
   if [ "$RC" -eq 0 ] && [ -z "$here" ] && c=$(install_cmd "$t"); then
     say "$(name_of "$t") isn't installed on this computer. Its own installer: $c"

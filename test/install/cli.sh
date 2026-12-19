@@ -398,6 +398,52 @@ mv "$HOME/original-manifest" "$record/manifest"
 tf remove --yes
 check "recovered manifest: retry restores the original bytes" same "$CONF/$OC" "$FIX/$OC"
 
+# 0.2.5 uninstalled an edited file but kept its original in backup/ with no manifest, info or dirs.
+old_uninstall() {
+  cli_home
+  record=$CONF/tensorfactory/installs/opencode
+  mkdir -p "$record/backup" "$CONF/opencode"
+  cp "$FIX/$OC" "$record/backup/1"
+  jq '.theme = "nord"' "$FIX/$OC" > "$CONF/$OC"
+}
+reported_backup() {
+  saved=$(sed -n 's/^Kept the earlier OpenCode backup in //p' "$HOME/out")
+  same "$saved/1" "$FIX/$OC"
+}
+old_uninstall; fake_tool crush
+tf status
+check "upgrade: OpenCode is no longer set up" says 'OpenCode.*not set up'
+keys ' \n\ny'  # untick OpenCode, set up only Crush
+tf setup
+check "upgrade: the other tool works" grep -q 'provider add tensorfactory' "$CONF/crush/crushrc"
+check "upgrade: unrelated setup leaves the original in place" same "$record/backup/1" "$FIX/$OC"
+keys '\n\nn'
+tf setup
+check "upgrade: declining setup leaves the original in place" same "$record/backup/1" "$FIX/$OC"
+keys '\n\ny'
+tf setup
+check "upgrade: same-tool setup reports the archived original" reported_backup
+tf remove --yes
+check "upgrade: removing the new setup restores the user's edits" jq_is "$CONF/$OC" .theme nord
+check "upgrade: the older original still exists" same "$saved/1" "$FIX/$OC"
+
+old_uninstall
+tf opencode --uninstall
+check "upgrade: explicit uninstall saves the older original" reported_backup
+tf opencode --uninstall
+check "upgrade: repeating uninstall leaves that copy in place" same "$saved/1" "$FIX/$OC"
+
+old_uninstall; keys 'n'
+tf remove
+check "upgrade: declining remove leaves the original in place" same "$record/backup/1" "$FIX/$OC"
+tf remove --yes
+check "upgrade: full remove reports the archived original" reported_backup
+check "upgrade: removed the old records" nothing_left
+
+old_uninstall; : > "$record/manifest"
+check "upgrade: an empty manifest isn't a completed uninstall" fails remove --yes
+check "upgrade: the original stays beside the damaged manifest" same "$record/backup/1" "$FIX/$OC"
+
 # status needs neither the service nor an intact info file; doctor can recover the missing record.
 cli_home; tf opencode crush
 rm "$CONF/tensorfactory/installs/opencode/info"

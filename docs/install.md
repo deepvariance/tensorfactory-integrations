@@ -51,4 +51,7 @@ settings to restore, so it stops before setup, repair or removal.
 block, restore its original lines and markers, then retry. Any original files it tells you it saved stay in
 `$XDG_CONFIG_HOME/tensorfactory-backup.*` (by default `~/.config/tensorfactory-backup.*`), outside the folder it deletes.
 
+If an older uninstall left only a `backup` folder, you don't need a manifest. Setting up that tool again or
+removing its records moves the backup to the location above and prints the new path.
+
 [Back to the README](../README.md)

@@ -43,7 +43,7 @@ Last updated: **2026-12-19**.
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **52** · installer **635** |
+| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **52** · installer **649** |
 
 ---
 
@@ -346,8 +346,8 @@ needs the menu:
   Without arrow keys (`TF_PLAIN`) it asks for words, then a number.
 - **`status` and `doctor`**: `status` works offline. A missing setup record (`info`) points to `doctor` without
   hiding the other tools. Repair restores a missing settings file from its original backup before setting the tool
-  up again. If a recorded backup is missing, restore that backup first. A missing or incomplete manifest alongside
-  setup records or backups stops setup, repair and removal. `status` names the manifest to restore from the same
+  up again. If a recorded backup is missing, restore that backup first. A missing manifest alongside `info` or
+  `dirs`, or an empty or incomplete manifest, stops setup, repair and removal. `status` names the manifest to restore from the same
   setup. New setups save its checksum in `info` to detect lost rows. Cancelling setup after browser approval
   tries to revoke the new key before discarding the temporary files it needs for the request.
 - **`models`**: the shell and Python `status()` accept a JSON `items` or `data` array, including an empty one.
@@ -371,6 +371,9 @@ needs the menu:
   If a marked block is damaged or edited, uninstall fails and keeps that tool's files and records for a retry.
   Move your changes outside the block and restore the original block and markers first. Older manifests with
   `mark` but no block checksum can detect missing or misordered markers, not edits inside an intact pair.
+  Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
+  that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
+  and prints the path.
 - **`remove`**: asks with Enter meaning no (`ask_no`, a real terminal only) unless `--yes`. It checks every tool
   before changing any of them, so a damaged block stops removal without deleting the backups or key. It takes every tool out,
   then deletes the key file even when the user put it there (a key from a browser sign-in is turned off first, as
