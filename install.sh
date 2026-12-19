@@ -168,37 +168,52 @@ ask_out() { printf '%s' "$*" >&4; }
 tilde() { case $1 in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
 tildes() { awk -v h="$HOME/" '{ while ((i = index($0, h)) > 0) $0 = substr($0, 1, i - 1) "~/" substr($0, i + length(h)); print }'; }
 
-# key: one key press as up, down, space, enter, quit, all, or the character itself; quit at end of input
+# read_byte: the code of one byte from the terminal (27 for Esc), nothing at the end of input or when a wait runs out
+read_byte() { dd bs=1 count=1 <&3 2>/dev/null | od -An -tu1 | tr -d ' \n'; }
+# read_escape_key: the key an Esc began: up, down, pgup, pgdn, quit (Esc alone) or none (any other key). A sequence
+# that starts Esc [ is read up to its final byte, so Delete, Home or Ctrl+arrow leave nothing unread. On a terminal,
+# Esc alone is told from the start of a sequence by a 0.3 s wait.
+read_escape_key() {
+  if [ -n "$TTY_SAVED" ]; then stty min 0 time 3 <&3 2>/dev/null || :; fi
+  seq=''; b=$(read_byte)
+  case $b in
+    91) n=0
+        while [ "$n" -lt 16 ]; do
+          c=$(read_byte); [ -n "$c" ] || break
+          seq="$seq $c"; n=$((n + 1)); [ "$c" -lt 64 ] || break
+        done ;;
+    79) seq=" $(read_byte)" ;;
+  esac
+  if [ -n "$TTY_SAVED" ]; then stty min 1 time 0 <&3 2>/dev/null || :; fi
+  case $b:$seq in
+    :) echo quit ;;
+    '91: 65'|'79: 65') echo up ;; '91: 66'|'79: 66') echo down ;;
+    '91: 53 126') echo pgup ;; '91: 54 126') echo pgdn ;;
+    *) echo none ;;
+  esac
+}
+# key: one key press as up, down, space, enter, quit, all, none, or the character itself; quit at end of input
 key() {
-  k=$(dd bs=1 count=1 <&3 2>/dev/null | od -An -tu1 | tr -d ' \n')
+  k=$(read_byte)
   case $k in
     '') echo quit ;;
     10|13) echo enter ;;
     32) echo space ;;
-    27) k2=$(dd bs=1 count=2 <&3 2>/dev/null | od -An -tu1 | tr -s ' \n' ' ')
-        case $k2 in *65*) echo up ;; *66*) echo down ;; *) echo quit ;; esac ;;
+    27) read_escape_key ;;
     106) echo down ;; 107) echo up ;; 113|3) echo quit ;; 97) echo all ;;
     *) printf '%b\n' "\\0$(printf '%03o' "$k")" ;;
   esac
 }
 # read_search_key: one key press in a search list, where letters are typed text: up, down, pgup, pgdn, enter, back,
-# quit (Esc or end of input), the character itself, or none. On a terminal a lone Esc is told from an arrow key by a
-# 0.3 s wait.
+# quit (Esc or end of input), the character itself, or none.
 read_search_key() {
-  k=$(dd bs=1 count=1 <&3 2>/dev/null | od -An -tu1 | tr -d ' \n')
+  k=$(read_byte)
   case $k in
     '') echo quit ;;
     10|13) echo enter ;;
     127|8) echo back ;;
     9) echo down ;;
-    27) if [ -n "$TTY_SAVED" ]; then stty min 0 time 3 <&3 2>/dev/null || :; fi
-        k2=$(dd bs=1 count=2 <&3 2>/dev/null | od -An -tu1 | tr -s ' \n' ' ')
-        case $k2 in *' 91 53 '|*' 91 54 ') dd bs=1 count=1 <&3 > /dev/null 2>&1 || : ;; esac   # the ~ of page up/down
-        if [ -n "$TTY_SAVED" ]; then stty min 1 time 0 <&3 2>/dev/null || :; fi
-        case $k2 in
-          *' 91 65 '|*' 79 65 ') echo up ;; *' 91 66 '|*' 79 66 ') echo down ;;
-          *' 91 53 ') echo pgup ;; *' 91 54 ') echo pgdn ;; *) echo quit ;;
-        esac ;;
+    27) read_escape_key ;;
     92) echo none ;;   # a backslash would reach awk -v as an escape
     *) if [ "$k" -ge 32 ] && [ "$k" -le 126 ]; then printf '%b\n' "\\0$(printf '%03o' "$k")"; else echo none; fi ;;
   esac

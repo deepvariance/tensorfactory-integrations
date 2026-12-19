@@ -425,6 +425,11 @@ check "search: says when nothing matches" grep -q 'Nothing matches' "$HOME/tty-o
 cli_home; fake_tool opencode; keys '\n\033'
 check "search: Esc stops" fails setup
 check "search: Esc changes nothing" nothing_left
+# editing keys in the search line (left arrow, Delete, Ctrl+right, Home, F1) are read whole and ignored, not Esc
+cli_home; fake_tool opencode; keys '\ndeep\033[D\033[3~\033[1;5C\033[H\033OP\ny'
+tf setup
+check "search: editing keys don't stop it" jq_is "$CONF/$OC" .model tensorfactory/deepseek/deepseek-v4.1-flash
+check "search: editing keys leave nothing behind" not_in -e 'Search:.*deep[^_ ]' "$HOME/tty-out"
 
 # models: the service and every model, the ones you can call first, a model that is coming soon last
 models_fixture() {

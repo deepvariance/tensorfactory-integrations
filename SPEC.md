@@ -43,7 +43,7 @@ Last updated: **2026-12-19**.
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **32** · Python package **45** · installer **550** |
+| Tests | CLI **46** · provider **44** · npm CLI **32** · Python package **45** · installer **552** |
 
 ---
 
@@ -339,8 +339,10 @@ needs the menu:
 
 - **Search lists** (`show_search_list`): the model pickers (setup, speedtest) and the models list take typed words: a row
   stays when it holds every word, any case, in its id or its note. Up/down, page up/down, Backspace, Enter, Esc.
-  Letters are text there, so `j`/`k`/`q` don't move or quit as they do in the other menus. A lone Esc is told from an
-  arrow key by a 0.3 s wait (`read_search_key`); 0.1 s split the arrow keys of the pty tests, whose keys arrive 0.15 s apart.
+  Letters are text there, so `j`/`k`/`q` don't move or quit as they do in the other menus. A lone Esc is told from a
+  key's escape sequence by a 0.3 s wait (`read_escape_key`, shared with the menus); 0.1 s split the arrow keys of the
+  pty tests, whose keys arrive 0.15 s apart. An `Esc [` sequence is read up to its final byte (0x40 to 0x7E), so left,
+  right, Home, End, Delete and Ctrl+arrow do nothing and leave no byte unread.
   Without arrow keys (`TF_PLAIN`) it asks for words, then a number.
 - **`models`**: the API is up when `GET /models` answers JSON with `items` or `data`; it shows the time it took and
   how many models are available and how many `soon`. A row: id, then kind (`language` shows as chat), price
@@ -353,7 +355,8 @@ needs the menu:
   from that chunk to the last such chunk. The shell reads both from `curl --trace-time --trace-ascii -`, piped to awk:
   the trace holds the request headers and the key, so it is never written to a file and awk prints no header. A
   4xx stops the runs; the middle value of the runs that worked is shown, and the cost from `usage` and the list prices.
-  The Python client's `speedtest()` measures the same with its own clock.
+  The Python client's `speedtest()` measures the same with its own clock, from opening the request: its first-token
+  time also holds connecting (DNS, TCP and TLS, a new connection each run), so it reads a little higher.
 - **`remove`**: asks with Enter meaning no (`ask_no`, a real terminal only) unless `--yes`. It takes every tool out,
   then deletes the key file even when the user put it there (a key from a browser sign-in is turned off first, as
   uninstall does), then `~/.config/tensorfactory`. It names a shell profile that still reads the key file, without

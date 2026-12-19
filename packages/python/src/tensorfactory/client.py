@@ -417,8 +417,10 @@ class TensorFactory:
     def speedtest(self, model: str, runs: int = 3, max_tokens: int = 128) -> dict[str, Any]:
         """Times `runs` streamed replies of up to `max_tokens` tokens from `model`, as the `speedtest` command does.
 
-        Each run's first_token_s is the time from sending the request to the first text or thinking, and tokens_per_s
-        the output tokens after the first over the time they took (None when they all came in one piece). Answers the
+        Each run's first_token_s is the time from opening the request to the first text or thinking. It includes
+        connecting (DNS, TCP and TLS, as each run opens a new connection), so it reads a little higher than the
+        command's, which starts its clock once the request is sent. tokens_per_s is the output tokens after the first
+        over the time they took (None when they all came in one piece). Answers the
         middle first_token_s and tokens_per_s of the runs, each run, the tokens used and cost_usd from the model's list
         prices (None when the list has no price for it). A run that fails raises TensorFactoryError.
         """
