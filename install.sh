@@ -109,6 +109,26 @@ set_up() { [ -s "$TF_DIR/installs/$1/manifest" ]; }
 setup_model() { sed -n 's/^model=//p' "$TF_DIR/installs/$1/info" 2>/dev/null || :; }
 installed_tools() { for t in $TOOLS; do if set_up "$t"; then printf '%s ' "$t"; fi; done; }
 
+# Without the complete manifest we can't tell which settings to restore. A leftover backup isn't a fresh install.
+record_ok() {
+  state_of "$1"
+  if [ ! -s "$MANIFEST" ]; then
+    [ ! -e "$STATE/info" ] && [ ! -e "$STATE/dirs" ] && [ ! -d "$STATE/backup" ]
+    return
+  fi
+  recorded=$(sed -n 's/^manifest=//p' "$STATE/info" 2>/dev/null || :)
+  if [ -n "$recorded" ]; then [ "$recorded" = "$(sum_of "$MANIFEST")" ]; return; fi
+  # Older setups have no manifest checksum. Reject a cut-off final line or a row missing a field.
+  [ -z "$(tail -c 1 "$MANIFEST")" ] && awk -F '\t' 'NF != 4 || !$1 || !$2 || !$3 || !$4 { exit 1 }' "$MANIFEST"
+}
+record_fix() {
+  say "$(name_of "$TOOL"): missing or incomplete setup manifest. Restore $MANIFEST from the same setup before retrying. Keep the backups in $STATE/backup."
+}
+# Run before choosing tools or writing a shared key, not in the rollback of an in-progress setup.
+require_records() {
+  for tool in $TOOLS; do record_ok "$tool" || die "$(record_fix)"; done
+}
+
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
 # On any exit: put the terminal back, drop temp files, and a key this run saved if no tool ended up set up with it.
 # Each tool is set up in a subshell that rolls back only that tool when it stops halfway (run_tool).
@@ -1230,7 +1250,7 @@ run_tool() {
     "install_$TOOL"
     seal
     INSTALLING=''
-    printf 'model=%s\nwhen=%s\n' "$MODEL" "$(date -u +%Y-%m-%d)" > "$STATE/info"
+    printf 'model=%s\nwhen=%s\nmanifest=%s\n' "$MODEL" "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" > "$STATE/info"
     tool_hints
   )
 }
@@ -1307,7 +1327,8 @@ status() {
   say "  Tools:"
   for t in $TOOLS; do
     n=$(name_of "$t")
-    if set_up "$t"; then
+    if ! record_ok "$t"; then say "    $(cross) $(record_fix)"
+    elif set_up "$t"; then
       m=$(setup_model "$t")
       if [ -z "$m" ]; then say "    $(cross) $n: setup record incomplete. Run: $ME doctor"; continue; fi
       w=$(sed -n 's/^when=//p' "$TF_DIR/installs/$t/info" 2>/dev/null || :)
@@ -1318,6 +1339,7 @@ status() {
   [ -n "$(installed_tools)" ] || say "Set it up with: $ME"
 }
 doctor() {
+  require_records
   problems=0 fixes=''
   say "$(bold 'Checking TensorFactory')"
   if [ -e "$KEY_FILE" ]; then
@@ -1376,6 +1398,7 @@ draw_title() {
   say ''
 }
 wizard() {
+  require_records
   WIZARD=1
   # the menu already drew its title; `setup` on its own draws one
   if [ -z "${MENU:-}" ]; then draw_title 'TensorFactory setup'; fi
@@ -1664,6 +1687,7 @@ $about"
 # ---------- taking it out ----------
 # take_out_tools: pick which of the set-up tools to take TensorFactory out of
 take_out_tools() {
+  require_records
   list=$(installed_tools)
   [ -n "$list" ] || { say "TensorFactory isn't set up in any tool yet, so there is nothing to take out."; return 0; }
   menu_reset
@@ -1676,6 +1700,7 @@ take_out_tools() {
 # remove_everything: every tool set up here, the saved key (a key from a browser sign-in is turned off too) and every
 # record of this script's; then what is left for you to do: a profile line that reads the key, the command itself
 remove_everything() {
+  require_records
   list=$(installed_tools)
   if [ -z "$list" ] && [ ! -e "$KEY_FILE" ] && [ ! -d "$TF_DIR" ]; then say "Nothing of TensorFactory's is on this computer."
   else
@@ -1772,6 +1797,9 @@ case $CMD in
     exit 1 ;;
   uninstall) MODE=uninstall ;;
 esac
+
+# Direct setup and uninstall, including --yes discovery. The menu checks only its mutating choices.
+if [ -n "$TOOL_LIST$YES" ] || [ "$MODE" = uninstall ]; then require_records; fi
 
 if [ "$MODE" = uninstall ]; then
   if [ -z "$TOOL_LIST" ]; then

@@ -43,6 +43,10 @@ have both; on Linux, `apt install jq` or your package manager's equivalent).
 If a settings file is missing, `doctor` restores the original from its backup before it runs setup again.
 If you switched your default model away from TensorFactory, uninstall keeps your new choice.
 
+If `status` reports a missing or incomplete manifest, keep the tool's `backup` folder. Restore the `manifest`
+file at the path shown from a backup of the same setup, then retry. Without it, the installer can't tell which
+settings to restore, so it stops before setup, repair or removal.
+
 `remove` checks the marked TensorFactory blocks before changing any files. If it stops, move your edits outside the
 block, restore its original lines and markers, then retry. Any original files it tells you it saved stay in
 `$XDG_CONFIG_HOME/tensorfactory-backup.*` (by default `~/.config/tensorfactory-backup.*`), outside the folder it deletes.

@@ -372,6 +372,32 @@ check "repair: provider added alongside the user's" jq_is "$CONF/$OC" '.provider
 tf remove --yes
 check "repair: remove restores original bytes" same "$CONF/$OC" "$FIX/$OC"
 
+# Don't confuse a lost manifest with a tool that was never set up. No operation may consume the only backup.
+with_opencode
+record_files() { snapshot "$CONF/$OC" "$record/info" "$record/backup/1" "$CONF/tensorfactory/api_key"; }
+before=$(record_files)
+mv "$record/manifest" "$HOME/original-manifest"
+tf status
+check "lost manifest: offline status names the tool and recovery path" says 'OpenCode.*installs/opencode/manifest'
+check "lost manifest: doctor can't repair by guessing" fails doctor --yes
+TENSORFACTORY_API_KEY=tf_other_key check "lost manifest: refuse setup before replacing the key" fails opencode
+check "lost manifest: uninstall all refuses" fails uninstall --yes
+keys 'jjjj\n'
+check "lost manifest: take-out menu refuses" fails
+TF_TTY_IN=$HOME/no-terminal
+for damage in missing empty truncated; do
+  case $damage in
+    empty) : > "$record/manifest" ;;
+    truncated) cut -f1,2 "$HOME/original-manifest" > "$record/manifest" ;;
+  esac
+  check "$damage manifest: remove refused" fails remove --yes
+  check "$damage manifest: explicit uninstall refused" fails opencode --uninstall
+  check "$damage manifest: config, info, original backup and saved key unchanged" [ "$before" = "$(record_files)" ]
+done
+mv "$HOME/original-manifest" "$record/manifest"
+tf remove --yes
+check "recovered manifest: retry restores the original bytes" same "$CONF/$OC" "$FIX/$OC"
+
 # status needs neither the service nor an intact info file; doctor can recover the missing record.
 cli_home; tf opencode crush
 rm "$CONF/tensorfactory/installs/opencode/info"

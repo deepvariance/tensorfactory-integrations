@@ -43,7 +43,7 @@ Last updated: **2026-12-19**.
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **52** · installer **620** |
+| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **52** · installer **635** |
 
 ---
 
@@ -346,7 +346,9 @@ needs the menu:
   Without arrow keys (`TF_PLAIN`) it asks for words, then a number.
 - **`status` and `doctor`**: `status` works offline. A missing setup record (`info`) points to `doctor` without
   hiding the other tools. Repair restores a missing settings file from its original backup before setting the tool
-  up again. If a recorded backup is missing, restore that backup first. Cancelling setup after browser approval
+  up again. If a recorded backup is missing, restore that backup first. A missing or incomplete manifest alongside
+  setup records or backups stops setup, repair and removal. `status` names the manifest to restore from the same
+  setup. New setups save its checksum in `info` to detect lost rows. Cancelling setup after browser approval
   tries to revoke the new key before discarding the temporary files it needs for the request.
 - **`models`**: the shell and Python `status()` accept a JSON `items` or `data` array, including an empty one.
   Every entry must be an object with a nonblank string `id`. The shell shows how long `GET /models` took and
