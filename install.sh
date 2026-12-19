@@ -106,6 +106,7 @@ done
 TOOL='' STATE='' MANIFEST=''
 state_of() { TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest; }
 set_up() { [ -s "$TF_DIR/installs/$1/manifest" ]; }
+setup_model() { sed -n 's/^model=//p' "$TF_DIR/installs/$1/info" 2>/dev/null || :; }
 installed_tools() { for t in $TOOLS; do if set_up "$t"; then printf '%s ' "$t"; fi; done; }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
@@ -113,8 +114,9 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
 # Each tool is set up in a subshell that rolls back only that tool when it stops halfway (run_tool).
 cleanup() {
   tty_restore
-  rm -rf "$TMP"
+  # Revoking a key made during a cancelled sign-in still needs the private temp directory.
   if [ -n "$KEY_CREATED" ] && [ ! -d "$TF_DIR/installs" ]; then drop_key; fi
+  rm -rf "$TMP"
   rmdir "$TF_DIR" 2>/dev/null || true
 }
 # The key file is ours only if this script made it (KEY_OWNED marks that); a key the user put there stays.
@@ -643,7 +645,7 @@ safe_path() { case $1 in *[\'\"\\\$\`#]*|*[![:print:]]*) die "the path $1 has ch
 
 # ---------- files, backups and the manifest ----------
 # manifest lines: <path> <tab> absent|<backup file> <tab> <checksum after install> <tab> kind
-# kind: "json <paths>" (the JSON key paths install set), "mark" (marked text blocks) or "own" (a file wholly ours).
+# kind: "json <paths>" (the JSON key paths install set), "mark [checksum]" (marked text blocks) or "own" (a file wholly ours).
 # A path entry {"in": <path>, "id": <id>} means one element of the array at <path>: the element whose .id is <id>
 # (or whose field named by "key" is <id>).
 remember() {  # $1 path, $2 kind: back the file up before the first change
@@ -660,7 +662,10 @@ remember() {  # $1 path, $2 kind: back the file up before the first change
 }
 seal() {  # record each file's checksum once every change is in
   : > "$TMP/m"
-  while IFS='	' read -r p b _ k; do printf '%s\t%s\t%s\t%s\n' "$p" "$b" "$(sum_of "$p")" "$k" >> "$TMP/m"; done < "$MANIFEST"
+  while IFS='	' read -r p b _ k; do
+    if [ "$k" = mark ] && [ -f "$p" ]; then k="mark $(block_sum "$p")"; fi
+    printf '%s\t%s\t%s\t%s\n' "$p" "$b" "$(sum_of "$p")" "$k" >> "$TMP/m"
+  done < "$MANIFEST"
   cp "$TMP/m" "$MANIFEST"
 }
 # put <file>: write stdin to the file in one step (a temp file beside it, then a rename), keeping its mode.
@@ -989,8 +994,21 @@ install_crush() {
 # ---------- uninstall ----------
 # Surgical undo when someone changed a file after install: JSON gets our keys back to their old values; marked text loses its block.
 undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths install set
-  if [ "$2" = absent ]; then echo '{}' > "$TMP/old.json"; else cp "$2" "$TMP/old.json"; fi
-  jq --slurpfile old "$TMP/old.json" --argjson paths "$3" '
+  old_file=$2; [ "$old_file" != absent ] || old_file=/dev/null
+  jq --slurpfile old "$old_file" --argjson paths "$3" --arg tool "$TOOL" '
+    # Decide against the current document, not one with half of a provider/model pair already restored.
+    . as $current |
+    def switched($p):
+      if $p == ["model"] or $p == ["agents","defaults","model","primary"] then
+        (($current | getpath($p)) // "" | tostring | startswith("tensorfactory/") | not)
+      elif $tool == "pi" and ($p == ["defaultProvider"] or $p == ["defaultModel"]) then $current.defaultProvider != "tensorfactory"
+      elif $tool == "crush" and $p[0] == "models" then ($current | getpath($p)).provider != "tensorfactory"
+      elif $tool == "qwen" then
+        $current.model.name != $paths[0].id or ($p != ["model","name"] and $current.security.auth.selectedType != "openai")
+      elif $p == ["lastUsedProvider"] then $current.lastUsedProvider != "openai-compatible"
+      elif $p == ["actModeApiProvider"] then $current.actModeApiProvider != "openai"
+      elif $p == ["planModeApiProvider"] then $current.planModeApiProvider != "openai"
+      else false end;
     def had($p): $old[0] | any(paths; . == $p);
     def back($p): if had($p) then setpath($p; $old[0] | getpath($p)) else delpaths([$p]) end;
     def prune($p): reduce range(($p | length) - 1; 0; -1) as $i (.;
@@ -999,50 +1017,82 @@ undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths ins
       ([$old[0] | try getpath($p)[] catch empty | select(type == "object" and .[$k] == $id)]) as $was
       | ([try getpath($p)[] catch empty | select((type == "object" and .[$k] == $id) | not)]) as $rest
       | if had($p) or ($rest | length) > 0 then setpath($p; $was + $rest) else delpaths([$p]) end;
-    reduce $paths[] as $e (.; if ($e | type) == "object" then drop($e.in; $e.key // "id"; $e.id) | prune($e.in) else back($e) | prune($e) end)
-  ' "$1" > "$TMP/out.json" && put "$1" < "$TMP/out.json"
+    reduce $paths[] as $e (.;
+      if ($e | type) == "object" then drop($e.in; $e.key // "id"; $e.id) | prune($e.in)
+      elif switched($e) then . else back($e) | prune($e) end)
+  ' "$1"
 }
-undo_mark() {  # remove every marked block; refuse when a begin and end don't pair up
-  if awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+# Print only the marked lines (for their checksum) or only the rest (for undo). Reject unpaired markers.
+marked_lines() {
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v inside="$2" '
       index($0, b) { if (open) bad = 1; open = 1; n++; next }
       index($0, e) { if (!open) bad = 1; open = 0; next }
-      !open { print }
-      END { if (open || bad || !n) exit 3 }' "$1" > "$TMP/out"; then
-    put "$1" < "$TMP/out"
-  else
-    say "The TensorFactory block in $1 isn't intact, so I left that file alone. Remove it by hand."; return 1
-  fi
+      (open + 0) == inside { print }
+      END { if (open || bad || !n) exit 3 }' "$1"
+}
+block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
+
+# Prepare edits before touching any file. A damaged block must leave the whole tool and its manifest retriable.
+prepare_undo() {
+  row=0
+  while IFS='	' read -r p b s k; do
+    row=$((row + 1)); staged=$TMP/undo-$TOOL-$row
+    # A failed repair can roll back a new manifest for this same tool and row in the same invocation.
+    if [ -e "$staged" ]; then rm -f "$staged"; fi
+    [ "$b" = absent ] || [ -f "$b" ] || die "Missing backup for $p. Restore $b and try again."
+    [ -e "$p" ] && [ "$(sum_of "$p")" != "$s" ] || continue
+    if [ "$b" != absent ] && cmp -s "$p" "$b"; then continue; fi
+    case $k in
+      own) : > "$staged" ;;
+      json*) have jq || die "jq is needed to undo $p"
+        if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
+      mark*) if ! marked_lines "$p" 0 > "$staged" || { [ "$k" != mark ] && [ "$k" != "mark $(block_sum "$p")" ]; }; then
+               say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
+               return 1
+             fi ;;
+    esac
+  done < "$MANIFEST"
 }
 
-undo_files() {  # put back every file in the manifest; sets $kept to the files that changed since setup
-  kept=''
-  while IFS='	' read -r p b s k; do
-    if [ "$(sum_of "$p")" = "$s" ]; then           # untouched since install: put the original bytes back
-      if [ "$b" = absent ]; then rm -f "$p"; else cp -p "$b" "$p"; fi
-    elif [ -e "$p" ]; then                        # changed since: take out only what we added, keep the backup
-      case $k in
-        own) kept="$kept
-  $p (you edited it after setup, so it stays; delete it if you don't need it)" ;;
-        json*) have jq || die "jq is needed to undo $p"; undo_json "$p" "$b" "${k#json }" ;;
-        *) undo_mark "$p" || kept="$kept
-  $p (left as it is)" ;;
-      esac
-      [ "$b" = absent ] || kept="$kept
-  $p (your copy from before: $b)"
+undo_files() {
+  kept='' archive='' row=0
+  while IFS='	' read -r p b _ k; do
+    row=$((row + 1)); staged=$TMP/undo-$TOOL-$row
+    if [ ! -f "$staged" ]; then
+      # Untouched or missing: restore original bytes before doctor can make a new backup.
+      if [ "$b" = absent ]; then rm -f "$p"; else mkdir -p "$(dirname "$p")"; cp -p "$b" "$p"; fi
+    else
+      if [ "$k" = own ]; then
+        case ${1:-}:$p in remove:"$TF_DIR"/*)
+          [ -n "$archive" ] || archive=$(mktemp -d "$CONF_HOME/tensorfactory-backup.XXXXXX")
+          mv "$p" "$archive/"; p=$archive/${p##*/} ;;
+        esac
+        kept="$kept
+  $p (you edited it after setup, so it stays; delete it if you don't need it)"
+      else put "$p" < "$staged"; fi
+      if [ "$b" != absent ]; then
+        # Outside TF_DIR: remove and later setups must not erase the copy we tell the user about.
+        [ -n "$archive" ] || archive=$(mktemp -d "$CONF_HOME/tensorfactory-backup.XXXXXX")
+        kept="$kept
+  $p (your copy from before: $archive/$TOOL/${b##*/})"
+      fi
     fi
   done < "$MANIFEST"
+  if [ -n "$archive" ]; then mv "$STATE/backup" "$archive/$TOOL"; fi
 }
 
 uninstall() {
   if [ ! -s "$MANIFEST" ]; then
     say "TensorFactory isn't set up in $TOOL by this script."; rm -rf "$STATE"
   else
-    undo_files
+    if [ $# -eq 0 ] && ! prepare_undo; then return 1; fi
+    undo_files "$@"
     remove_made_folders
+    rm -rf "$STATE"
     if [ -n "$kept" ]; then
-      rm -f "$MANIFEST" "$STATE/info" "$STATE/dirs"; say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
+      say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
     else
-      rm -rf "$STATE"; say "Took TensorFactory out of $TOOL. Every file is back the way it was."
+      say "Took TensorFactory out of $TOOL. Every file is back the way it was."
     fi
   fi
   rmdir "$TF_DIR/installs" 2>/dev/null || true
@@ -1258,8 +1308,10 @@ status() {
   for t in $TOOLS; do
     n=$(name_of "$t")
     if set_up "$t"; then
-      m=$(sed -n 's/^model=//p' "$TF_DIR/installs/$t/info" 2>/dev/null); w=$(sed -n 's/^when=//p' "$TF_DIR/installs/$t/info" 2>/dev/null)
-      say "    $(tick) $(printf '%-17s' "$n") set up${m:+ with $m}${w:+ on $w}"
+      m=$(setup_model "$t")
+      if [ -z "$m" ]; then say "    $(cross) $n: setup record incomplete. Run: $ME doctor"; continue; fi
+      w=$(sed -n 's/^when=//p' "$TF_DIR/installs/$t/info" 2>/dev/null || :)
+      say "    $(tick) $(printf '%-17s' "$n") set up with $m${w:+ on $w}"
     elif why=$(found "$t"); then say "    $(paint 33 '·') $(printf '%-17s' "$n") found ($why), not set up"
     else say "    $(dim "- $(printf '%-17s' "$n") not found")"; fi
   done
@@ -1280,7 +1332,8 @@ doctor() {
   models_ok=''; [ -s "$TMP/models.json" ] && models_ok=1
   for t in $(installed_tools); do
     state_of "$t"; n=$(name_of "$t"); bad='' changed=''
-    m=$(sed -n 's/^model=//p' "$STATE/info" 2>/dev/null)
+    m=$(setup_model "$t")
+    [ -n "$m" ] || bad="setup record incomplete. Run: $ME doctor --yes"
     while IFS='	' read -r p _ s _; do
       if [ ! -e "$p" ]; then bad="$p is gone"; break; fi
       [ "$(sum_of "$p")" = "$s" ] || changed="${changed:+$changed, }$p"
@@ -1294,7 +1347,7 @@ doctor() {
   [ -n "$(installed_tools)" ] || say "  $(dim "No tool is set up yet. Set one up with: $ME")"
   if [ -s "$KEY_FILE" ] && [ -n "$models_ok" ] && [ -n "$(installed_tools)" ]; then
     first=$(installed_tools | cut -d' ' -f1)
-    MODEL=$(sed -n 's/^model=//p' "$TF_DIR/installs/$first/info" 2>/dev/null)
+    MODEL=$(setup_model "$first")
     if [ -n "$MODEL" ]; then
       if test_call; then say "  $(tick) A 1-token test call to $MODEL answered with your key"
       else say "  $(cross) Test call: $CALL_FIX"; problems=$((problems + 1)); fi
@@ -1302,8 +1355,10 @@ doctor() {
   fi
   for t in $fixes; do
     if [ -n "$YES" ] || { can_ask && ask_yes "Set $(name_of "$t") up again with the default model?"; }; then
-      state_of "$t"; KEEP_KEY=1; uninstall > /dev/null; KEEP_KEY=''; MODEL=''; pick_model
-      try_tool "$t" > /dev/null
+      state_of "$t"; prepare_undo || continue
+      MODEL=''; pick_model
+      KEEP_KEY=1; uninstall repair; KEEP_KEY=''
+      t=$TOOL; try_tool "$t" > /dev/null
       if [ "$RC" -eq 0 ]; then say "  $(tick) $(name_of "$t") set up again with $MODEL"; problems=$((problems - 1))
       else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: $ME $t"; fi
     fi
@@ -1392,7 +1447,8 @@ check_service() {
   have curl || die "curl is needed to reach TensorFactory."
   have jq || die "jq is needed to read the model list."
   r=$(curl --connect-timeout 10 --max-time 60 -fsS -o "$TMP/models.json" -w '%{time_total}' -A "$UA" "$BASE_URL/models" 2> "$TMP/curl-err") || r=''
-  if [ -n "$r" ] && jq -e '(.items // .data) | type == "array"' "$TMP/models.json" > /dev/null 2>&1; then
+  if [ -n "$r" ] && jq -e '(.items // .data) | type == "array" and
+      all(.[]; type == "object" and (.id | type == "string" and test("\\S")))' "$TMP/models.json" > /dev/null 2>&1; then
     SERVICE_MS=$(awk -v s="$r" 'BEGIN { printf "%d", s * 1000 + 0.5 }'); return 0
   fi
   SERVICE_ERR=$(sed 's/^curl: ([0-9]*) //' "$TMP/curl-err" | head -1); return 1
@@ -1461,43 +1517,63 @@ SPEED_PROMPT='Count from 1 to 200, separated by spaces.'
 SPEED_AWK='
   function secs(t,  a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
   function flush() {
-    if (kind == "head" && st == "" && match(buf, /HTTP\/[0-9.]+ [0-9][0-9][0-9]/)) st = substr(buf, RSTART + RLENGTH - 3, 3)
     if (kind == "data") {
-      if (buf ~ /"(content|reasoning|reasoning_content)":"[^"]/) { if (first == "") first = bts; last = bts }
-      if (match(buf, /"completion_tokens":[0-9]+/)) tok = substr(buf, RSTART + 20, RLENGTH - 20)
-      if (match(buf, /"prompt_tokens":[0-9]+/)) pt = substr(buf, RSTART + 16, RLENGTH - 16)
-      if (msg == "" && match(buf, /"message":"[^"]*"/)) msg = substr(buf, RSTART + 11, RLENGTH - 12)
+      # A field can span receive buffers. Keep its unfinished prefix, never time the same match twice.
+      buf = tail buf
+      while (match(buf, /"(content|reasoning|reasoning_content)"[[:space:]]*:[[:space:]]*"[^"]/)) {
+        if (first == "") first = bts
+        last = bts; buf = substr(buf, RSTART + RLENGTH)
+      }
+      tail = length(buf) > 64 ? substr(buf, length(buf) - 63) : buf
     }
     buf = ""
   }
+  /^status=[0-9][0-9][0-9]$/ { st = substr($0, 8); next }
+  /^complete$/ { complete = 1; next }
   /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\.[0-9]+ / {
     flush(); ts = secs($1); if (base != "" && ts < base) ts += 86400
     if (base == "") base = ts
     kind = ""
     if (index($0, "=> Send data") && t0 == "") t0 = ts
     else if (index($0, "<= Recv data")) kind = "data"
-    else if (index($0, "<= Recv header")) kind = "head"
     bts = ts; next
   }
   /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f]: / { if (kind != "") buf = buf substr($0, 7); next }
   END {
     flush(); if (t0 == "") t0 = base
-    printf "%s|%s|%s|%d|%d|%s\n", st, (first == "" ? "" : sprintf("%.2f", first - t0)),
-      (first == "" ? "" : sprintf("%.3f", last - first)), tok, pt, msg
+    printf "%s|%d|%s|%s\n", st, complete, (first == "" ? "" : sprintf("%.2f", first - t0)),
+      (first == "" ? "" : sprintf("%.3f", last - first))
   }'
+# Parse the actual response, not the trace: curl reassembles split events and removes HTTP chunk framing.
+stream_usage() {
+  jq -Rner '
+    [inputs | select(test("^\\s*data:")) | sub("^\\s*data:\\s*"; "") | sub("\\s+$"; "")] |
+    select(.[-1] == "[DONE]") | .[:-1] | map(fromjson) |
+    select(all(.[]; .error == null and all(.choices[]?; .finish_reason != "error"))) |
+    select(any(.[] | .choices[]?.delta | (.content, .reasoning, .reasoning_content) | strings; length > 0)) |
+    [.[] | .usage | objects][-1] | [.completion_tokens, .prompt_tokens] |
+    select(all(.[]; type == "number" and . > 0 and . == floor)) | join(" ")
+  ' "$TMP/stream" 2>/dev/null
+}
 time_one_reply() {
   RUN_ERR='' RUN_TTFT='' RUN_TPS='' RUN_TOKENS=0 RUN_PROMPT=0
   jq -n --arg m "$MODEL" --arg p "$SPEED_PROMPT" '{model: $m, max_tokens: 128, stream: true,
     stream_options: {include_usage: true}, messages: [{role: "user", content: $p}]}' > "$TMP/speed.json"
   { printf 'Authorization: Bearer '; cat "$KEY_FILE"; printf '\n'; } > "$TMP/auth"
-  r=$(curl --connect-timeout 10 --max-time 300 -sS -N -o /dev/null --trace-time --trace-ascii - -X POST -A "$UA" -H "@$TMP/auth" \
-      -H 'Content-Type: application/json' --data-binary "@$TMP/speed.json" "$BASE_URL/chat/completions" 2>/dev/null | awk "$SPEED_AWK") || r=''
+  # POSIX pipelines return only awk's status. Mark success from curl itself, not from seeing a first token.
+  : > "$TMP/stream"
+  r=$({ curl --connect-timeout 10 --max-time 300 -sS -N -o "$TMP/stream" --trace-time --trace-ascii - \
+      -w '\nstatus=%{http_code}\n' -X POST -A "$UA" -H "@$TMP/auth" -H 'Content-Type: application/json' \
+      --data-binary "@$TMP/speed.json" "$BASE_URL/chat/completions" 2>/dev/null && printf '\ncomplete\n'; } | awk "$SPEED_AWK") || r=''
   rm -f "$TMP/auth"
-  IFS='|' read -r st RUN_TTFT gen RUN_TOKENS RUN_PROMPT msg <<EOF
+  IFS='|' read -r st complete RUN_TTFT gen <<EOF
 $r
 EOF
-  if [ -n "$st" ] && [ "$st" != 200 ]; then RUN_ERR="TensorFactory answered $st${msg:+: $msg}"; return 1; fi
-  if [ -z "$RUN_TTFT" ]; then RUN_ERR="no reply came back${msg:+: $msg}"; return 1; fi
+  if [ -n "$st" ] && [ "$st" != 000 ] && [ "$st" != 200 ]; then RUN_ERR="TensorFactory answered $st"; return 1; fi
+  if [ "$complete" != 1 ]; then RUN_ERR="the transfer failed"; return 1; fi
+  if [ -z "$RUN_TTFT" ]; then RUN_ERR="no reply came back"; return 1; fi
+  counts=$(stream_usage) || { RUN_ERR="incomplete or invalid stream (expected token usage and [DONE])"; return 1; }
+  RUN_TOKENS=${counts% *} RUN_PROMPT=${counts#* }
   RUN_TPS=$(awk -v g="$gen" -v t="$RUN_TOKENS" 'BEGIN { if (g > 0 && t > 1) printf "%.0f", (t - 1) / g }')
 }
 pick_middle() { sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }'; }   # stdin: numbers; the middle one
@@ -1536,6 +1612,7 @@ run_speedtest() {
   tps=$(cut -d' ' -f2 "$TMP/runs" | grep -v '^-$' | pick_middle) || tps=''
   if [ "$n" -gt 1 ]; then of=" (the middle of $n runs)"; else of=''; fi
   say "$(tick) $MODEL: first token in $ttft s, ${tps:-?} tokens per second$of."
+  [ "$n" -eq 3 ] || say "  Only the $n completed run(s) are counted."
   if [ -n "$PRICE_IN" ] && [ -n "$PRICE_OUT" ]; then
     cost=$(awk -v a="$used_in" -v b="$used_out" -v i="$PRICE_IN" -v o="$PRICE_OUT" 'BEGIN { printf "%.6f", (a * i + b * o) / 1000000 }')
     say "  $(dim "It used $used_in input and $used_out output tokens: about \$$cost.")"
@@ -1590,7 +1667,7 @@ take_out_tools() {
   list=$(installed_tools)
   [ -n "$list" ] || { say "TensorFactory isn't set up in any tool yet, so there is nothing to take out."; return 0; }
   menu_reset
-  for t in $list; do menu_add "$(name_of "$t")" "set up with $(sed -n 's/^model=//p' "$TF_DIR/installs/$t/info" 2>/dev/null)" '' ''; done
+  for t in $list; do m=$(setup_model "$t"); menu_add "$(name_of "$t")" "set up${m:+ with $m}" '' ''; done
   menu multi 'Take TensorFactory out of which tools?' || exit 1
   [ -n "$PICKS" ] || { say "Nothing picked, so nothing changed."; return 0; }
   # shellcheck disable=SC2086  # the list splits into its words
@@ -1612,8 +1689,9 @@ remove_everything() {
       can_ask || die "this removes everything above. Add --yes to go ahead."
       ask_no "Remove all of it?" || { say "Kept everything."; return 0; }
     fi
+    for t in $list; do state_of "$t"; prepare_undo || return 1; done
     KEEP_KEY=1
-    for t in $list; do state_of "$t"; uninstall; done
+    for t in $list; do state_of "$t"; uninstall remove; done
     KEEP_KEY=''
     if [ -e "$KEY_FILE" ] || [ -e "$KEY_INFO" ]; then mkdir -p "$TF_DIR"; : > "$KEY_OWNED"; drop_key; fi   # yours too, here
     rm -rf "$TF_DIR"

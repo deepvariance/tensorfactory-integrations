@@ -25,7 +25,15 @@ check "uninstall: models.json byte-identical" same "$M" "$FIX/pi/models.json"
 check "uninstall: settings.json byte-identical" same "$S" "$FIX/pi/settings.json"
 check "uninstall: nothing of ours left" nothing_left
 
-# Pi saved a new default after setup: our provider goes, the user's old default comes back, their other edit stays
+# Switching providers changes both parts of the default, including when they selected the same model elsewhere.
+new_home; paths; seed
+tf pi
+jq '.defaultProvider = "ollama" | .defaultModel = "llama3"' "$S" > "$HOME/x" && cat "$HOME/x" > "$S"
+tf pi --uninstall
+check "switched: keep the new provider" jq_is "$S" .defaultProvider ollama
+check "switched: keep the new model" jq_is "$S" .defaultModel llama3
+
+# Pi saved a different setting after setup: our provider goes, the user's old default comes back, their edit stays
 new_home; paths; seed
 tf pi
 jq '.quietStartup = true' "$S" > "$HOME/x" && cat "$HOME/x" > "$S"

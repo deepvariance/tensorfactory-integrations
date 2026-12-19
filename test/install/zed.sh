@@ -53,7 +53,7 @@ new_home; F=$CONF/zed/settings.json
 mkdir -p "$CONF/zed"; cp "$FIX/zed/settings.json" "$CONF/zed/"
 tf zed
 grep -v '<<< tensorfactory' "$F" > "$HOME/x"; cat "$HOME/x" > "$F"; cp "$F" "$HOME/broken"
-tf zed --uninstall
+if sh "$SCRIPT" zed --uninstall > "$HOME/out" 2>&1; then fail "broken block refused" "it ran"; else ok "broken block refused"; fi
 check "broken block: file left as it is" same "$F" "$HOME/broken"
 check "broken block: user told" grep -q "isn't intact" "$HOME/out"
 
@@ -62,8 +62,9 @@ new_home; F=$CONF/zed/settings.json
 mkdir -p "$CONF/zed"; cp "$FIX/zed/settings.json" "$CONF/zed/"
 tf zed
 { grep -F '<<< tensorfactory' "$F"; grep -vF '<<< tensorfactory' "$F"; } > "$HOME/x"; cat "$HOME/x" > "$F"; cp "$F" "$HOME/broken"
-tf zed --uninstall
+if sh "$SCRIPT" zed --uninstall > "$HOME/out" 2>&1; then fail "misordered markers refused" "it ran"; else ok "misordered markers refused"; fi
 check "markers out of order: file left as it is" same "$F" "$HOME/broken"
+check "markers out of order: user told" grep -q "isn't intact" "$HOME/out"
 
 # the model list gives the context size: Zed uses it
 new_home; F=$CONF/zed/settings.json

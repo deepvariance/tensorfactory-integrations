@@ -7,12 +7,16 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
 - `tf` on its own opens a menu: set up, service and model status, speed test, check and repair, take TensorFactory out
   of some tools, remove it completely, or send feedback. Every row is also a command. `tf setup` is the guided setup
   that `tf` used to start.
-- `tf remove` takes TensorFactory out of every tool, deletes the saved key (a key from a browser sign-in is turned off
-  too) and deletes everything in `~/.config/tensorfactory`. It asks first, or takes `--yes`.
+- `tf remove` asks first, or takes `--yes`. It checks for damaged TensorFactory blocks before removing anything.
+  Fix the block it names and retry. It deletes the saved key and setup records. Any original files it reports
+  stay in `$XDG_CONFIG_HOME/tensorfactory-backup.*` (by default `~/.config/tensorfactory-backup.*`).
+- `tf doctor` restores missing settings files from backup before repair. Uninstall keeps your new default model
+  if you switched away from TensorFactory.
+- If you cancel setup after approving sign-in in your browser, the CLI tries to revoke the new key.
 - `tf models` shows whether the API is up and every model's kind, price, context and, where the API has them, how its
   recent runs went. On a terminal you can type to search and press Enter to see one model. It needs no key.
 - `tf speedtest` times 3 streamed replies from a model: how soon the first token comes and the tokens per second,
-  and what the test cost. `--model <id>` skips the list.
+  and what the test cost. It skips interrupted replies instead of counting them as $0 runs. `--model <id>` skips the list.
 - `tf feedback` opens a filled-in GitHub issue or email with your message and the version. You send it.
 - You can type to search every model list, in setup too.
 - Uninstall also removes the folders setup made. A tool is no longer counted as installed because of an empty folder,

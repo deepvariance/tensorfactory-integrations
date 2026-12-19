@@ -16,7 +16,7 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 | `opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`, `omp`, `hermes`, `openclaw`, `droid` |
 | `--yes` | sets up every tool it finds, without asking (for scripts and CI) |
 | `--model <id>` | starts with this model instead of the default |
-| `<tool> --uninstall` | puts that tool's files back the way they were |
+| `<tool> --uninstall` | takes TensorFactory out of that tool |
 | `uninstall` | does that for every tool |
 | `remove` | takes TensorFactory out of every tool and deletes the saved key and its records. It asks first, or add `--yes` |
 | `status` | shows where TensorFactory is set up |
@@ -26,7 +26,10 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 | `login` | signs in with your browser and saves a new key |
 | `feedback` | opens a filled-in GitHub issue or email with your message. You send it |
 
-In every model list you can type part of a name to narrow it down.
+In every model list you can type part of a name to narrow it down. `speedtest` leaves interrupted replies out of the
+results. If none finish, it exits with an error.
+
+If you cancel setup after approving sign-in in your browser, the installer tries to revoke the new key.
 
 If a tool you tick isn't installed, it offers that tool's own installer and runs it only if you answer `y`
 ([the commands and their sources](installers.md)).
@@ -34,5 +37,14 @@ If a tool you tick isn't installed, it offers that tool's own installer and runs
 The key comes from `TENSORFACTORY_API_KEY`, a browser sign-in, or a key you paste, and is kept in
 `~/.config/tensorfactory/api_key`. It needs `curl`, plus `jq` for the model list and JSON settings (macOS 15 and later
 have both; on Linux, `apt install jq` or your package manager's equivalent).
+
+## Repair or undo setup
+
+If a settings file is missing, `doctor` restores the original from its backup before it runs setup again.
+If you switched your default model away from TensorFactory, uninstall keeps your new choice.
+
+`remove` checks the marked TensorFactory blocks before changing any files. If it stops, move your edits outside the
+block, restore its original lines and markers, then retry. Any original files it tells you it saved stay in
+`$XDG_CONFIG_HOME/tensorfactory-backup.*` (by default `~/.config/tensorfactory-backup.*`), outside the folder it deletes.
 
 [Back to the README](../README.md)

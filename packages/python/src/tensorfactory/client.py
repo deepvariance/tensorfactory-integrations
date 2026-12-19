@@ -9,7 +9,7 @@ are fetched without the key. Nothing is retried: a create is not idempotent.
 from __future__ import annotations
 
 import base64
-import http
+import http.client
 import json
 import mimetypes
 import os
@@ -375,7 +375,9 @@ class TensorFactory:
         """POST /chat/completions with `stream: true`: yields each chunk as it arrives. The text is in
         `chunk["choices"][0]["delta"].get("content")`; a thinking model's thoughts are in `delta.reasoning`.
         An error sent in the stream raises TensorFactoryError."""
-        body = {"model": model, "messages": messages, **params, "stream": True}
+        yield from self._stream({"model": model, "messages": messages, **params, "stream": True})
+
+    def _stream(self, body: dict[str, Any], *, require_done: bool = False) -> Iterator[dict[str, Any]]:
         r = self._open("POST", "/chat/completions", body)
         with r:
             try:
@@ -389,9 +391,16 @@ class TensorFactory:
                     chunk = json.loads(data)
                     if isinstance(chunk, dict) and "error" in chunk and "choices" not in chunk:
                         raise self._error(0, data)
+                    if require_done:
+                        if not isinstance(chunk, dict):
+                            raise TensorFactoryError(0, "invalid speed test stream")
+                        if chunk.get("error") is not None:
+                            raise self._error(0, data)
                     yield chunk
-            except (OSError, ValueError) as e:
+            except (OSError, ValueError, http.client.IncompleteRead) as e:
                 raise TensorFactoryError(0, f"the stream broke off: {e}") from None
+        if require_done:
+            raise TensorFactoryError(0, "the stream ended before [DONE]")
 
     # ---- The service and speed ----
 
@@ -400,7 +409,7 @@ class TensorFactory:
 
         Answers {"up": True, "ms": <how long GET /models took>, "models": [...]}, each model with id, name, kind, status
         ("available", or "soon" for one coming soon), price_per_million_tokens_usd, context_length and stats (its
-        recent p95 time in s, success_pct, runs and window_days, when the API has them). An API that doesn't answer is
+        recent p95 time in s, success_pct, runs and window_days, when the API has them). A missing or invalid catalog is
         {"up": False, "ms": ..., "error": "...", "models": []}, not an exception.
         """
         start = _now()
@@ -409,9 +418,16 @@ class TensorFactory:
         except TensorFactoryError as e:
             return {"up": False, "ms": round((_now() - start) * 1000), "error": str(e), "models": []}
         ms = round((_now() - start) * 1000)
-        listed = (r.get("items") or r.get("data") or []) if isinstance(r, dict) else []
+        listed = r.get("items") if isinstance(r, dict) else None
+        if isinstance(r, dict) and (not isinstance(listed, list) or not listed) and "data" in r:
+            listed = r["data"]
+        if not isinstance(listed, list) or any(
+            not isinstance(m, dict) or not isinstance(m.get("id"), str) or not m["id"].strip() for m in listed
+        ):
+            return {"up": False, "ms": ms, "error": "Expected a list of models with IDs in /models items or data.",
+                    "models": []}
         models = [{**{k: m.get(k) for k in STATUS_FIELDS}, "status": m.get("status") or "available"}
-                  for m in listed if isinstance(m, dict)]
+                  for m in listed]
         return {"up": True, "ms": ms, "models": models}
 
     def speedtest(self, model: str, runs: int = 3, max_tokens: int = 128) -> dict[str, Any]:
@@ -422,7 +438,8 @@ class TensorFactory:
         command's, which starts its clock once the request is sent. tokens_per_s is the output tokens after the first
         over the time they took (None when they all came in one piece). Answers the
         middle first_token_s and tokens_per_s of the runs, each run, the tokens used and cost_usd from the model's list
-        prices (None when the list has no price for it). A run that fails raises TensorFactoryError.
+        prices (None when the list has no price for it). A failed run or a stream missing usage or [DONE] raises
+        TensorFactoryError.
         """
         if runs < 1:
             raise ValueError("runs must be 1 or more")
@@ -430,28 +447,38 @@ class TensorFactory:
         items = (listed.get("items") or []) if isinstance(listed, dict) else []
         prices = next((m.get("price_per_million_tokens_usd") for m in items
                        if isinstance(m, dict) and m.get("id") == model), None) or {}
+        body = {"model": model, "messages": [{"role": "user", "content": SPEED_PROMPT}], "stream": True,
+                "max_tokens": max_tokens, "stream_options": {"include_usage": True}}
         done: list[dict[str, Any]] = []
         for _ in range(runs):
             first = last = None
-            usage: dict[str, Any] = {}
+            usage = None
             start = _now()
-            for chunk in self.stream(model, [{"role": "user", "content": SPEED_PROMPT}], max_tokens=max_tokens,
-                                     stream_options={"include_usage": True}):
+            for chunk in self._stream(body, require_done=True):
                 now = _now()
-                for choice in chunk.get("choices") or []:
+                choices = chunk.get("choices", [])
+                if not isinstance(choices, list):
+                    raise TensorFactoryError(0, "invalid speed test choices")
+                for choice in choices:
+                    if not isinstance(choice, dict) or choice.get("finish_reason") == "error":
+                        raise TensorFactoryError(0, f"{model} returned a failed speed test reply")
                     delta = choice.get("delta") or {}
-                    if delta.get("content") or delta.get("reasoning") or delta.get("reasoning_content"):
+                    if isinstance(delta, dict) and any(isinstance(delta.get(k), str) and delta[k]
+                                                       for k in ("content", "reasoning", "reasoning_content")):
                         first = now if first is None else first
                         last = now
-                if chunk.get("usage"):
+                if chunk.get("usage") is not None:
                     usage = chunk["usage"]
             if first is None or last is None:
                 raise TensorFactoryError(0, f"{model} sent no text back")
-            out = usage.get("completion_tokens") or 0
+            prompt = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+            out = usage.get("completion_tokens") if isinstance(usage, dict) else None
+            if type(prompt) is not int or prompt < 1 or type(out) is not int or out < 1:
+                raise TensorFactoryError(0, f"{model} sent incomplete or invalid token usage")
             took = last - first
             done.append({"first_token_s": round(first - start, 3),
                          "tokens_per_s": round((out - 1) / took, 1) if took > 0 and out > 1 else None,
-                         "input_tokens": usage.get("prompt_tokens") or 0, "output_tokens": out})
+                         "input_tokens": prompt, "output_tokens": out})
         used_in = sum(r["input_tokens"] for r in done)
         used_out = sum(r["output_tokens"] for r in done)
         cost = None

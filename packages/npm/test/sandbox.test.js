@@ -63,12 +63,15 @@ const emptyHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tf-sbx-'));
 const asWindows = path.join(emptyHome(), 'as-windows.js');
 fs.writeFileSync(asWindows, "Object.defineProperty(process, 'platform', { value: 'win32' });\n");
 
-// Loaded with node -r: prints each request timeout to stderr, then lets it fire after 200 ms.
-const shortTimeout = path.join(emptyHome(), 'short-timeout.js');
-fs.writeFileSync(
-  shortTimeout,
-  "const t = AbortSignal.timeout.bind(AbortSignal);\nAbortSignal.timeout = (ms) => { process.stderr.write(`timeout-ms ${ms}\\n`); return t(200); };\n",
-);
+// Record the real deadline. Only the no-answer case needs a signal that expires immediately.
+const recordTimeout = path.join(emptyHome(), 'record-timeout.js');
+fs.writeFileSync(recordTimeout, `
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (ms) => {
+    process.stderr.write('timeout-ms ' + ms + '\\n');
+    return timeout(process.env.TF_TEST_NO_ANSWER === '1' ? 0 : ms);
+  };
+`);
 
 /** Runs the CLI with no real key or config in reach; a hang fails the test instead of stalling the run. */
 function cli(args, env = {}, nodeArgs = []) {
@@ -299,7 +302,7 @@ test('help works signed out and names the command it was started as', async () =
 
 test('create with 2 tools waits for both installs before it gives up', async () => {
   reply = () => [201, BOX];
-  const r = await cli(['sandbox', 'create', '--tools', 'trivy,gitleaks'], {}, ['-r', shortTimeout]);
+  const r = await cli(['sandbox', 'create', '--tools', 'trivy,gitleaks'], { TF_TEST_NO_ANSWER: '0' }, ['-r', recordTimeout]);
   assert.equal(r.status, 0, r.stderr);
   const ms = Number(/timeout-ms (\d+)/.exec(r.stderr)[1]);
   assert.ok(ms >= 1_320_000, `timeout ${ms} ms`);
@@ -307,7 +310,7 @@ test('create with 2 tools waits for both installs before it gives up', async () 
 
 test('create that gets no answer says the sandbox may still be starting', async () => {
   reply = () => null;
-  const r = await cli(['sandbox', 'create'], {}, ['-r', shortTimeout]);
+  const r = await cli(['sandbox', 'create'], { TF_TEST_NO_ANSWER: '1' }, ['-r', recordTimeout]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /timeout-ms 120000/);
   assert.match(r.stderr, /may still be starting\. Check it with: tensorfactory sandbox list/);

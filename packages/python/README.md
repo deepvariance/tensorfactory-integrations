@@ -97,8 +97,9 @@ r = tf.speedtest("qwen/qwen4-35b-a3b")
 print(r["first_token_s"], r["tokens_per_s"], r["cost_usd"])
 ```
 
-`status()` reports an API that doesn't answer as `{"up": False, "error": ...}` instead of raising. `speedtest()` times
-3 streamed replies of up to 128 tokens and gives the middle values, each run, and what they cost.
+`status()` returns `{"up": False, "error": ...}` if the API doesn't answer or sends an invalid model list.
+`speedtest()` times 3 streamed replies of up to 128 tokens and gives the middle values, each run, and what they cost.
+It raises `TensorFactoryError` if a reply fails or ends without complete token counts and a `[DONE]` marker.
 
 `build_feedback_links("It hangs on step 2", "Problem")` gives two links with your message filled in: `"issue"` starts a
 GitHub issue and `"email"` a message to support@tensorfactory.ai. Nothing is sent until you send it.
@@ -139,8 +140,8 @@ tf status               # shows where TensorFactory is set up
 tf models               # is the API up, and each model's price, context and recent record
 tf speedtest            # times 3 short replies from a model: first token and tokens per second
 tf doctor               # checks every setup, makes one test call and offers to repair it
-tf uninstall            # puts every file back the way it was
-tf remove               # also deletes the saved key and every record TensorFactory kept here
+tf uninstall            # takes TensorFactory out of your tools
+tf remove               # also deletes the saved key and setup records
 tf feedback             # opens a filled-in GitHub issue or email with your message, for you to send
 tf sandbox create --size m --allow pypi.org
 tf sandbox exec sbx_... -- uname -a

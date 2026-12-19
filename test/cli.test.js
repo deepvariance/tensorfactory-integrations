@@ -62,7 +62,7 @@ function runCli(args, env = {}) {
       resolve({ code: 'TIMEOUT', out, home });
     }, 30000);
 
-    child.on('exit', (code) => {
+    child.on('close', (code) => {
       clearTimeout(killer);
       resolve({ code, out, home });
     });

@@ -52,8 +52,8 @@ tf setup                # asks which tools to set up
 tf opencode aider       # sets up the tools you name
 tf status               # shows where TensorFactory is set up
 tf doctor               # checks every setup, makes one test call and offers to repair it
-tf uninstall            # puts every file back the way it was
-tf remove               # also deletes the saved key and every record TensorFactory kept here
+tf uninstall            # takes TensorFactory out of your tools
+tf remove               # also deletes the saved key and setup records
 ```
 
 In every model list you can type part of a name to narrow it down.

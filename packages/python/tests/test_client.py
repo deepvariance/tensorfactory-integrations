@@ -1,9 +1,10 @@
 import base64
 import json
 import os
+import socket
 import tempfile
-import time
 import unittest
+import urllib.error
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -112,17 +113,21 @@ class ClientTest(unittest.TestCase):
             other.close()
 
     def test_timeout_is_an_api_error(self):
-        self.api.routes[("GET", "/v1/slow")] = lambda req: (time.sleep(1), (200, {}, {}))[1]
-        tf = TensorFactory(api_key="k", base_url=self.api.url, timeout=0.2)
-        with self.assertRaises(TensorFactoryError) as e:
-            tf.request("GET", "/slow")
+        tf = TensorFactory(api_key="k", base_url=self.api.url, timeout=7)
+        with mock.patch.object(tf_client._opener, "open", side_effect=socket.timeout()) as transport:
+            with self.assertRaises(TensorFactoryError) as e:
+                tf.request("GET", "/slow")
+        self.assertEqual(transport.call_args.kwargs["timeout"], 7)
         self.assertEqual(e.exception.status, 0)
         self.assertEqual(e.exception.type, "timeout")
 
     def test_unreachable(self):
-        with self.assertRaises(TensorFactoryError) as e:
-            TensorFactory(api_key="k", base_url="http://127.0.0.1:9/v1").models()
+        refused = urllib.error.URLError(ConnectionRefusedError("connection refused"))
+        with mock.patch.object(tf_client._opener, "open", side_effect=refused):
+            with self.assertRaises(TensorFactoryError) as e:
+                self.tf.models()
         self.assertEqual(e.exception.status, 0)
+        self.assertIn("connection refused", str(e.exception))
 
     def test_stream_yields_chunks_until_done(self):
         sse = (b'data: {"choices":[{"delta":{"reasoning":"hm"}}]}\n\n'
@@ -136,6 +141,12 @@ class ClientTest(unittest.TestCase):
         self.assertEqual("".join(c["choices"][0]["delta"].get("content", "") for c in chunks), "Hello")
         self.assertEqual(len(chunks), 3)
         self.assertIs(body_json(self.api.seen[0])["stream"], True)
+
+    def test_stream_yields_text_even_without_a_done_marker(self):
+        sse = b'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n'
+        self.api.routes[("POST", "/v1/chat/completions")] = ok(sse, headers={"Content-Type": "text/event-stream"})
+        chunks = list(self.tf.stream("m1", [{"role": "user", "content": "hi"}]))
+        self.assertEqual(chunks, [{"choices": [{"delta": {"content": "hello"}}]}])
 
     def test_stream_error_event_raises(self):
         sse = (b'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'
@@ -159,9 +170,29 @@ class ClientTest(unittest.TestCase):
         self.assertEqual([(m["id"], m["status"]) for m in s["models"]], [("m1", "available"), ("m2", "soon")])
         self.assertEqual(s["models"][0]["stats"]["p95_s"], 3.1)
         self.assertNotIn("task", s["models"][0])
-        down = TensorFactory(api_key="k", base_url="http://127.0.0.1:9/v1").status()
+        with mock.patch.object(tf_client._opener, "open", side_effect=ConnectionRefusedError("connection refused")):
+            down = self.tf.status()
         self.assertEqual((down["up"], down["models"]), (False, []))
         self.assertTrue(down["error"])
+
+    def test_status_rejects_missing_or_malformed_catalogs(self):
+        for body in ({}, ["wrong-shape"], {"items": {}}, {"data": 42}, {"items": [None]},
+                     {"data": [{}]}, {"items": [{"id": "m1"}, {"id": " "}]}):
+            with self.subTest(body=body):
+                self.api.routes[("GET", "/v1/models")] = ok(body)
+                s = self.tf.status()
+                self.assertEqual((s["up"], s["models"]), (False, []))
+                self.assertIn("/models", s["error"])
+
+    def test_status_accepts_empty_and_openai_catalogs(self):
+        for body in ({"items": []}, {"data": []}):
+            self.api.routes[("GET", "/v1/models")] = ok(body)
+            s = self.tf.status()
+            self.assertEqual((s["up"], s["models"]), (True, []))
+        self.api.routes[("GET", "/v1/models")] = ok({"data": [{"id": "m1", "object": "model"}]})
+        s = self.tf.status()
+        self.assertTrue(s["up"])
+        self.assertEqual([(m["id"], m["status"]) for m in s["models"]], [("m1", "available")])
 
     def test_speedtest_times_each_streamed_reply_and_prices_it(self):
         items = [{"id": "m1", "kind": "language", "price_per_million_tokens_usd": {"input": 0.125, "output": 0.75}}]
@@ -190,12 +221,57 @@ class ClientTest(unittest.TestCase):
         self.api.routes[("POST", "/v1/chat/completions")] = ok(empty, headers={"Content-Type": "text/event-stream"})
         with self.assertRaises(TensorFactoryError):
             self.tf.speedtest("m1", runs=1)
-        one = b'data: {"choices":[{"delta":{"content":"1"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n'
+        one = (b'data: {"choices":[{"delta":{"content":"1"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n'
+               b'data: [DONE]\n\n')
         self.api.routes[("POST", "/v1/chat/completions")] = ok(one, headers={"Content-Type": "text/event-stream"})
         r = self.tf.speedtest("m1", runs=1)
         self.assertEqual((r["tokens_per_s"], r["cost_usd"]), (None, None))
         with self.assertRaises(ValueError):
             self.tf.speedtest("m1", runs=0)
+
+    def test_speedtest_rejects_incomplete_or_invalid_usage_after_text(self):
+        prices = {"input": 1, "output": 2}
+        self.api.routes[("GET", "/v1/models")] = ok({"items": [{"id": "m1", "price_per_million_tokens_usd": prices}]})
+        text = b'data: {"choices":[{"delta":{"content":"1"}}]}\n\n'
+        for usage in (None, "bad", {"prompt_tokens": 5}, {"completion_tokens": 1},
+                      {"prompt_tokens": 0, "completion_tokens": 1}, {"prompt_tokens": 5, "completion_tokens": 0},
+                      {"prompt_tokens": "5", "completion_tokens": 1}, {"prompt_tokens": 5, "completion_tokens": True}):
+            with self.subTest(usage=usage):
+                tail = b"" if usage is None else f'data: {json.dumps({"usage": usage})}\n\n'.encode()
+                self.api.routes[("POST", "/v1/chat/completions")] = ok(
+                    text + tail + b"data: [DONE]\n\n", headers={"Content-Type": "text/event-stream"})
+                with self.assertRaisesRegex(TensorFactoryError, "usage"):
+                    self.tf.speedtest("m1", runs=1)
+
+    def test_speedtest_rejects_eof_before_or_after_usage(self):
+        self.api.routes[("GET", "/v1/models")] = ok({"items": []})
+        text = b'data: {"choices":[{"delta":{"content":"1"}}]}\n\n'
+        usage = b'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n'
+        for sse in (text, text + usage):
+            with self.subTest(sse=sse):
+                self.api.routes[("POST", "/v1/chat/completions")] = ok(sse, headers={"Content-Type": "text/event-stream"})
+                with self.assertRaisesRegex(TensorFactoryError, "DONE"):
+                    self.tf.speedtest("m1", runs=1)
+
+    def test_speedtest_rejects_error_with_usage_and_done(self):
+        self.api.routes[("GET", "/v1/models")] = ok({"items": []})
+        text = b'data: {"choices":[{"delta":{"content":"1"}}]}\n\n'
+        for last in ({"choices": [{"finish_reason": "error"}]}, {"choices": [], "error": {"message": "failed"}}):
+            with self.subTest(last=last):
+                last["usage"] = {"prompt_tokens": 5, "completion_tokens": 1}
+                sse = text + f"data: {json.dumps(last)}\n\ndata: [DONE]\n\n".encode()
+                self.api.routes[("POST", "/v1/chat/completions")] = ok(sse, headers={"Content-Type": "text/event-stream"})
+                with self.assertRaisesRegex(TensorFactoryError, "failed"):
+                    self.tf.speedtest("m1", runs=1)
+
+    def test_speedtest_keeps_a_stream_error_after_text(self):
+        self.api.routes[("GET", "/v1/models")] = ok({"items": []})
+        sse = (b'data: {"choices":[{"delta":{"content":"1"}}]}\n\n'
+               b'data: {"error":{"type":"model_starting","message":"No capacity in time."}}\n\n')
+        self.api.routes[("POST", "/v1/chat/completions")] = ok(sse, headers={"Content-Type": "text/event-stream"})
+        with self.assertRaisesRegex(TensorFactoryError, "No capacity") as e:
+            self.tf.speedtest("m1", runs=1)
+        self.assertEqual(e.exception.type, "model_starting")
 
     def test_feedback_links_fill_in_an_issue_and_an_email_without_the_key(self):
         os.environ["TENSORFACTORY_API_KEY"] = "tf_secret_key"

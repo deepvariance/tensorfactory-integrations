@@ -22,10 +22,10 @@ function run(script, args, env = {}, nodeArgs = []) {
   return spawnSync(process.execPath, [...nodeArgs, script, ...args], { encoding: 'utf8', env: { ...base, ...env } });
 }
 
-test('passes arguments through to install.sh, which names itself tensorfactory', posix, () => {
+test('--help shows installer usage as tensorfactory, then sandbox commands', posix, () => {
   const r = run(bin, ['--help']);
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /^ {2}tensorfactory status/m);
+  assert.match(r.stdout, /^ {2}tensorfactory status[\s\S]*tensorfactory sandbox --help/m);
   assert.doesNotMatch(r.stdout, /npx tensorfactory/);
 });
 
@@ -33,12 +33,6 @@ test('--version prints the package version without the installer', () => {
   const r = run(bin, ['--version']);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^tensorfactory \d+\.\d+\.\d+\n$/);
-});
-
-test('--help names the sandbox commands after the installer usage', posix, () => {
-  const r = run(bin, ['--help']);
-  assert.equal(r.status, 0);
-  assert.match(r.stdout, /tensorfactory status[\s\S]*tensorfactory sandbox --help/);
 });
 
 test('remove says how to remove the npm command itself', posix, () => {
