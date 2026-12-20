@@ -29,7 +29,7 @@ a single spot to update. The appendices are **append-only logs**: add to them, d
 ## 1. Snapshot
 
 **Volatile facts: update this table in place; don't scatter these numbers through the prose.**
-Last updated: **2026-12-07**.
+Last updated: **2026-12-19**.
 
 | | |
 |---|---|
@@ -38,12 +38,12 @@ Last updated: **2026-12-07**.
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.4**, 0.2.5 on this branch (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.2.0**, 0.2.1 on this branch |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.5**, 0.3.0 on this branch (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.2.1**, 0.3.0 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **40** · installer **439** |
+| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **52** · installer **649** |
 
 ---
 
@@ -238,8 +238,8 @@ installer's usage, then the two lines that name `sandbox --help` and `--version`
 `pyproject.toml`'s).
 
 The wordmark (`install.sh` `banner`: `assets/banner.png` in half blocks, its trail in the brand purple) is drawn in two
-places only (the owner, 2026-12-16): above `--help`, and at the top of the guided setup when nothing is set up yet or
-when the script runs by itself (`curl | sh`). It needs a terminal on stdout at least 61 columns wide, a UTF-8 locale
+places only (the owner, 2026-12-16): above `--help`, and at the top of the menu (or `setup` run on its own) when nothing
+is set up yet or when the script runs by itself (`curl | sh`). It needs a terminal on stdout at least 61 columns wide, a UTF-8 locale
 and a `TERM` other than `dumb`. No other command draws it. Messages stay short: no line promises what the next
 question already shows.
 
@@ -316,6 +316,84 @@ loopback) with no user, query or fragment, and its errors never repeat it; redir
 (`_hide`). Signed file links (`result.outputs[].url`) are
 fetched without the key, and only over https (or http to loopback). A download goes to a `.part` file beside `path`
 first, so a broken one leaves nothing at `path`.
+
+### 4.8 The installer's menu and commands
+
+The owner, 2026-12-19: "before beginning to ask the user whether to install or not, actually you should ask the user
+whether to install or uninstall or completely remove or submit feedback", a command to remove it completely, models
+"searchable like autocomplete", "an option for performance test as well and status of the cloud service and status of
+each model, like in a scrolling screen", "simple but powerful. Same thing for the Python library as well".
+
+`tf` with no arguments on a terminal opens a menu (`install.sh` `show_main_menu`); each row is also a command, so nothing
+needs the menu:
+
+| Row | Command | What it does |
+|---|---|---|
+| Set up TensorFactory in my tools | `setup` | the guided setup, as `tf` alone did up to npm 0.2.5 and PyPI 0.2.1 |
+| Service and model status | `models` | times `GET /models` (it needs no key) and lists every model: kind, price, context, recent record |
+| Speed test a model | `speedtest [--model <id>]` | three streamed replies of up to 128 tokens, timed |
+| Check and repair my setup | `doctor` | checks the key, models, setup records and files; offers to repair each broken setup (`--yes` accepts) |
+| Take TensorFactory out of some tools | `<tool> --uninstall` | a ticked list of the tools set up |
+| Remove TensorFactory completely | `remove [--yes]` | every tool, the saved key, `~/.config/tensorfactory` |
+| Send feedback | `feedback` | a filled-in GitHub issue or email, for the user to send |
+
+- **Search lists** (`show_search_list`): the model pickers (setup, speedtest) and the models list take typed words: a row
+  stays when it holds every word, any case, in its id or its note. Up/down, page up/down, Backspace, Enter, Esc.
+  Letters are text there, so `j`/`k`/`q` don't move or quit as they do in the other menus. A lone Esc is told from a
+  key's escape sequence by a 0.3 s wait (`read_escape_key`, shared with the menus); 0.1 s split the arrow keys of the
+  pty tests, whose keys arrive 0.15 s apart. An `Esc [` sequence is read up to its final byte (0x40 to 0x7E), so left,
+  right, Home, End, Delete and Ctrl+arrow do nothing and leave no byte unread.
+  Without arrow keys (`TF_PLAIN`) it asks for words, then a number.
+- **`status` and `doctor`**: `status` works offline. A missing setup record (`info`) points to `doctor` without
+  hiding the other tools. Repair restores a missing settings file from its original backup before setting the tool
+  up again. If a recorded backup is missing, restore that backup first. A missing manifest alongside `info` or
+  `dirs`, or an empty or incomplete manifest, stops setup, repair and removal. `status` names the manifest to restore from the same
+  setup. New setups save its checksum in `info` to detect lost rows. Cancelling setup after browser approval
+  tries to revoke the new key before discarding the temporary files it needs for the request.
+- **`models`**: the shell and Python `status()` accept a JSON `items` or `data` array, including an empty one.
+  Every entry must be an object with a nonblank string `id`. The shell shows how long `GET /models` took and
+  how many models are available and how many `soon`. A row: id, then kind (`language` shows as chat), price
+  (`price_per_million_tokens_usd`, or `price_per_image_usd`), context, and `stats` when the API has them (`p95_s`,
+  `success_pct`, `runs`, `window_days`; some models only). Available first, `most_run` order, then by id; `soon`
+  last. On a terminal Enter shows a model's page and `t` times it; to a file or a pipe it prints every row.
+- **`speedtest`**: each run streams `Count from 1 to 200, separated by spaces.` with `max_tokens` 128 and
+  `stream_options.include_usage`. The time to the first token runs from the request's body being sent to the first
+  chunk with `content`, `reasoning` or `reasoning_content`; tokens per second is (completion tokens - 1) over the time
+  from that chunk to the last such chunk. The shell reads both from `curl --trace-time --trace-ascii -`, piped to awk:
+  the trace holds the request headers and the key, so it is never written to a file and awk prints no header. A
+  4xx stops the runs. The shell counts only successful transfers with a text or thinking delta, no stream error,
+  complete input and output token counts and a final `[DONE]`. It shows the middle timing of completed runs and
+  estimates their cost from `usage` and the list prices. If none finish, it fails without quoting a price.
+  The Python client's `speedtest()` measures the same with its own clock, from opening the request: its first-token
+  time also holds connecting (DNS, TCP and TLS, a new connection each run), so it reads a little higher.
+- **Uninstall** keeps a different provider or model selected after setup. When settings changed, the original
+  copies it reports are in a private `tensorfactory-backup.*` folder beside the TensorFactory config folder.
+  If a marked block is damaged or edited, uninstall fails and keeps that tool's files and records for a retry.
+  Move your changes outside the block and restore the original block and markers first. Older manifests with
+  `mark` but no block checksum can detect missing or misordered markers, not edits inside an intact pair.
+  Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
+  that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
+  and prints the path.
+- **`remove`**: asks with Enter meaning no (`ask_no`, a real terminal only) unless `--yes`. It checks every tool
+  before changing any of them, so a damaged block stops removal without deleting the backups or key. It takes every tool out,
+  then deletes the key file even when the user put it there (a key from a browser sign-in is turned off first, as
+  uninstall does), then `~/.config/tensorfactory`. It names a shell profile that still reads the key file, without
+  editing it, and with `TF_WRAPPER` (set by the npm and Python wrappers) says how to remove the command itself.
+- **`feedback`**: the API has no feedback route (checked 2026-12-19: unknown `/v1/*` routes answer 401). The message is
+  typed here, then opened as `issues/new?title=&body=` on this repo or a `mailto:` to support@tensorfactory.ai; the
+  user sends it. The body adds the version (`TF_VERSION`, set by the wrappers), `uname -sr` and the tools set up,
+  never the key or paths.
+- **Folders**: setup notes each folder it makes (`$STATE/dirs`, `note_new_folders`) and uninstall removes them once empty
+  (`remove_made_folders`), deepest first. A tool counts as found from its folder only when the folder holds a file setup didn't
+  write (`holds_tool_files`): an empty folder, or one with only a setup's files, was left over.
+
+Python: `TensorFactory().status()` answers `{"up", "ms", "models"}` (or `{"up": False, "error"}` without raising);
+`speedtest(model, runs=3, max_tokens=128)` answers the middle `first_token_s` and `tokens_per_s`, each run, the tokens
+used and `cost_usd`. `build_feedback_links(message, kind)` (no key, no request) answers the issue and email links
+`tf feedback` opens, the body adding the package version and OS.
+
+New functions in `install.sh` follow the tensorfactory repo's `docs/architecture/code-style.md` where it fits shell:
+verb-first names in full words, functions under 40 lines, comments that say what code does.
 
 ---
 
@@ -861,6 +939,9 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
 10. **Resolved in 0.2.0: upgraded installs kept a stale `chat.defaultModel`.** Releases up to 0.1.8
     wrote the old gateway's model id there. `ensureDefaultModel` now replaces that id, and only that
     id, when TensorFactory doesn't serve it (§5.5).
+11. **Feedback goes out through the user's browser or mail app** (§4.8): the API has no feedback route. A
+    `POST /v1/feedback` in the tensorfactory repo would let `tf feedback` send it straight away; that is that repo's
+    change to make, not this one's.
 
 ---
 
@@ -884,6 +965,11 @@ or a comment.
 | CI passed a stale/duplicate `.vsix` | `git add *.vsix` staged the new file but not the old one's deletion; the check globbed two files. | assert exactly one `.vsix`; `git rm` the old |
 | `npm test` failed on a fresh clone | Root `node --test` recursed into `extension/`, whose tests need `dist/`. | scope the glob: `node --test test/*.test.js` |
 | `node --test test/` crashed | Node tried to `require()` the directory. | use `test/*.test.js` |
+| Cancelling setup after sign-in left the new key active | Cleanup deleted the temp folder before the revoke request. | Revoke first; point to the API keys page if that fails. |
+| `doctor` lost original settings after a file disappeared | Repair deleted the backup and started with an empty file. | Restore the original first, or stop if its backup is missing. |
+| Uninstall reset a changed default; `remove` could erase the reported backup and claim success despite broken markers | Undo assumed it still owned every default and deleted state on a partial undo. | Respect switched defaults, prepare edits before applying them, refuse damaged blocks and keep originals outside the removal tree. |
+| A bad model list showed as up; an interrupted speed test reported three runs for $0 | Only the list container and first delta were checked. | Validate each id and require completed streams and usage before reporting timing or cost. |
+| `tf` offered Kilo Code on a Mac without it | Setup made `~/.config/kilo` for its file; uninstall put the file back but left the folder, and `found` took any existing config folder as the tool. A later `--yes` or guided setup then set up Kilo again (seen 2026-12-19: the folder was born 2026-12-07 during installer testing). | setup notes the folders it makes and uninstall removes them (`note_new_folders`, `remove_made_folders`); a folder counts only with a file setup didn't write (`holds_tool_files`) |
 
 ---
 

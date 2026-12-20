@@ -54,7 +54,7 @@ check "fresh: file removed again" absent "$C"
 new_home; paths; seed
 tf interpreter
 awk 'index($0, ">>> tensorfactory") && !d { d = 1; next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"; cp "$C" "$HOME/broken"
-tf interpreter --uninstall
+if sh "$SCRIPT" interpreter --uninstall > "$HOME/out" 2>&1; then fail "stray end marker refused" "it ran"; else ok "stray end marker refused"; fi
 check "stray end marker: file left as it is" same "$C" "$HOME/broken"
 check "stray end marker: user told" grep -q "isn't intact" "$HOME/out"
 

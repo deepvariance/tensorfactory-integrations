@@ -22,10 +22,10 @@ function run(script, args, env = {}, nodeArgs = []) {
   return spawnSync(process.execPath, [...nodeArgs, script, ...args], { encoding: 'utf8', env: { ...base, ...env } });
 }
 
-test('passes arguments through to install.sh, which names itself tensorfactory', posix, () => {
+test('--help shows installer usage as tensorfactory, then sandbox commands', posix, () => {
   const r = run(bin, ['--help']);
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /^ {2}tensorfactory status/m);
+  assert.match(r.stdout, /^ {2}tensorfactory status[\s\S]*tensorfactory sandbox --help/m);
   assert.doesNotMatch(r.stdout, /npx tensorfactory/);
 });
 
@@ -35,10 +35,12 @@ test('--version prints the package version without the installer', () => {
   assert.match(r.stdout, /^tensorfactory \d+\.\d+\.\d+\n$/);
 });
 
-test('--help names the sandbox commands after the installer usage', posix, () => {
-  const r = run(bin, ['--help']);
+test('remove says how to remove the npm command itself', posix, () => {
+  const home = tmp();
+  const r = run(bin, ['remove', '--yes'], { HOME: home, XDG_CONFIG_HOME: path.join(home, '.config') });
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /tensorfactory status[\s\S]*tensorfactory sandbox --help/);
+  assert.match(r.stdout, /Nothing of TensorFactory's is on this computer/);
+  assert.match(r.stdout, /npm uninstall -g tensorfactory/);
 });
 
 test('returns install.sh exit status: 2 for a tool it does not know', posix, () => {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installer tests for the guided setup, browser sign-in, several tools at once, status, doctor and uninstall-all.
+# Installer menu, guided setup, sign-in, status, repair, removal, service checks, speed tests and feedback.
 # Menus are driven by a file of key presses (TF_TTY_IN); the API is file:// fixtures. Usage: sh test/install/cli.sh
 # shellcheck source=test/install/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -27,7 +27,7 @@ PY=$(command -v python3)
 # shellcheck disable=SC2016  # expanded by the inner sh
 tf_pty() {
   "$PY" "$ROOT/test/install/pty_run.py" "$HOME/keys" "$HOME/tty-out" -- \
-    env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh -c 'sh "$0" > "$HOME/out" 2>&1' "$SCRIPT" \
+    env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh -c 'sh "$0" setup > "$HOME/out" 2>&1' "$SCRIPT" \
     || { cat "$HOME/out"; return 1; }
 }
 says() { grep -q "$1" "$HOME/out"; }
@@ -66,28 +66,26 @@ check "--yes: says what it found" says 'Found: codex'
 cli_home
 check "--yes with no tool found fails" fails --yes
 check "--yes with no tool found: nothing of ours left" nothing_left
-check "no arguments and no terminal: usage" fails
-check "no arguments and no terminal: shows usage" says 'install.sh status'
 
 # the guided setup: the found tool is ticked, Enter takes the default model, y confirms
 cli_home; fake_tool opencode; keys '\n\ny'
-tf
+tf setup
 check "wizard: found tool set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 check "wizard: shows the tool" says 'OpenCode'
 check "wizard: test call answered" says '1-token test call to qwen/qwen4-35b-a3b answered'
 check "wizard: key never printed" no_key_in_output
-check "wizard: the menu showed the model's context" grep -q 'Use qwen/qwen4-35b-a3b.*40K context' "$HOME/tty-out"
+check "wizard: the list showed the suggested model's context" grep -q 'qwen/qwen4-35b-a3b.*suggested, .*40K context' "$HOME/tty-out"
 
 # pick another model, and tick a different tool
-cli_home; fake_tool opencode; keys ' jjjjjjjjjj \nj\nj\ny'
-tf
+cli_home; fake_tool opencode; keys ' jjjjjjjjjj \n\033[B\ny'
+tf setup
 check "wizard: the picker flags a model without tool calls" grep -q 'deepseek-v4.1-flash.*no tool calls' "$HOME/tty-out"
 check "wizard: unticked tool left alone" absent "$CONF/$OC"
 check "wizard: ticked tool set up with the other model" grep -q 'tensorfactory/deepseek/deepseek-v4.1-flash' "$CONF/crush/crushrc"
 
 # found tools come first: with only Crush here, Enter sets up Crush; the rest just say "not installed"
 cli_home; fake_tool crush; keys '\n\ny'
-tf
+tf setup
 check "order: found tool first and ticked" grep -q 'provider add tensorfactory' "$CONF/crush/crushrc"
 check "order: Crush is the first row" [ "$(grep -m1 '\[' "$HOME/tty-out" | grep -c Crush)" = 1 ]
 check "order: the rest say not installed" grep -q 'OpenCode *not installed' "$HOME/tty-out"
@@ -119,12 +117,12 @@ check "install: settings set up too" jq_is "$CONF/$OC" .model tensorfactory/qwen
 check "install: the installer never sees the API key" absent "$HOME/installer-saw-key"
 # the same answers from a file (not a terminal) can't approve an install
 cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\nyy'
-tf
+tf setup
 check "install: a file can't say yes" absent "$HOME/installer-ran"
 check "install: says it needs a terminal" grep -q 'needs a terminal' "$HOME/tty-out"
 check "install: file answers still set up the settings" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny\n'
-tf
+tf_pty
 check "install: Enter means no" absent "$HOME/installer-ran"
 check "install: skipped, settings still set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 cli_home; fake_installer opencode opencode.ai/v2/install
@@ -134,13 +132,13 @@ check "named tool: hints at its installer" says "OpenCode isn't installed on thi
 cli_home; fake_tool codex; fake_installer opencode opencode.ai/v2/install
 tf --yes
 check "--yes: never installs" absent "$HOME/installer-ran"
-cli_home; fake_installer opencode opencode.ai/v2/install; keys ' \n\ny'
-tf
-check "install: end of input means no" absent "$HOME/installer-ran"
-cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\n\n'; TF_PLAIN=1; export TF_PLAIN
-tf
+cli_home; fake_tool opencode; keys '\n\n'
+tf setup
+check "setup: end of input at confirmation means no" nothing_left
+cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\n\ny\n\n'; TF_PLAIN=1; export TF_PLAIN
+tf_pty
 check "install: numbered mode, Enter means no" absent "$HOME/installer-ran"
-cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\ny\ny\n'; TF_PLAIN=1; export TF_PLAIN
+cli_home; fake_installer opencode opencode.ai/v2/install; keys '1\n\n\ny\ny\n'; TF_PLAIN=1; export TF_PLAIN
 tf_pty
 check "install: numbered mode, y installs" [ -e "$HOME/installer-ran" ]
 unset TF_PLAIN
@@ -156,24 +154,24 @@ cli_home; tf status
 check "own host: no note" not_in 'is sent there' "$HOME/out"
 # more tools than the 12-row window: the last row can still be picked
 cli_home; keys 'jjjjjjjjjjjjjj \n\nyn'
-tf
+tf setup
 check "long list: the last row (Factory Droid) set up" [ -s "$HOME/.factory/settings.json" ]
 check "long list: the window scrolled" grep -q 'Factory Droid' "$HOME/tty-out"
 cli_home; keys ' jjjjjjjjjj \n\nyn'
-tf
+tf setup
 check "no method here: says where to look" says 'see agents/'
 
 # say no, or quit: nothing changes
 cli_home; fake_tool opencode; keys '\n\nn'
-tf
+tf setup
 check "wizard: no at the end changes nothing" nothing_left
 cli_home; fake_tool opencode; keys 'q'
-check "wizard: q stops" fails
+check "wizard: q stops" fails setup
 check "wizard: q changes nothing" nothing_left
 
 # numbered questions for a terminal without arrow keys
-cli_home; fake_tool opencode; keys '\n2\n2\ny\n'; TF_PLAIN=1; export TF_PLAIN
-tf
+cli_home; fake_tool opencode; keys '\n\n2\ny\n'; TF_PLAIN=1; export TF_PLAIN
+tf setup
 check "plain: set up with the second model" jq_is "$CONF/$OC" .model tensorfactory/deepseek/deepseek-v4.1-flash
 unset TF_PLAIN
 
@@ -181,7 +179,7 @@ unset TF_PLAIN
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
 keys '\n\n\n\ny'
-tf
+tf setup
 check "login: key saved" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
 check "login: key file is private" [ -n "$(find "$CONF/tensorfactory/api_key" -perm 0600)" ]
 check "login: browser opened on the code" grep -qx 'https://tensorfactory.ai/cli?code=WXYZ-2345' "$HOME/opened"
@@ -205,9 +203,19 @@ login_and_set_up() {  # a browser sign-in during the guided setup of opencode
   cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY; revoke_api
   cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
   keys '\n\n\n\ny'
-  tf
+  tf setup
   TF_TTY_IN=$HOME/no-terminal
 }
+# Esc after approval: revoke the newly made key before the private request files go away.
+cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY; revoke_api
+cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
+keys '\n\n\n\033'
+check "cancel after login: setup stops" fails setup
+check "cancel after login: turns off the approved key" grep -qx "Authorization: Bearer $KEY" "$HOME/revoked"
+check "cancel after login: no saved key or settings" nothing_left
+check "cancel after login: no tool configured" absent "$CONF/$OC"
+check "cancel after login: no key printed" no_key_in_output
+
 # sign in, set up a tool, export the key file as the hints for Zed and others say, set up another tool: the sign-in
 # record stays, so status still names the key and uninstall turns it off
 login_and_set_up
@@ -253,42 +261,55 @@ check "usage: --model with no id exits 2" [ "$(code_of opencode --model)" = 2 ]
 check "usage: two commands exit 2" [ "$(code_of status doctor)" = 2 ]
 check "usage: a command with a tool name exits 2" [ "$(code_of status opencode)" = 2 ]
 check "usage: no arguments and no terminal exits 2" [ "$(code_of)" = 2 ]
+check "usage: without a terminal the menu gives usage" says 'install.sh status'
 tf --help
 check "usage: --help lists the exit codes" says '^Exit status: 0 .* 1 .* 2 '
 check "failure: login with no terminal exits 1" [ "$(code_of login)" = 1 ]
 
-# still waiting, then approved
-cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY; TF_LOGIN_INTERVAL=1
+# Serve pending exactly once. Only after curl has read it is the next reply made available.
+cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-pending.json" "$HOME/api/v1/cli/token"
-keys '\n\n\n\ny'
-( sleep 2; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token" ) &
-tf
-wait
-check "login: waits until approved" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
-TF_LOGIN_INTERVAL=0
+cp "$API/cli-token-ok.json" "$HOME/approved"
+cat > "$HOME/bin/curl" <<'EOF'
+#!/bin/sh
+/usr/bin/curl "$@" || exit $?
+case "$*" in *cli/token*)
+  if [ -f "$HOME/approved" ]; then
+    printf 'pending\n' >> "$HOME/polls"; mv "$HOME/approved" "$HOME/api/v1/cli/token"
+  else printf 'approved\n' >> "$HOME/polls"; fi ;;
+esac
+EOF
+chmod +x "$HOME/bin/curl"; keys '\n\n\n\ny'
+tf setup
+check "login: polls again on pending, stops on approval" [ "$(paste -sd, "$HOME/polls")" = pending,approved ]
+check "login: saves the approved key" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
 
 # rate limited while polling: back off and keep waiting (a 429 has no file:// form, so a fake curl answers it once)
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
 # shellcheck disable=SC2016  # the fake curl's script, expanded when it runs
 printf '#!/bin/sh\ncase "$*" in *cli/token*) if [ ! -e "$HOME/limited" ]; then : > "$HOME/limited"; for a; do case $p in -o) printf "{\\"error\\":{\\"code\\":\\"rate_limited\\"}}" > "$a";; esac; p=$a; done; printf 429; exit 0; fi;; esac\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"
-chmod +x "$HOME/bin/curl"; keys '\n\n\n\ny'
-tf
-check "rate limited: was limited once" [ -e "$HOME/limited" ]
+cat > "$HOME/bin/sleep" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >> "$HOME/delays"
+EOF
+chmod +x "$HOME/bin/curl" "$HOME/bin/sleep"; keys '\n\n\n\ny'
+tf setup
+check "rate limited: backs off five seconds before retry" [ "$(paste -sd, "$HOME/delays")" = 0,5 ]
 check "rate limited: still signs in" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
 
 # denied in the browser: nothing changes
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-denied.json" "$HOME/api/v1/cli/token"
 keys '\n\n\n'
-check "login denied: the run stops" fails
+check "login denied: the run stops" fails setup
 check "login denied: says so" says 'Deny'
 check "login denied: nothing of ours left" nothing_left
 
 # no sign-in route yet: paste a key instead
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 keys '\n\n\ntf_pasted_key\n\ny'
-tf
+tf setup
 check "no route: falls back to a pasted key" [ "$(cat "$CONF/tensorfactory/api_key")" = tf_pasted_key ]
 check "no route: tool set up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
 check "no route: pasted key never printed" not_in tf_pasted_key "$HOME/out" "$HOME/tty-out"
@@ -299,7 +320,7 @@ jq '.verification_uri = "https://sign-in.example/cli" | .verification_uri_comple
   "$API/cli-login.json" > "$HOME/api/v1/cli/login"
 cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
 keys '\n\n\ntf_pasted_key\n\ny'
-tf
+tf setup
 check "other host: browser not opened" absent "$HOME/opened"
 check "other host: falls back to a pasted key" [ "$(cat "$CONF/tensorfactory/api_key")" = tf_pasted_key ]
 
@@ -307,15 +328,11 @@ check "other host: falls back to a pasted key" [ "$(cat "$CONF/tensorfactory/api
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
 keys '\n\n\n\ny'
-tf
+tf setup
 printf 'tf_my_own_key' > "$CONF/tensorfactory/api_key"
 tf uninstall --yes
 check "swapped key: uninstall doesn't try to turn it off" not_in 'Turned off' "$HOME/out"
 check "swapped key: uninstall says the signed-in key is still active" says 'key "CLI: testbox" from your browser sign-in is still active'
-
-# login needs a terminal
-cli_home
-check "login without a terminal fails" fails login
 
 # doctor: all good, a failed test call, a deleted file repaired
 cli_home
@@ -334,6 +351,113 @@ check "doctor --yes: set up again" jq_is "$CONF/$OC" .model tensorfactory/qwen/q
 check "doctor --yes: says so" says 'set up again'
 tf uninstall --yes
 check "doctor: uninstall afterwards leaves nothing" nothing_left
+
+# A missing file isn't necessarily one we created: repair needs to start from the user's original.
+with_opencode() {
+  cli_home
+  mkdir -p "$CONF/opencode"; cp "$FIX/$OC" "$CONF/$OC"
+  tf opencode
+  record=$CONF/tensorfactory/installs/opencode
+}
+with_opencode
+rm "$CONF/$OC"; mv "$record/backup/1" "$HOME/backup"
+check "repair: without the original, fails safely" fails doctor --yes
+check "repair: names the missing backup" says 'Missing backup'
+check "repair: no empty replacement" absent "$CONF/$OC"
+check "repair: still tracked" [ -s "$record/manifest" ]
+mv "$HOME/backup" "$record/backup/1"
+tf doctor --yes
+check "repair: user's theme restored" jq_is "$CONF/$OC" .theme tokyonight
+check "repair: provider added alongside the user's" jq_is "$CONF/$OC" '.provider | keys | join(",")' ollama,tensorfactory
+tf remove --yes
+check "repair: remove restores original bytes" same "$CONF/$OC" "$FIX/$OC"
+
+# Don't confuse a lost manifest with a tool that was never set up. No operation may consume the only backup.
+with_opencode
+record_files() { snapshot "$CONF/$OC" "$record/info" "$record/backup/1" "$CONF/tensorfactory/api_key"; }
+before=$(record_files)
+mv "$record/manifest" "$HOME/original-manifest"
+tf status
+check "lost manifest: offline status names the tool and recovery path" says 'OpenCode.*installs/opencode/manifest'
+check "lost manifest: doctor can't repair by guessing" fails doctor --yes
+TENSORFACTORY_API_KEY=tf_other_key check "lost manifest: refuse setup before replacing the key" fails opencode
+check "lost manifest: uninstall all refuses" fails uninstall --yes
+keys 'jjjj\n'
+check "lost manifest: take-out menu refuses" fails
+TF_TTY_IN=$HOME/no-terminal
+for damage in missing empty truncated; do
+  case $damage in
+    empty) : > "$record/manifest" ;;
+    truncated) cut -f1,2 "$HOME/original-manifest" > "$record/manifest" ;;
+  esac
+  check "$damage manifest: remove refused" fails remove --yes
+  check "$damage manifest: explicit uninstall refused" fails opencode --uninstall
+  check "$damage manifest: config, info, original backup and saved key unchanged" [ "$before" = "$(record_files)" ]
+done
+mv "$HOME/original-manifest" "$record/manifest"
+tf remove --yes
+check "recovered manifest: retry restores the original bytes" same "$CONF/$OC" "$FIX/$OC"
+
+# 0.2.5 uninstalled an edited file but kept its original in backup/ with no manifest, info or dirs.
+old_uninstall() {
+  cli_home
+  record=$CONF/tensorfactory/installs/opencode
+  mkdir -p "$record/backup" "$CONF/opencode"
+  cp "$FIX/$OC" "$record/backup/1"
+  jq '.theme = "nord"' "$FIX/$OC" > "$CONF/$OC"
+}
+reported_backup() {
+  saved=$(sed -n 's/^Kept the earlier OpenCode backup in //p' "$HOME/out")
+  same "$saved/1" "$FIX/$OC"
+}
+old_uninstall; fake_tool crush
+tf status
+check "upgrade: OpenCode is no longer set up" says 'OpenCode.*not set up'
+keys ' \n\ny'  # untick OpenCode, set up only Crush
+tf setup
+check "upgrade: the other tool works" grep -q 'provider add tensorfactory' "$CONF/crush/crushrc"
+check "upgrade: unrelated setup leaves the original in place" same "$record/backup/1" "$FIX/$OC"
+keys '\n\nn'
+tf setup
+check "upgrade: declining setup leaves the original in place" same "$record/backup/1" "$FIX/$OC"
+keys '\n\ny'
+tf setup
+check "upgrade: same-tool setup reports the archived original" reported_backup
+tf remove --yes
+check "upgrade: removing the new setup restores the user's edits" jq_is "$CONF/$OC" .theme nord
+check "upgrade: the older original still exists" same "$saved/1" "$FIX/$OC"
+
+old_uninstall
+tf opencode --uninstall
+check "upgrade: explicit uninstall saves the older original" reported_backup
+tf opencode --uninstall
+check "upgrade: repeating uninstall leaves that copy in place" same "$saved/1" "$FIX/$OC"
+
+old_uninstall; keys 'n'
+tf remove
+check "upgrade: declining remove leaves the original in place" same "$record/backup/1" "$FIX/$OC"
+tf remove --yes
+check "upgrade: full remove reports the archived original" reported_backup
+check "upgrade: removed the old records" nothing_left
+
+old_uninstall; : > "$record/manifest"
+check "upgrade: an empty manifest isn't a completed uninstall" fails remove --yes
+check "upgrade: the original stays beside the damaged manifest" same "$record/backup/1" "$FIX/$OC"
+
+# status needs neither the service nor an intact info file; doctor can recover the missing record.
+cli_home; tf opencode crush
+rm "$CONF/tensorfactory/installs/opencode/info"
+printf '#!/bin/sh\n: > "%s/contacted"; exit 7\n' "$HOME" > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+tf status
+check "status: points to doctor for an incomplete tool" says 'OpenCode.*incomplete.*doctor'
+check "status: still shows the other tools" says 'Crush.*set up with'
+check "status: works offline" absent "$HOME/contacted"
+rm "$HOME/bin/curl"
+check "doctor: reports the incomplete setup" fails doctor
+check "doctor: offers repair" says 'OpenCode.*doctor --yes'
+tf doctor --yes
+tf status
+check "doctor: repaired metadata" says 'OpenCode.*set up with qwen/qwen4-35b-a3b'
 
 # the wordmark: on --help and a first guided setup, on a terminal only. on_pty runs the script with its output on a real
 # terminal (PTY_COLS columns, a UTF-8 locale, colour allowed whatever the caller's NO_COLOR says); the screen is in
@@ -371,22 +495,259 @@ check "wordmark: not on a dumb terminal" not_in '▀' "$HOME/tty-out"
 PTY_ENV=''; on_pty status
 check "wordmark: status on a terminal exits 0" [ "$PTY_RC" = 0 ]
 check "wordmark: not on status" not_in '▀' "$HOME/tty-out"
-# the guided setup: the installer script draws it each time; a wrapper (TF_CMD) only before anything is set up
+# the main menu: the installer script draws it each time; a wrapper (TF_CMD) only before anything is set up
 cli_home; fake_tool opencode; keys 'q'
 on_pty
-check "wordmark: quitting the guided setup exits 1" [ "$PTY_RC" = 1 ]
-check "wordmark: the installer's guided setup draws it" seen "$ART"
-check "wordmark: no second title under it" not_in 'TensorFactory setup' "$HOME/tty-out"
+check "wordmark: quitting the main menu exits 1" [ "$PTY_RC" = 1 ]
+check "wordmark: the installer's menu draws it" seen "$ART"
+check "wordmark: no second title under it" not_in '1mTensorFactory' "$HOME/tty-out"
 check "wordmark: quitting says Stopped" seen 'Stopped\.'
 PTY_ENV='TF_CMD=tf'; on_pty
-check "wordmark: a first setup through tf draws it" seen "$ART"
+check "wordmark: the first menu through tf draws it" seen "$ART"
 tf opencode
 on_pty
-check "wordmark: quitting a later setup exits 1" [ "$PTY_RC" = 1 ]
-check "wordmark: a later setup through tf has the plain title" seen 'TensorFactory setup'
-check "wordmark: a later setup through tf does not draw it" not_in '▀' "$HOME/tty-out"
+check "wordmark: quitting a later menu exits 1" [ "$PTY_RC" = 1 ]
+check "wordmark: a later menu through tf has the plain title" seen '1mTensorFactory'
+check "wordmark: a later menu through tf does not draw it" not_in '▀' "$HOME/tty-out"
 PTY_ENV=''; on_pty
 check "wordmark: the installer script still draws it later" seen "$ART"
 tf uninstall --yes
+
+# the menu: Enter on its first row is the guided setup; q leaves
+cli_home; fake_tool opencode; keys '\n\n\ny'
+tf
+check "menu: asks what to do" grep -q 'What would you like to do' "$HOME/tty-out"
+check "menu: lists remove and feedback" grep -q 'Remove TensorFactory completely.*' "$HOME/tty-out"
+check "menu: its first row sets up" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
+cli_home; keys 'q'
+check "menu: q stops" fails
+check "menu: q changes nothing" nothing_left
+# take TensorFactory out of some tools: tick OpenCode only
+cli_home
+tf opencode crush
+keys 'jjjj\n \n'
+tf
+check "take out: the ticked tool's file is gone" absent "$CONF/$OC"
+check "take out: the other tool stays" grep -q 'provider add tensorfactory' "$CONF/crush/crushrc"
+check "take out: the key stays for it" [ -s "$CONF/tensorfactory/api_key" ]
+cli_home; keys 'jjjj\n'
+tf
+check "take out: nothing set up says so" says 'nothing to take out'
+TF_TTY_IN=$HOME/no-terminal
+check "setup: needs a terminal" fails setup
+check "setup: says how else" says 'Name the tools instead'
+
+# type to search the models: "deep" leaves one row, Enter picks it
+cli_home; fake_tool opencode; keys '\ndeep\ny'
+tf setup
+check "search: the typed words picked the model" jq_is "$CONF/$OC" .model tensorfactory/deepseek/deepseek-v4.1-flash
+check "search: the list narrowed to it" grep -q '1 of 2' "$HOME/tty-out"
+cli_home; fake_tool opencode; keys '\nzzz\177\177\177qwen\ny'
+tf setup
+check "search: backspace widens it again" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
+check "search: says when nothing matches" grep -q 'Nothing matches' "$HOME/tty-out"
+cli_home; fake_tool opencode; keys '\n\033'
+check "search: Esc stops" fails setup
+check "search: Esc changes nothing" nothing_left
+# editing keys in the search line (left arrow, Delete, Ctrl+right, Home, F1) are read whole and ignored, not Esc
+cli_home; fake_tool opencode; keys '\ndeep\033[D\033[3~\033[1;5C\033[H\033OP\ny'
+tf setup
+check "search: editing keys don't stop it" jq_is "$CONF/$OC" .model tensorfactory/deepseek/deepseek-v4.1-flash
+check "search: editing keys leave nothing behind" not_in -e 'Search:.*deep[^_ ]' "$HOME/tty-out"
+
+# models: the service and every model, the ones you can call first, a model that is coming soon last
+models_fixture() {
+  jq '.items += [{"id": "acme/later-1", "kind": "language", "status": "soon", "context_length": 8192}]
+    | (.items[] | select(.id == "deepseek/deepseek-v4.1-flash")) |= . + {"price_per_million_tokens_usd": {"input": 0.125, "output": 0.75},
+      "context_length": 1048576, "stats": {"p95_s": 3.1, "success_pct": 99.6, "runs": 300, "window_days": 7}}' \
+    "$API/models-final.json" > "$HOME/api/v1/models"
+}
+cli_home; models_fixture; unset TENSORFACTORY_API_KEY
+tf models
+check "models: says the API is up" says "API is up: it answered in [0-9]* ms. 4 models you can call, 1 coming soon"
+check "models: needs no key" absent "$CONF/tensorfactory"
+check "models: the price and context" says 'deepseek/deepseek-v4.1-flash *chat, [$]0.13 in / [$]0.75 out per 1M tokens, 1M context'
+check "models: its recent record" says 'p95 3.1 s, 99.6% of 300 runs worked'
+check "models: coming soon last" [ "$(tail -1 "$HOME/out" | grep -c 'acme/later-1 *coming soon')" = 1 ]
+cli_home; rm "$HOME/api/v1/models"
+check "models: a down API fails" fails models
+check "models: says it isn't answering" says "API isn't answering"
+cli_home
+for catalog in '{"items":{}}' '{"items":[{"id":"ok"},null]}' '{"items":[{}]}' '{"data":[{"id":42}]}' '{"items":[{"id":""}]}' '{"data":[{"id":"  "}]}' ; do
+  printf '%s\n' "$catalog" > "$HOME/api/v1/models"
+  check "models: rejects $catalog" fails models
+done
+printf '{"data":[]}\n' > "$HOME/api/v1/models"
+tf models
+check "models: an empty catalog is valid" says 'API is up: .*0 models you can call'
+# on a terminal: type to find one, Enter shows it, a key goes back, Esc leaves
+cli_home; models_fixture; keys 'deep\rx\033'
+on_pty models
+check "models page: exits 0" [ "$PTY_RC" = 0 ]
+check "models page: shows the model's price" seen 'Price: *[$]0.13 in / [$]0.75 out per 1M tokens'
+check "models page: offers to time it" seen 't to time it'
+
+# speedtest: three streamed replies, the first token's time and the speed, the cost from the usage
+speed_fixture() {
+    printf 'data: {"choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\ndata: {"choices":[{"index":0,"delta":{"content":"1 2 3"}}]}\n\ndata: {"choices":[{"index":0,"finish_reason":"length","delta":{}}],"usage":{"prompt_tokens":21,"completion_tokens":64}}\n\ndata: [DONE]\n\n' \
+    > "$HOME/api/v1/chat/completions"
+}
+cli_home; models_fixture; speed_fixture
+tf speedtest --model deepseek/deepseek-v4.1-flash
+check "speedtest: three runs" [ "$(grep -c '^  run [123]: first token in [0-9.]* s' "$HOME/out")" = 3 ]
+check "speedtest: the middle values" says 'deepseek/deepseek-v4.1-flash: first token in [0-9.]* s, .* tokens per second (the middle of 3 runs)'
+check "speedtest: the cost from the usage" says 'It used 63 input and 192 output tokens: about [$]0.000152'
+check "speedtest: key never printed" no_key_in_output
+check "speedtest: an unknown model fails" fails speedtest --model acme/nope
+check "speedtest: says how to see the models" says 'See the models with'
+check "speedtest: no model and no terminal fails" fails speedtest
+cli_home; models_fixture; cp "$API/chat-no-credit.json" "$HOME/api/v1/chat/completions"
+check "speedtest: a refused run fails" fails speedtest --model deepseek/deepseek-v4.1-flash
+check "speedtest: says nothing finished" says 'No run finished'
+cli_home; models_fixture; speed_fixture; keys 'deep\n'
+tf speedtest
+check "speedtest: picks the model from the list" says 'Timing .*deepseek/deepseek-v4.1-flash'
+
+# A token alone isn't a finished run. Even a full-looking body can't override curl's failure status.
+cli_home; models_fixture
+reply=$HOME/api/v1/chat/completions
+bad_run() {
+  check "speedtest: $1 fails" fails speedtest --model deepseek/deepseek-v4.1-flash
+  check "speedtest: $1 isn't counted" says 'No run finished'
+  check "speedtest: $1 has no invented price" not_in 'It used' "$HOME/out"
+}
+speed_fixture; sed '/\[DONE\]/d' "$reply" > "$HOME/cut"; mv "$HOME/cut" "$reply"
+bad_run 'truncated stream with usage'
+speed_fixture; sed '/"usage"/d' "$reply" > "$HOME/cut"; mv "$HOME/cut" "$reply"
+bad_run 'missing usage'
+speed_fixture; sed 's/"prompt_tokens":21,//' "$reply" > "$HOME/cut"; mv "$HOME/cut" "$reply"
+bad_run 'incomplete usage'
+speed_fixture; sed '/\[DONE\]/i\
+data: {"error":{"message":"stream stopped"}}\
+' "$reply" > "$HOME/cut"; mv "$HOME/cut" "$reply"
+bad_run 'error before DONE'
+speed_fixture
+cat > "$HOME/bin/curl" <<'EOF'
+#!/bin/sh
+/usr/bin/curl "$@" || exit $?
+case "$*" in *--trace-ascii*) exit 28 ;; esac
+EOF
+chmod +x "$HOME/bin/curl"
+bad_run 'curl timeout after receiving tokens'
+check "speedtest: reports failed transfer" says 'transfer failed'
+
+# Two timed chunks, with the first field split across receive buffers, and usage on a separate line.
+cat > "$HOME/bin/curl" <<'EOF'
+#!/bin/sh
+case "$*" in *--trace-ascii*) ;; *) exec /usr/bin/curl "$@" ;; esac
+while [ "$1" != -o ]; do shift; done
+printf 'data: {"choices":[{"delta":{"reasoning" : "1"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content" : "2"}}]}\r\n\r\ndata: {"usage": {"prompt_tokens": 21, "completion_tokens": 5}}\r\n\r\ndata: [DONE]\r\n\r\n' > "$2"
+cat <<'TRACE'
+12:00:00.000000 => Send data
+12:00:00.100000 <= Recv data
+0000: data: {"choices":[{"delta":{"reas
+12:00:00.250000 <= Recv data
+0000: oning" : "1"}}]}
+12:00:00.750000 <= Recv data
+0000: data: {"choices":[{"delta":{"content" : "2"}}]}
+status=200
+TRACE
+EOF
+tf speedtest --model deepseek/deepseek-v4.1-flash
+check "speedtest: split reasoning counts at the first text" says 'first token in 0.25 s, 8 tokens per second'
+check "speedtest: spaced usage counted" says 'It used 63 input and 15 output tokens'
+
+# remove: every tool, the key, the records, and the folders setup made; never without a terminal or --yes
+cli_home
+tf opencode crush
+check "remove: refused without a terminal or --yes" fails remove
+check "remove: nothing removed yet" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
+TF_WRAPPER=npm; export TF_WRAPPER
+tf remove --yes
+unset TF_WRAPPER
+check "remove: opencode's folder is gone, setup made it" absent "$CONF/opencode"
+check "remove: crush's folder is gone" absent "$CONF/crush"
+check "remove: nothing of ours left" nothing_left
+check "remove: says the key still works" says 'Deleted the saved key. It is still active'
+check "remove: says how to remove the command" says 'npm uninstall -g tensorfactory'
+tf remove --yes
+check "remove: twice says there is nothing" says "Nothing of TensorFactory's is on this computer"
+login_and_set_up
+# shellcheck disable=SC2016  # the profile line as a person writes it
+printf 'export TENSORFACTORY_API_KEY="$(cat %s)"\n' "$CONF/tensorfactory/api_key" > "$HOME/.zshrc"
+tf remove --yes
+check "remove: a signed-in key is turned off" says 'Turned off the key "CLI: testbox"'
+# shellcheck disable=SC2088  # the message shows ~
+check "remove: names the profile line" says '~/.zshrc still reads the key'
+check "remove: the profile is left as it is" grep -q TENSORFACTORY_API_KEY "$HOME/.zshrc"
+check "remove: nothing of ours left after sign-in" nothing_left
+with_opencode
+jq '.theme = "nord" | .model = "ollama/llama3"' "$CONF/$OC" > "$HOME/edit"; mv "$HOME/edit" "$CONF/$OC"
+tf remove --yes
+check "remove: user's new default stays" jq_is "$CONF/$OC" .model ollama/llama3
+check "remove: unrelated edit stays" jq_is "$CONF/$OC" .theme nord
+check "remove: provider removed" jq_is "$CONF/$OC" '.provider | keys | join(",")' ollama
+copy=$(sed -n 's/^.*(your copy from before: \(.*\))$/\1/p' "$HOME/out")
+check "remove: advertised backup survives" same "$copy" "$FIX/$OC"
+check "remove: old setup no longer tracked" nothing_left
+
+# The last tool has a broken block. Don't remove earlier tools, the key or the records until it can be retried.
+cli_home; mkdir -p "$CONF/zed"; cp "$FIX/zed/settings.json" "$CONF/zed/"
+tf opencode zed
+zed=$CONF/zed/settings.json
+cp "$zed" "$HOME/intact"; grep -v '<<< tensorfactory' "$HOME/intact" > "$zed"; cp "$zed" "$HOME/damaged"
+check "remove: broken block fails" fails remove --yes
+check "remove: warns about the damaged block" says "isn't intact"
+check "remove: doesn't claim success" not_in 'Removed TensorFactory' "$HOME/out"
+check "remove: damaged file untouched" same "$zed" "$HOME/damaged"
+check "remove: other tool still configured" [ -f "$CONF/$OC" ]
+check "remove: key retained for retry" [ -s "$CONF/tensorfactory/api_key" ]
+check "remove: original backup retained" same "$CONF/tensorfactory/installs/zed/backup/1" "$FIX/zed/settings.json"
+keys 'jjjj\nj \n'
+check "take out: the menu also fails for the damaged tool" [ "$(code_of)" = 1 ]
+check "take out: the menu says why" says "isn't intact"
+cp "$HOME/intact" "$zed"; tf remove --yes
+check "remove: retry restores original Zed settings" same "$zed" "$FIX/zed/settings.json"
+check "remove: retry removes other tool" absent "$CONF/$OC"
+check "remove: retry clears records and key" nothing_left
+
+# a folder that was there before setup stays after uninstall
+cli_home; mkdir -p "$CONF/opencode"
+tf opencode
+tf opencode --uninstall
+check "uninstall: a folder from before stays" [ -d "$CONF/opencode" ]
+
+# a leftover folder is no sign of a tool: empty, or holding only a setup's files
+cli_home; mkdir -p "$CONF/kilo"
+tf status
+check "found: an empty folder isn't Kilo Code" says 'Kilo Code *not found'
+check "found: --yes finds nothing from it" fails --yes
+printf '{}\n' > "$CONF/kilo/kilo.json"
+tf status
+check "found: a file of the tool's own is" says 'Kilo Code *found (settings in ~/.config/kilo)'
+cli_home
+tf kilo
+tf kilo --uninstall
+check "found: uninstall takes away the folder setup made" absent "$CONF/kilo"
+tf status
+check "found: so Kilo Code is not found after" says 'Kilo Code *not found'
+
+# feedback: written here, opened filled in, never sent from here
+cli_home; keys '\nIt hangs on step 2\n\n'
+TF_VERSION=9.9.9; export TF_VERSION
+tf feedback
+unset TF_VERSION
+check "feedback: opened a GitHub issue" grep -q '^https://github.com/deepvariance/tensorfactory-integrations/issues/new?title=Problem%3A%20It%20hangs%20on%20step%202&body=' "$HOME/opened"
+check "feedback: the version goes in" grep -q 'tensorfactory%209.9.9' "$HOME/opened"
+check "feedback: the key never goes in" not_in "$KEY" "$HOME/opened"
+check "feedback: says nothing is sent yet" says 'Nothing is sent until you press Submit'
+cli_home; keys 'jj\nan idea\nj\n'
+tf feedback
+check "feedback: email opens the mail app" grep -q '^mailto:support@tensorfactory.ai?subject=Feedback%3A%20an%20idea' "$HOME/opened"
+cli_home; keys '\n\n'
+tf feedback
+check "feedback: an empty message sends nothing" says 'Nothing written'
+TF_TTY_IN=$HOME/no-terminal
+check "feedback: needs a terminal" fails feedback
 
 done_tests

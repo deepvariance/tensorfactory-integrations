@@ -54,6 +54,9 @@ def main() -> int:
             return 0
         print("tensorfactory: this needs a POSIX shell. On Windows, run it inside WSL.", file=sys.stderr)
         return 1
+    # The installer names this package's version in feedback, and says how to remove the command after `remove`.
+    os.environ["TF_WRAPPER"] = "pypi"
+    os.environ["TF_VERSION"] = __version__
     try:
         code = subprocess.call(["sh", str(script()), *argv])
     except OSError as e:

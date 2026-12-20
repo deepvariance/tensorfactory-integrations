@@ -74,7 +74,9 @@ and paste it. It is saved in `~/.config/tensorfactory/api_key`, readable only by
 ## Check or undo
 
 Run the same command with `sh -s -- doctor` at the end to check every setup and repair it, or `sh -s -- uninstall` to
-put every file back the way it was.
+undo setup in each tool. `sh -s -- remove` also deletes the saved key and setup records. Run it with
+nothing at the end for a menu that also shows each model's status, times a model and takes your feedback
+([every command](docs/install.md)).
 
 ## Sandboxes
 

@@ -35,6 +35,14 @@ check "edited: their table kept" grep -q '^persistence = "none"$' "$C"
 check "edited: their first settings kept" grep -q '^approval_policy = "on-request"$' "$C"
 check "edited: still TOML" toml_ok "$C"
 
+# A changed default inside our markers is no longer ours to delete.
+new_home; paths; seed
+tf codex
+sed 's/^model_provider = "tensorfactory"$/model_provider = "ollama"/' "$C" > "$HOME/switched"; cp "$HOME/switched" "$C"
+if sh "$SCRIPT" remove --yes > "$HOME/out" 2>&1; then fail "changed block refused" "it ran"; else ok "changed block refused"; fi
+check "changed block: user's choice stays" same "$C" "$HOME/switched"
+check "changed block: says how to retry" grep -q 'Move your edits outside the block' "$HOME/out"
+
 # CODEX_HOME moves the config
 new_home; C=$HOME/elsewhere/config.toml
 (CODEX_HOME=$HOME/elsewhere; export CODEX_HOME; tf codex)
