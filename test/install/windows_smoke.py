@@ -140,7 +140,7 @@ class Profile:
             # Only classify this exact file as host activity if the empty host actually created it here.
             blank = root / 'empty.ps1'
             blank.write_bytes(b'')
-            cache = Path('Local/Microsoft/PowerShell/StartupProfileData-NonInteractive')
+            cache = Path('AppData/Local/Microsoft/PowerShell/StartupProfileData-NonInteractive')
             self.run('-File', blank, command=SHELL[:-1], key='')
             if (self.home / cache).is_file():
                 self.host_cache = cache
@@ -156,7 +156,7 @@ class Profile:
             paths = ', '.join(ascii(p.as_posix()) for p in sorted(changed))
             raise AssertionError(f'{reason}: {paths}')
 
-    def run(self, *args, command=SOURCE, expected=0, key=KEY):
+    def run(self, *args, command=SOURCE, expected=0, key=KEY, cwd=None):
         # Only command names and fixed test verbs reach the log, never the environment or argument list.
         verb = args[0] if args else 'menu'
         label = f'{Path(command[0]).name} {verb}'
@@ -165,7 +165,7 @@ class Profile:
         # Descendants of a Windows launcher can keep inherited pipes open past the timeout.
         with tempfile.TemporaryFile() as capture:
             process = subprocess.Popen([*command, *args], env={**self.env, 'TENSORFACTORY_API_KEY': key},
-                                       cwd=self.home, stdin=subprocess.DEVNULL, stdout=capture, stderr=subprocess.STDOUT)
+                                       cwd=cwd or self.home, stdin=subprocess.DEVNULL, stdout=capture, stderr=subprocess.STDOUT)
             try:
                 process.wait(timeout=35)
             except subprocess.TimeoutExpired:
@@ -333,12 +333,15 @@ def check_packed(profile, root):
         profile.assert_unchanged(original, f'Packed {suffix} did not restore original files')
         print(f'Packed {suffix} aliases: version, help, sandbox, setup, status and remove passed')
 
-    # Tell npm where its flags end. Also check npx's default choice between the two package executables.
+    # npx checks local commands first. Run the installed shim by name, not the .tgz as a command.
     npx = [shutil.which('npx.cmd')]
-    status = profile.run('--offline', '--yes', tarball, 'status', command=npx, key='')
+    assert (prefix / 'node_modules/.bin/tensorfactory.cmd').is_file(), 'Missing local npx command'
+    status = profile.run('--offline', '--yes', 'tensorfactory', 'status', command=npx, key='', cwd=prefix)
+    assert 'Set it up with: npx tensorfactory setup' in status, f'Unexpected npx status: {ascii(status[:1500])}'
+    # Outside the install prefix, require the explicit packaged command from the isolated npm cache.
     usage = profile.run('--offline', '--yes', f'--package={tarball}', '--', 'tensorfactory', '--help', command=npx, key='')
-    assert 'npx tensorfactory setup' in status, f'Unexpected npx status: {ascii(status[:1500])}'
     assert 'npx tensorfactory sandbox --help' in usage, f'Unexpected npx help: {ascii(usage[-1500:])}'
+    print('npx tensorfactory: local status and tarball help passed')
 
 
 packed = '--packed' in sys.argv

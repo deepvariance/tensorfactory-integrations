@@ -707,8 +707,9 @@ after the bootstrap in §7.3.
 
 Both wait for `cli-packages`: the npm package's tests on Linux (Node 18, 20, 22) and Windows (Node 22), the Python
 package's tests on Python 3.9 (Linux and Windows), then `scripts/build-packages.sh` builds both on each platform.
-`test/install/windows.ps1` targets Windows PowerShell 5.1 and PowerShell 7 with disposable profiles and a loopback API.
-The 5.1 step also runs both aliases from the local npm tarball and wheel. This checks configuration and recovery,
+`test/install/windows.ps1` checks the source installer in Windows PowerShell 5.1 and PowerShell 7 with disposable
+profiles and a loopback API. A separate 5.1 step runs `test/install/windows.ps1 -Packed` to check only the local
+npm tarball and wheel, including both aliases and npx. These checks cover configuration and recovery,
 not live third-party clients. `publish-pypi` uses the same build script with `python` to stage the installers,
 make the sdist and build the wheel. It uploads with `pypa/gh-action-pypi-publish`. Both packages ship their
 source (`bin/`, `lib/`, `install.sh`, `install.ps1`, `windows/*.ps1`, the
