@@ -254,6 +254,15 @@ class Profile:
             except subprocess.TimeoutExpired:
                 progress(f'timeout {label} after 35s')
                 stop_command(process)
+                if packed and args[-1:] == ('status',):
+                    # Distinguish a slow launcher from a stalled tool probe without logging its output.
+                    capture.seek(0)
+                    lines = capture.read(16384).splitlines()
+                    labels = (b'OpenCode', b'Cline', b'Kilo Code', b'Zed', b'Goose', b'Aider', b'Pi',
+                              b'Open Interpreter', b'Codex CLI', b'Qwen Code', b'Crush', b'oh-my-pi',
+                              b'Hermes Agent', b'OpenClaw', b'Factory Droid')
+                    count = sum(any(line.startswith(b'    ' + name + b': ') for line in lines) for name in labels)
+                    progress(f"Status: Tools header={b'  Tools:' in lines}, tool labels={count}")
                 raise AssertionError(f'{label} exceeded 35s') from None
             capture.seek(0)
             output = capture.read().decode('utf-8', errors='replace')
@@ -261,7 +270,8 @@ class Profile:
         if KEY in output or (key and key in output):
             raise AssertionError('A command printed the dummy key')
         if process.returncode != expected:
-            raise AssertionError(f'{label}: expected {expected}, got {process.returncode}: {ascii(output)}')
+            detail = '' if packed else f': {ascii(output)}'
+            raise AssertionError(f'{label}: expected {expected}, got {process.returncode}{detail}')
         return output
 
     def expect_refusal(self, *args, expected=1, key=KEY, command=SOURCE):
@@ -548,7 +558,7 @@ def check_packed(profile, root):
         status = profile.run('status', command=short, key='')
         for line in (f'OpenCode: set up with {MODEL} on ', 'Zed: found, not set up', 'Goose: found, not set up',
                      'Aider: not found'):
-            assert '    ' + line in status, f'Packed {suffix} status lacks {line!r}: {ascii(status)}'
+            assert '    ' + line in status, f'Packed {suffix} status lacks {line!r}'
         assert not invoked.exists(), f'Packed {suffix} status ran a tool it only had to find'
         profile.expect_refusal('remove', key='', command=short)
         result = profile.run('remove', '--yes', command=short, key='')
@@ -560,10 +570,10 @@ def check_packed(profile, root):
     npx = [shutil.which('npx.cmd')]
     assert (prefix / 'node_modules/.bin/tensorfactory.cmd').is_file(), 'Missing local npx command'
     status = profile.run('--offline', '--yes', 'tensorfactory', 'status', command=npx, key='', cwd=prefix)
-    assert 'Set it up with: npx tensorfactory setup' in status, f'Unexpected npx status: {ascii(status[:1500])}'
+    assert 'Set it up with: npx tensorfactory setup' in status, 'Unexpected npx status hint'
     # Outside the install prefix, require the explicit packaged command from the isolated npm cache.
     usage = profile.run('--offline', '--yes', f'--package={tarball}', '--', 'tensorfactory', '--help', command=npx, key='')
-    assert 'npx tensorfactory sandbox --help' in usage, f'Unexpected npx help: {ascii(usage[-1500:])}'
+    assert 'npx tensorfactory sandbox --help' in usage, 'Unexpected npx help hint'
     assert not invoked.exists(), 'A packed command ran a PATH-only tool'
     print('npx tensorfactory: local status and tarball help passed')
 

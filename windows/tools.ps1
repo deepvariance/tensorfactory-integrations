@@ -68,9 +68,30 @@ function Get-ToolDir([string]$Tool) {
 }
 
 function Test-Tool([string]$Tool) {
-    # A missing executable must not trigger discovery of PowerShell modules.
-    $PSModuleAutoLoadingPreference = 'None'
-    if (Get-Command -Name $Tool -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) { return $true }
+    # Probe only literal names from $tools.Keys. Get-Command can fall back
+    # to module discovery on a miss, even when asking only for executables.
+    if ($null -eq $script:toolDirs) {
+        $script:toolDirs = @(foreach ($entry in ([string]$env:PATH -split [IO.Path]::PathSeparator)) {
+            $dir = $entry.Trim().Trim('"')
+            if (![string]::IsNullOrWhiteSpace($dir)) { $dir }
+        })
+        $script:toolSuffixes = @('.ps1')
+        if ($onWindows) {
+            $extensions = $env:PATHEXT
+            if ([string]::IsNullOrWhiteSpace($extensions)) { $extensions = '.COM;.EXE;.BAT;.CMD' }
+            foreach ($ext in $extensions.Split(';')) {
+                $suffix = $ext.Trim()
+                if ($suffix -match '^\.[a-z0-9_-]+$' -and $suffix -notin $script:toolSuffixes) {
+                    $script:toolSuffixes += $suffix
+                }
+            }
+        } else { $script:toolSuffixes += '' }
+    }
+    foreach ($dir in $script:toolDirs) {
+        foreach ($suffix in $script:toolSuffixes) {
+            if ([IO.File]::Exists("$dir/$Tool$suffix")) { return $true }
+        }
+    }
     if ($Tool -eq 'aider' -and [IO.File]::Exists((Join-Path $userDir '.aider.conf.yml'))) { return $true }
     if ($Tool -in 'cline','kilo') {
         $extension = if ($Tool -eq 'cline') { 'saoudrizwan.claude-dev-*' } else { 'kilocode.kilo-code-*' }
