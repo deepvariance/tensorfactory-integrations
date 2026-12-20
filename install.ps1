@@ -344,6 +344,14 @@ function Invoke-Installer {
     if ($names.Count -and $command -notin '','setup','uninstall') { Usage-Error "$command takes no tool names." }
     if ($id -and $command -notin '','setup','speedtest') { Usage-Error "$command takes no model id." }
     if (!$command -and !$names.Count -and !$yes -and !(Can-Ask)) { Show-Help; $script:exitCode = 2; return }
+    # Avoid searching PSModulePath for built-ins on a cold Windows PowerShell
+    # host. Help and argument errors above need none of these modules.
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -and $PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1) {
+        $modules = "$PSHOME\Modules"
+        Import-Module "$modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -Scope Local -Cmdlet Join-Path,Start-Process
+        Import-Module "$modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -Scope Local -Cmdlet ConvertFrom-Json,ConvertTo-Json,Read-Host,Select-Object,Sort-Object,Start-Sleep
+        Import-Module "$modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -Scope Local -Cmdlet Get-Acl,Set-Acl
+    }
     # Login cancellation may need to revoke the key after this function unwinds.
     $script:baseUrl = Get-ServiceUrl
     if ($command -eq 'models') { Show-Models; return }
@@ -383,10 +391,10 @@ function Invoke-Installer {
 }
 
 try {
-    . (Join-Path $PSScriptRoot 'windows/state.ps1')
-    . (Join-Path $PSScriptRoot 'windows/json.ps1')
-    . (Join-Path $PSScriptRoot 'windows/tools.ps1')
-    . (Join-Path $PSScriptRoot 'windows/service.ps1')
+    . "$PSScriptRoot/windows/state.ps1"
+    . "$PSScriptRoot/windows/json.ps1"
+    . "$PSScriptRoot/windows/tools.ps1"
+    . "$PSScriptRoot/windows/service.ps1"
     Invoke-Installer
 } catch {
     if (!$exitCode) { $exitCode = 1 }

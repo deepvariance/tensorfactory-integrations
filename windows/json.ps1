@@ -169,6 +169,8 @@ function Undo-Json($File, [string]$Text, [string]$Old) {
     $keepQwenAuth = !$qwenName -or (Get-JsonSlice $Text $qwenName) -cne (ConvertTo-JsonText $record.model)
     foreach ($part in $File.parts) {
         $path = @($part.path)
+        # Older Cline records owned the whole provider or the legacy fields.
+        $guarded = $part.guard -or ($record.tool -eq 'cline' -and $path[-1] -in 'openai-compatible','openAiApiKey','openAiBaseUrl')
         if ($path[0] -eq 'defaultModel' -and $keepPiModel) { continue }
         if ($path[0] -eq 'security' -and $keepQwenAuth) { continue }
         $root = Get-JsonTree $Text $File.path
@@ -176,6 +178,11 @@ function Undo-Json($File, [string]$Text, [string]$Old) {
         $then = $original
         $ancestors = @()
         foreach ($key in $path) {
+            # A missing object makes its children absent. A JSON null,
+            # scalar or array in its place makes ownership ambiguous.
+            if ($guarded -and (($null -ne $now -and $now.kind -ne '{') -or ($null -ne $then -and $then.kind -ne '{'))) {
+                Fail "Cline's settings changed shape in $($File.path). Restore the original or setup structure before retrying."
+            }
             $ancestors += @{ now = $now; then = $then }
             $now = Get-JsonChild $now $key
             $then = Get-JsonChild $then $key
@@ -186,10 +193,10 @@ function Undo-Json($File, [string]$Text, [string]$Old) {
             $then = Find-ArrayItem $then $Old $part.selector $part.id
         }
         if (!$now -or (Get-JsonHash $Text $now) -ne $part.hash) {
-            # Don't discard recovery state if Cline's current credentials or
-            # endpoint can't be attributed to either snapshot. This includes
-            # earlier records that claimed the entire provider as one field.
-            if ($part.guard -or ($record.tool -eq 'cline' -and $path[-1] -in 'openai-compatible','openAiApiKey','openAiBaseUrl')) {
+            # Accept only a genuine return to the original state. A JSON
+            # null has its own node and is not equivalent to an absent key.
+            if ($guarded) {
+                if ($null -eq $now -and $null -eq $then) { continue }
                 if ($now -and $then -and (Get-JsonHash $Text $now) -eq (Get-JsonHash $Old $then)) { continue }
                 Fail "Cline's credentials or endpoint changed in $($File.path). Restore the original or setup values before retrying."
             }

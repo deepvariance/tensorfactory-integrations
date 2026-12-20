@@ -363,16 +363,18 @@ def check_setup(profile):
 
 def check_rollback(profile, permissions):
     # A user's own saved key (same value) and credential configs keep their modes or DACLs
-    # when a later write fails mid-commit: rollback restores bytes and permissions.
+    # when a write fails mid-commit: rollback restores bytes and permissions.
     key = profile.state / 'api_key'
     key.parent.mkdir(parents=True)
     key.write_text(KEY, encoding='utf-8')
     if os.name != 'nt':
         key.chmod(0o640)
     expected = {**permissions, key: file_security(key)}
-    # Commit order follows the tools named: Cline and Hermes are written before OpenCode fails.
-    with commit_blocked(profile.home / TARGETS['opencode']):
-        profile.expect_refusal('cline', 'hermes', 'opencode', '--yes', '--model', MODEL)
+    # Commit order follows the tools named: the key and Cline's files are written first. The failing
+    # file is itself a credential target: on Windows its DACL is hardened before its bytes are replaced,
+    # so rollback must also undo that. (POSIX blocks the folder, so Hermes' config.yaml fails first.)
+    with commit_blocked(profile.home / 'Local/hermes/.env'):
+        profile.expect_refusal('cline', 'hermes', '--yes', '--model', MODEL)
     assert_security(expected, 'Rollback did not restore permissions')
     shutil.rmtree(profile.state)
 
@@ -419,6 +421,14 @@ def check_later_edits(profile):
     providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
     profile.expect_refusal('cline', '--uninstall', '--yes')
     assert (profile.state / 'installs/cline/manifest.json').is_file()
+    # Settings replaced by a leaf, or by a list that looks like our object, is not "the key was
+    # deleted": our fields can't be found in it, so refuse and keep the record.
+    for settings in (None, 'openai-compatible', [{'apiKey': KEY, 'baseUrl': profile.base}]):
+        cline = json.loads(installed)
+        cline['providers']['openai-compatible']['settings'] = settings
+        providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+        profile.expect_refusal('cline', '--uninstall', '--yes')
+        assert (profile.state / 'installs/cline/manifest.json').is_file()
     providers.write_bytes(installed)
     # Cline rewrites its file and stamps updatedAt on use. That metadata-only change must not
     # leave our endpoint and inline key behind; the user's stamp and other providers stay.
@@ -440,6 +450,49 @@ def check_later_edits(profile):
     assert cline['lastUsedProvider'] == 'anthropic'
     assert read_json(profile.home / '.cline/data/secrets.json') == {'apiKey': 'user-own-key'}
     assert not (profile.state / 'installs/cline').exists(), 'Cline undo kept its setup record'
+    assert not profile.state.exists(), 'Undoing every tool kept the key the installer saved'
+    check_last_uninstall(profile, providers)
+
+
+def check_last_uninstall(profile, providers):
+    # The user saved the same key before setup, with broader permissions than ours.
+    key = profile.state / 'api_key'
+    key.parent.mkdir(parents=True)
+    key.write_text(KEY, encoding='utf-8')
+    if os.name != 'nt':
+        key.chmod(0o640)
+    original_key = file_security(key)
+    assert (original_key[1] != 0o600) if os.name != 'nt' else not original_key[1], 'Key permissions are already private'
+    # From the previous undo: openai-compatible keeps the user's stamp, and has no apiKey to restore.
+    assert 'apiKey' not in read_json(providers)['providers']['openai-compatible'].get('settings', {})
+    secrets = profile.home / '.cline/data/secrets.json'
+    original_secrets = secrets.read_bytes()
+    profile.run('cline', '--yes', '--model', MODEL)
+    assert file_security(key) != original_key, 'Setup did not make the reused key private'
+    # Cline's user removed only the inline key we added, then Cline restamped the entry.
+    cline = read_json(providers)
+    entry = cline['providers']['openai-compatible']
+    assert entry['settings']['apiKey'] == KEY and entry['settings']['baseUrl'] == profile.base
+    del entry['settings']['apiKey']
+    stamp = '2027-02-03T04:05:06.000Z'
+    entry['updatedAt'] = stamp
+    studio = {'settings': {'provider': 'lmstudio', 'model': 'local'}, 'updatedAt': stamp}
+    cline['providers']['lmstudio'] = studio
+    providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+    # Undo of the last tool, not remove: the user's key stays with its own permissions.
+    profile.run('cline', '--uninstall', '--yes', key='')
+    raw = providers.read_bytes()
+    assert KEY.encode() not in raw and profile.base.encode() not in raw, 'Cline undo kept the endpoint or key'
+    cline = json.loads(raw)
+    entry = cline['providers']['openai-compatible']
+    assert entry['updatedAt'] == stamp and not {'apiKey', 'baseUrl'} & set(entry.get('settings', {}))
+    assert cline['providers']['lmstudio'] == studio and cline['lastUsedProvider'] == 'anthropic'
+    assert cline['providers']['anthropic']['settings']['apiKey'] == 'user-own-key'
+    assert secrets.read_bytes() == original_secrets, 'Cline undo did not restore secrets.json'
+    assert not (profile.state / 'installs').exists(), 'Cline undo kept its setup record'
+    assert key.read_text(encoding='utf-8') == KEY, 'Undo changed or removed the user-saved key'
+    assert_security({key: original_key}, 'Last-tool undo did not restore the saved key permissions')
+    shutil.rmtree(profile.state)  # The login check expects no saved key.
 
 
 def check_login(profile):

@@ -89,7 +89,9 @@ jobs:
       - name: Windows PowerShell 5.1, packed npm and wheel commands
         if: runner.os == 'Windows' && steps.build.outcome == 'success'
         shell: powershell
-        timeout-minutes: 5
+        # Cold 5.1 launches took 22–29 s each on windows-latest. Keep the
+        # separate 35 s deadline on every command, including npx.
+        timeout-minutes: 10
         run: .\test\install\windows.ps1 -Packed
       - name: PowerShell 7 setup and recovery
         if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'
@@ -99,8 +101,8 @@ jobs:
       - name: Windows PowerShell 5.1 setup and recovery
         if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'
         shell: powershell
-        # 28 fresh processes at ~12 seconds each on windows-latest, still capped at 35 seconds per command.
-        timeout-minutes: 8
+        # The source suite launches a fresh 5.1 host for each regression.
+        timeout-minutes: 20
         run: .\test\install\windows.ps1
       - name: Run both packages on Linux
         if: runner.os != 'Windows'
