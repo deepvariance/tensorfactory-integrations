@@ -98,7 +98,23 @@ class FixtureApi(BaseHTTPRequestHandler):
 
 
 def snapshot(home):
-    return {file: file.read_bytes() for file in home.rglob('*') if file.is_file()}
+    return {file.relative_to(home): file.read_bytes() for file in home.rglob('*') if file.is_file()}
+
+
+def windows_environment():
+    # Machine settings only: no user environment, credentials, profile paths or third-party module search paths.
+    names = ('SystemRoot', 'SystemDrive', 'WINDIR', 'ComSpec', 'PATHEXT', 'COMPUTERNAME',
+             'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'ALLUSERSPROFILE',
+             'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432',
+             'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',
+             'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS', 'OS')
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    system = Path(env['SystemRoot'])
+    native = system / 'System32/WindowsPowerShell/v1.0'
+    paths = (Path(shutil.which('node')).parent, system / 'System32', system, system / 'System32/Wbem', native)
+    env['PATH'] = os.pathsep.join(map(str, paths))
+    env['PSModulePath'] = os.pathsep.join(dict.fromkeys(str(path / 'Modules') for path in (Path(SHELL[0]).parent, native)))
+    return env
 
 
 class Profile:
@@ -109,20 +125,36 @@ class Profile:
         self.base = base
         for directory in (self.xdg, self.home / 'Roaming', self.home / 'Local', root / 'tmp'):
             directory.mkdir(parents=True)
-        self.env = {name: os.environ[name] for name in ('SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR') if name in os.environ}
-        if os.name == 'nt':
-            system = Path(os.environ['SystemRoot'])
-            node = Path(shutil.which('node')).parent
-            self.env['PATH'] = os.pathsep.join(map(str, (node, system / 'System32', system)))
-        else:
-            self.env.update(PATH=os.defpath, LANG='en_US.UTF-8', XDG_CACHE_HOME=str(root / 'cache'),
-                            XDG_DATA_HOME=str(root / 'data'), XDG_STATE_HOME=str(root / 'state'))
+        self.env = windows_environment() if os.name == 'nt' else dict(
+            PATH=os.defpath, LANG='en_US.UTF-8', XDG_CACHE_HOME=str(root / 'cache'),
+            XDG_DATA_HOME=str(root / 'data'), XDG_STATE_HOME=str(root / 'state'))
         self.env.update(HOME=str(self.home), USERPROFILE=str(self.home), XDG_CONFIG_HOME=str(self.xdg),
                         APPDATA=str(self.home / 'Roaming'), LOCALAPPDATA=str(self.home / 'Local'),
                         TEMP=str(root / 'tmp'), TMP=str(root / 'tmp'), TMPDIR=str(root / 'tmp'), NO_PROXY='127.0.0.1',
                         TENSORFACTORY_BASE_URL=base, NO_COLOR='1', TF_BROWSER='none', TF_LOGIN_INTERVAL='0',
                         POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off',
                         PSModuleAnalysisCachePath=str(root / 'tmp/modules'), npm_config_cache=str(root / 'npm-cache'))
+        self.host_cache = None
+        if os.name == 'nt' and Path(SHELL[0]).name.lower() == 'pwsh.exe':
+            # PowerShell 7 ConsoleHost.cs:313 profiles noninteractive startup under Platform.CacheDirectory.
+            # Only classify this exact file as host activity if the empty host actually created it here.
+            blank = root / 'empty.ps1'
+            blank.write_bytes(b'')
+            cache = Path('Local/Microsoft/PowerShell/StartupProfileData-NonInteractive')
+            self.run('-File', blank, command=SHELL[:-1], key='')
+            if (self.home / cache).is_file():
+                self.host_cache = cache
+                progress(f'Empty host wrote {cache.as_posix()}')
+
+    def assert_unchanged(self, before, reason):
+        after = snapshot(self.home)
+        changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        if self.host_cache in changed:
+            progress(f'Host cache changed: {self.host_cache.as_posix()}')
+            changed.remove(self.host_cache)
+        if changed:
+            paths = ', '.join(ascii(p.as_posix()) for p in sorted(changed))
+            raise AssertionError(f'{reason}: {paths}')
 
     def run(self, *args, command=SOURCE, expected=0, key=KEY):
         # Only command names and fixed test verbs reach the log, never the environment or argument list.
@@ -152,7 +184,7 @@ class Profile:
     def expect_refusal(self, *args, expected=1, key=KEY, command=SOURCE):
         before = snapshot(self.home)
         self.run(*args, expected=expected, key=key, command=command)
-        assert snapshot(self.home) == before, f'{args} changed files on refusal'
+        self.assert_unchanged(before, 'Changed files on refusal')
 
     def terminal(self, answers, *args):
         tty = self.home.parent / 'terminal input'
@@ -200,7 +232,7 @@ def check_setup(profile):
     profile.check_privacy()
     installed = snapshot(profile.home)
     profile.run(*args)
-    assert snapshot(profile.home) == installed, 'Repeated setup changed existing files'
+    profile.assert_unchanged(installed, 'Repeated setup changed existing files')
     check_configs(profile)
     previous = len(FixtureApi.calls)
     status = profile.run('status', key='')
@@ -211,7 +243,7 @@ def check_setup(profile):
     check_recovery(profile)
     profile.run('remove', '--yes', key='')
     assert not profile.state.exists(), 'Saved credentials or state survived remove'
-    assert snapshot(profile.home) == original, 'Original files were not restored byte-for-byte'
+    profile.assert_unchanged(original, 'Original files were not restored byte-for-byte')
     assert not any(path.endswith('keys/self') for path, _ in FixtureApi.calls), 'Revoked a user-provided key'
     permissions = 'Windows ACLs' if os.name == 'nt' else 'POSIX modes'
     print(f'All 15 tools: config, {permissions}, repeat setup, offline status, recovery and byte-exact undo passed')
@@ -279,9 +311,6 @@ def check_packed(profile, root):
     prefix.mkdir()
     profile.run('install', '--prefix', prefix, '--offline', '--no-audit', '--no-fund', '--ignore-scripts',
                 tarball, command=[shutil.which('npm.cmd')], key='')
-    npx = [shutil.which('npx.cmd')]
-    usage = profile.run('--offline', '--yes', tarball, '--help', command=npx, key='')
-    assert 'npx tensorfactory sandbox --help' in usage
     uv = [shutil.which('uv')]
     profile.run('venv', '--offline', '--python', sys.executable, venv, command=uv, key='')
     profile.run('pip', 'install', '--offline', '--no-index', '--no-deps', '--python', venv / 'Scripts/python.exe',
@@ -301,8 +330,15 @@ def check_packed(profile, root):
         profile.expect_refusal('remove', key='', command=short)
         result = profile.run('remove', '--yes', command=short, key='')
         assert ('npm uninstall -g tensorfactory' if suffix == '.cmd' else 'pip uninstall tensorfactory') in result
-        assert snapshot(profile.home) == original
+        profile.assert_unchanged(original, f'Packed {suffix} did not restore original files')
         print(f'Packed {suffix} aliases: version, help, sandbox, setup, status and remove passed')
+
+    # Tell npm where its flags end. Also check npx's default choice between the two package executables.
+    npx = [shutil.which('npx.cmd')]
+    status = profile.run('--offline', '--yes', tarball, 'status', command=npx, key='')
+    usage = profile.run('--offline', '--yes', f'--package={tarball}', '--', 'tensorfactory', '--help', command=npx, key='')
+    assert 'npx tensorfactory setup' in status, f'Unexpected npx status: {ascii(status[:1500])}'
+    assert 'npx tensorfactory sandbox --help' in usage, f'Unexpected npx help: {ascii(usage[-1500:])}'
 
 
 packed = '--packed' in sys.argv

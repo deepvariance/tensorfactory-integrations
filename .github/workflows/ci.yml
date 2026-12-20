@@ -86,13 +86,8 @@ jobs:
         id: build
         shell: bash
         run: sh scripts/build-packages.sh
-      - name: Windows PowerShell 5.1 setup and recovery
-        if: runner.os == 'Windows'
-        shell: powershell
-        timeout-minutes: 5
-        run: .\test\install\windows.ps1
       - name: Windows PowerShell 5.1, packed npm and wheel commands
-        if: (success() || failure()) && runner.os == 'Windows' && steps.build.outcome == 'success'
+        if: runner.os == 'Windows' && steps.build.outcome == 'success'
         shell: powershell
         timeout-minutes: 5
         run: .\test\install\windows.ps1 -Packed
@@ -100,6 +95,12 @@ jobs:
         if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'
         shell: pwsh
         timeout-minutes: 5
+        run: .\test\install\windows.ps1
+      - name: Windows PowerShell 5.1 setup and recovery
+        if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'
+        shell: powershell
+        # 28 fresh processes at ~12 seconds each on windows-latest, still capped at 35 seconds per command.
+        timeout-minutes: 8
         run: .\test\install\windows.ps1
       - name: Run both packages on Linux
         if: runner.os != 'Windows'
