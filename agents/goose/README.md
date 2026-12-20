@@ -2,6 +2,13 @@
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 goose`.
+Setup puts `custom_providers\tensorfactory.json` under `%APPDATA%\Block\goose\config`.
+Start Goose with `TENSORFACTORY_API_KEY` set. If you already chose a default, select TensorFactory in `goose configure`.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- goose
 ```

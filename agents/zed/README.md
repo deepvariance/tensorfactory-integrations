@@ -2,6 +2,13 @@
 
 ## One command
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 zed`.
+Setup edits `%APPDATA%\Zed\settings.json`. Start Zed with `TENSORFACTORY_API_KEY` in its environment.
+If Zed already has a default, choose TensorFactory in the Agent panel.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- zed
 ```

@@ -19,6 +19,12 @@ endpoint. This repo connects that endpoint to the tools you already use.</p>
   <img src="https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/assets/demo.gif" alt="The setup command finds the coding tools on a computer, signs in, sets each one up, then shows their status" width="820">
 </p>
 
+**Windows:** In a checkout that includes [install.ps1](install.ps1), open PowerShell at the repo root and run
+`.\install.ps1`. Keep the `windows` folder beside it. See [Windows setup](docs/install.md#windows) for package
+commands, script permissions and where your key goes.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh
 ```
@@ -39,8 +45,6 @@ shasum -a 256 -c SHA256SUMS   # on Linux: sha256sum -c SHA256SUMS
 less install.sh
 sh install.sh
 ```
-
-Runs on macOS and Linux. It needs a POSIX shell, so on Windows use WSL or Git Bash. We have not tested either.
 
 ## Works with
 
@@ -69,11 +73,16 @@ up), 10 SDKs and 6 chat apps are in [GUIDES.md](GUIDES.md); none of those has a 
 ## Your API key
 
 Sign in with your browser during setup, or make a key on the [API keys page](https://tensorfactory.ai/settings/keys)
-and paste it. It is saved in `~/.config/tensorfactory/api_key`, readable only by you.
+and paste it. Setup saves it in `~/.config/tensorfactory/api_key` (`%USERPROFILE%\.config\tensorfactory\api_key`
+on Windows) unless you set `XDG_CONFIG_HOME`. Keep that file and your setup backups private.
 
 ## Check or undo
 
-Run the same command with `sh -s -- doctor` at the end to check every setup and repair it, or `sh -s -- uninstall` to
+On Windows, run `.\install.ps1 status` to see your setups, `.\install.ps1 doctor` to check them or
+`.\install.ps1 opencode --uninstall` to undo one. `.\install.ps1 remove` asks before undoing all setups and
+deleting the saved key and records.
+
+On macOS and Linux, run the curl command with `sh -s -- doctor` at the end to check every setup and repair it, or `sh -s -- uninstall` to
 undo setup in each tool. `sh -s -- remove` also deletes the saved key and setup records. Run it with
 nothing at the end for a menu that also shows each model's status, times a model and takes your feedback
 ([every command](docs/install.md)).

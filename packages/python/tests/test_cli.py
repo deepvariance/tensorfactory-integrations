@@ -136,7 +136,7 @@ class SandboxTest(unittest.TestCase):
         del os.environ["TENSORFACTORY_API_KEY"]
         code, _, err = self.run_cli("list")
         self.assertEqual(code, 1)
-        self.assertTrue(err.startswith("Not signed in."))
+        self.assertEqual(err, "Not signed in. Run: tf login\n")
         code, out, _ = self.run_cli("list", "--json")
         self.assertEqual(json.loads(out)["error"]["type"], "cli")
 
@@ -159,14 +159,19 @@ class SandboxTest(unittest.TestCase):
         code, out, _ = self.run_cli("--help")
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith("Usage: tf sandbox <command>"))
+        self.assertIn("Sign in with: tf login (or set TENSORFACTORY_API_KEY)", out)
 
 
 class CliTest(unittest.TestCase):
     def run_module(self, *argv, env=None):
-        env = {**os.environ, "PYTHONPATH": SRC, **(env or {})}
-        env.pop("TF_CMD", None)
-        return subprocess.run([sys.executable, "-m", "tensorfactory", *argv], check=False, capture_output=True,
-                              text=True, env=env)
+        with tempfile.TemporaryDirectory() as home:
+            env = {**os.environ, "PYTHONPATH": SRC, "USERPROFILE": home, "HOME": home,
+                   "APPDATA": str(Path(home, "Roaming")), "LOCALAPPDATA": str(Path(home, "Local")),
+                   "XDG_CONFIG_HOME": str(Path(home, ".config")), "TENSORFACTORY_API_KEY": "",
+                   "TENSORFACTORY_BASE_URL": "http://127.0.0.1:1/v1", **(env or {})}
+            env.pop("TF_CMD", None)
+            return subprocess.run([sys.executable, "-m", "tensorfactory", *argv], check=False, capture_output=True,
+                                  text=True, env=env, timeout=15)
 
     def test_version_and_sandbox_help_need_no_shell_or_key(self):
         v = self.run_module("--version")
@@ -179,24 +184,23 @@ class CliTest(unittest.TestCase):
         with mock.patch.dict(os.environ):
             os.environ.pop("TF_CMD", None)
             self.assertEqual(cli.command_name("/usr/local/bin/tf"), "tf")
+            self.assertEqual(cli.command_name("tf.exe"), "tf")
             self.assertEqual(cli.command_name("/usr/local/bin/tensorfactory"), "tensorfactory")
             os.environ["TF_CMD"] = "uvx tensorfactory"
             self.assertEqual(cli.command_name("/usr/local/bin/tf"), "uvx tensorfactory")
 
-    @unittest.skipIf(os.name == "nt", "install.sh needs a POSIX shell")
     def test_passes_other_commands_to_the_installer(self):
         ok_ = self.run_module("--help")
-        self.assertEqual(ok_.returncode, 0)
-        self.assertIn("tensorfactory status", ok_.stdout)
+        self.assertEqual(ok_.returncode, 0, ok_.stderr)
+        self.assertIn("status", ok_.stdout)
         self.assertIn("tensorfactory sandbox --help", ok_.stdout)
         bad = self.run_module("no-such-tool")
         self.assertEqual(bad.returncode, 2)
-        self.assertIn("no-such-tool", bad.stderr)
+        self.assertIn("Unknown command" if os.name == "nt" else "no-such-tool", bad.stderr)
 
-    @unittest.skipIf(os.name == "nt", "install.sh needs a POSIX shell")
+    @unittest.skipIf(os.name == "nt", "POSIX uninstall instructions")
     def test_remove_says_how_to_remove_the_python_command(self):
-        with tempfile.TemporaryDirectory() as home:
-            r = self.run_module("remove", "--yes", env={"HOME": home, "XDG_CONFIG_HOME": f"{home}/.config"})
+        r = self.run_module("remove", "--yes")
         self.assertEqual(r.returncode, 0)
         self.assertIn("Nothing of TensorFactory's is on this computer", r.stdout)
         self.assertIn("uv tool uninstall tensorfactory", r.stdout)

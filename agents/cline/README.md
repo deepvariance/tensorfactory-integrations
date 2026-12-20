@@ -2,6 +2,13 @@
 
 ## One command
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 cline`.
+Setup stores the key in `%USERPROFILE%\.cline\data\settings\providers.json` and updates legacy secrets if present.
+Keep these files private. Restart the CLI or reload the editor. Check that the extension uses the same data directory.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- cline
 ```

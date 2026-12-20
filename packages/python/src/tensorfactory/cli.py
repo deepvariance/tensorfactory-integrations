@@ -1,7 +1,7 @@
 """`tensorfactory [tools or command] [options]`, also installed as `tf`: `sandbox ...` and `--version` are answered
 here in Python (sandbox.py, API calls only, so they work on Windows too). Everything else runs the TensorFactory
-installer (install.sh, shipped in the package; from a checkout, the repo's own copy) with sh, passing every argument
-through, and exits with its status. `--help` adds the commands the installer does not know (HELP_TAIL), as the npm
+installer for this platform, passing every argument through, and exits with its status.
+`--help` adds the commands the installer does not know (HELP_TAIL), as the npm
 package does.
 """
 
@@ -25,8 +25,9 @@ Sandboxes: isolated microVMs with OpenCode inside.
 def script() -> Path:
     """The installer shipped in the package, or the repo's own copy when run from a checkout."""
     here = Path(__file__).resolve().parent
-    shipped = here / "install.sh"
-    return shipped if shipped.exists() else here.parents[3] / "install.sh"
+    # In a checkout, a previous build may have staged an older installer alongside this file.
+    root = here.parents[3] if here.parts[-4:-1] == ("packages", "python", "src") else here
+    return root / ("install.ps1" if os.name == "nt" else "install.sh")
 
 
 def command_name(argv0: str) -> str:
@@ -49,18 +50,17 @@ def main() -> int:
         return sandbox.main(argv[1:])
     wants_help = first in ("--help", "-h")
     if os.name == "nt":
-        if wants_help:  # the installer can't run here, so its usage can't print: say what does work
-            sys.stdout.write(HELP_TAIL.format(cmd=cmd))
-            return 0
-        print("tensorfactory: this needs a POSIX shell. On Windows, run it inside WSL.", file=sys.stderr)
-        return 1
+        shell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        command = [str(shell), "-NoLogo", "-NoProfile", "-File"]
+    else:
+        command = ["sh"]
     # The installer names this package's version in feedback, and says how to remove the command after `remove`.
     os.environ["TF_WRAPPER"] = "pypi"
     os.environ["TF_VERSION"] = __version__
     try:
-        code = subprocess.call(["sh", str(script()), *argv])
+        code = subprocess.call([*command, str(script()), *argv])
     except OSError as e:
-        print(f"tensorfactory: couldn't start sh: {e}", file=sys.stderr)
+        print(f"tensorfactory: couldn't start {command[0]}: {e}", file=sys.stderr)
         return 1
     if wants_help and code == 0:
         sys.stdout.write(HELP_TAIL.format(cmd=cmd))

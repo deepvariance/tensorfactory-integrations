@@ -15,7 +15,6 @@ const { parseArgs } = require('node:util');
 const { commandName } = require('./name.js');
 
 const DEFAULT_BASE_URL = 'https://api.tensorfactory.ai/v1';
-const KEYS_URL = 'https://tensorfactory.ai/settings/keys';
 const VERSION = require('../package.json').version;
 const USER_AGENT = `tensorfactory-cli/${VERSION}`;
 // An id goes into the URL path: plain characters only, so `..` or `/` cannot reach another route.
@@ -41,17 +40,13 @@ function me() {
   return commandName(process.env, process.argv[1]);
 }
 
-/** How to sign in. Login runs the installer, which needs a POSIX shell, so on Windows the key goes in the variable. */
+/** Name the login command that saves a key for future sandbox requests. */
 function signIn() {
-  if (process.platform === 'win32') return `Set TENSORFACTORY_API_KEY to a key from the API keys page: ${KEYS_URL}`;
   return `Run: ${me()} login`;
 }
 
 function help() {
   const n = me();
-  const signInLine = process.platform === 'win32'
-    ? `Sign in: set TENSORFACTORY_API_KEY to a key from the API keys page (${KEYS_URL})`
-    : `Sign in with: ${n} login (or set TENSORFACTORY_API_KEY)`;
   return `Usage: ${n} sandbox <command> [options]
 
 An isolated microVM with OpenCode inside. It can reach TensorFactory's API and the hosts you allow, nothing else.
@@ -72,7 +67,7 @@ Commands:
 
 Every command takes --json to print the API's answer unchanged.
 
-${signInLine}
+Sign in with: ${n} login (or set TENSORFACTORY_API_KEY)
 API address: TENSORFACTORY_BASE_URL (default ${DEFAULT_BASE_URL})
 `;
 }

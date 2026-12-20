@@ -4,6 +4,13 @@ OpenClaw calls TensorFactory's Chat Completions API (`api: "openai-completions"`
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 openclaw`.
+Setup edits `%USERPROFILE%\.openclaw\openclaw.json` by default. Make `TENSORFACTORY_API_KEY` available to the
+Gateway process. Changing a local profile does not configure a remote Gateway.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- openclaw
 ```

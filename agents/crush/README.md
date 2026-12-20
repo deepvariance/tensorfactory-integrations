@@ -2,6 +2,13 @@
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 crush`.
+Setup uses `%USERPROFILE%\.config\crush\crushrc`, or `crush.json` if that is all you have.
+Set `TENSORFACTORY_API_KEY` before running Crush. Its local app data is not the user config folder.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- crush
 ```

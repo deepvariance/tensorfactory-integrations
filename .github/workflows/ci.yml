@@ -54,7 +54,7 @@ jobs:
   cli-packages:
     # npx tensorfactory and uvx tensorfactory: unit tests, then build both and run each built package. Publishes nothing.
     # Linux: every Node the npm package's `engines` allows. Windows: both packages' tests, on Node 22 (its
-    # `node --test` expands the test glob itself, cmd.exe does not); the tests that run install.sh skip there.
+    # `node --test` expands the test glob itself, cmd.exe does not). Both installers run against isolated homes.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -66,6 +66,11 @@ jobs:
             node: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Keep the POSIX installer and build script byte-identical on the Windows runner.
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -76,10 +81,22 @@ jobs:
       - name: Python package tests
         working-directory: packages/python
         run: uv run --no-project --python 3.9 python -m unittest discover -s tests
-      - name: Build both and run them as a user would
+      - name: Build npm and Python packages
+        shell: bash
+        run: sh scripts/build-packages.sh
+      - name: Windows PowerShell 5.1, packed npm and wheel commands
+        if: runner.os == 'Windows'
+        shell: powershell
+        timeout-minutes: 5
+        run: .\test\install\windows.ps1 -Packed
+      - name: PowerShell 7 setup and recovery
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: .\test\install\windows.ps1
+      - name: Run both packages on Linux
         if: runner.os != 'Windows'
         run: |
-          sh scripts/build-packages.sh
           py_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' packages/python/pyproject.toml)
           npm_version=$(node -p "require('./packages/npm/package.json').version")
           tgz="$PWD/packages/npm/dist/tensorfactory-$npm_version.tgz"
@@ -350,7 +367,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      # The same build cli-packages tested: install.sh copied in, then the sdist and the wheel.
+      # The same build cli-packages tested: stage both installers, then build the sdist and wheel.
       - name: Build the sdist and the wheel
         run: sh scripts/build-packages.sh python
 

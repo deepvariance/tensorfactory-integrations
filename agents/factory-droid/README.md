@@ -4,6 +4,12 @@ Droid calls TensorFactory's Chat Completions API through its `generic-chat-compl
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 droid`.
+Setup edits `%USERPROFILE%\.factory\settings.json`. Set `TENSORFACTORY_API_KEY` before starting Droid, then
+choose TensorFactory under Custom Models in `/model`. Managed policy can limit custom models.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- droid
 ```

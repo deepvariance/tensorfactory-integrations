@@ -1,5 +1,5 @@
 'use strict';
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
@@ -7,22 +7,30 @@ const fs = require('node:fs');
 const os = require('node:os');
 
 const bin = path.join(__dirname, '..', 'bin', 'tensorfactory.js');
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tf-cli-'));
-// Loaded with node -r: the CLI then takes the Windows branches on any OS.
-const asWindows = path.join(tmp(), 'as-windows.js');
-fs.writeFileSync(asWindows, "Object.defineProperty(process, 'platform', { value: 'win32' });\n");
-// On Windows the bin never runs install.sh, so the tests of what install.sh prints run elsewhere only.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-cli-'));
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+const tmp = () => fs.mkdtempSync(path.join(root, 'home-'));
 const posix = { skip: process.platform === 'win32' };
 
 /** Runs a bin path as if started directly, not by npx (npm test sets npm_command=test). */
-function run(script, args, env = {}, nodeArgs = []) {
-  const base = { ...process.env };
+function run(script, args, env = {}) {
+  const home = tmp();
+  const base = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: path.join(home, 'Roaming'),
+    LOCALAPPDATA: path.join(home, 'Local'),
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+    TENSORFACTORY_API_KEY: '',
+    TENSORFACTORY_BASE_URL: 'http://127.0.0.1:1/v1'
+  };
   delete base.TF_CMD;
   delete base.npm_command;
-  return spawnSync(process.execPath, [...nodeArgs, script, ...args], { encoding: 'utf8', env: { ...base, ...env } });
+  return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...base, ...env }, timeout: 15000 });
 }
 
-test('--help shows installer usage as tensorfactory, then sandbox commands', posix, () => {
+test('--help shows installer usage as tensorfactory, then sandbox commands', () => {
   const r = run(bin, ['--help']);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^ {2}tensorfactory status[\s\S]*tensorfactory sandbox --help/m);
@@ -36,8 +44,7 @@ test('--version prints the package version without the installer', () => {
 });
 
 test('remove says how to remove the npm command itself', posix, () => {
-  const home = tmp();
-  const r = run(bin, ['remove', '--yes'], { HOME: home, XDG_CONFIG_HOME: path.join(home, '.config') });
+  const r = run(bin, ['remove', '--yes']);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /Nothing of TensorFactory's is on this computer/);
   assert.match(r.stdout, /npm uninstall -g tensorfactory/);
@@ -70,15 +77,14 @@ test('started by npx, hints say npx tensorfactory', posix, () => {
   assert.match(cached.stdout, /npx tensorfactory status/);
 });
 
-test('on Windows, --help prints only the commands that run there', () => {
-  const r = run(bin, ['--help'], {}, ['-r', asWindows]);
-  assert.equal(r.status, 0);
-  assert.match(r.stdout, /tensorfactory sandbox --help/);
-  assert.doesNotMatch(r.stdout, /status/);
+test('the short entry point names both installer and sandbox commands', () => {
+  const r = run(path.join(__dirname, '..', 'bin', 'tf.js'), ['--help']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /\bstatus\b[\s\S]*tf sandbox --help/);
 });
 
-test('on Windows, an installer command exits 1 and points to WSL', () => {
-  const r = run(bin, ['status'], {}, ['-r', asWindows]);
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /needs a POSIX shell\. On Windows, run it inside WSL\./);
+test('Windows passes a single argument with spaces without splitting it into two commands', { skip: process.platform !== 'win32' }, () => {
+  const r = run(bin, ['opencode --help']);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /Unknown command/);
 });

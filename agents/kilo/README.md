@@ -2,6 +2,13 @@
 
 ## One command
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 kilo`.
+Setup uses `%USERPROFILE%\.config\kilo\kilo.json` or the existing `.jsonc` file and references the saved key file.
+If you use `KILO_CONFIG`, point it at the active file. Reload the extension or restart the CLI.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- kilo
 ```

@@ -1,0 +1,201 @@
+# Edit JSON(C) by location, not by round-tripping the user's object through
+# ConvertFrom-Json (5.1 rejects comments, drops duplicate keys and changes some
+# scalar types). The tokenizer retains source offsets, including around comments.
+$jsonTokens = [regex]::new('\G(?:\s+|//[^\r\n]*|/\*[\s\S]*?\*/|(?<value>"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|[{}\[\]:,]|true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?))')
+
+function Read-JsonNode($Cursor, [int]$Depth = 0) {
+    if ($Depth -gt 80 -or $Cursor.i -ge $Cursor.tokens.Count) { Fail $Cursor.error }
+    $token = $Cursor.tokens[$Cursor.i++]
+    $node = @{ start = $token.Index; end = $token.Index + $token.Length; kind = $token.Value[0] }
+    if ($node.kind -eq '{') { $close = '}' }
+    elseif ($node.kind -eq '[') { $close = ']' }
+    elseif ($node.kind -in @(':', ',', '}', ']')) { Fail $Cursor.error }
+    else { return $node }
+    $node.children = [Collections.Generic.List[object]]::new()
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    while ($Cursor.i -lt $Cursor.tokens.Count) {
+        $next = $Cursor.tokens[$Cursor.i]
+        if ($next.Value -eq $close) {
+            $Cursor.i++
+            $node.end = $next.Index + 1
+            return $node
+        }
+        if ($node.kind -eq '{') {
+            if ($next.Value[0] -ne '"' -or $Cursor.tokens[$Cursor.i+1].Value -ne ':') { Fail $Cursor.error }
+            $name = $next.Value.Substring(1, $next.Length-2)
+            if ($name.Contains('\')) { $name = ConvertFrom-Json -InputObject $next.Value }
+            if (!$names.Add($name)) { Fail $Cursor.error }
+            $Cursor.i += 2
+        } else { $name = $node.children.Count }
+        $child = Read-JsonNode $Cursor ($Depth+1)
+        $child.name = $name
+        $child.member = $next.Index
+        $node.children.Add($child)
+        $sep = $Cursor.tokens[$Cursor.i]
+        if ($sep.Value -eq ',') { $child.comma = $sep.Index; $Cursor.i++ }
+        elseif ($sep.Value -ne $close) { Fail $Cursor.error }
+    }
+    Fail $Cursor.error
+}
+
+function Get-JsonTree([string]$Text, [string]$Path, [switch]$Value) {
+    $cursor = @{ i = 0; tokens = [Collections.Generic.List[object]]::new(); error = "Invalid or ambiguous JSON in $Path. Fix it before retrying." }
+    $end = 0
+    foreach ($m in $jsonTokens.Matches($Text)) {
+        $end = $m.Index + $m.Length
+        if ($m.Groups['value'].Success) { $cursor.tokens.Add($m) }
+    }
+    if ($end -ne $Text.Length) { Fail $cursor.error }
+    $root = Read-JsonNode $cursor
+    if ($cursor.i -ne $cursor.tokens.Count -or (!$Value -and $root.kind -ne '{')) { Fail $cursor.error }
+    return $root
+}
+
+function Get-JsonChild($Node, [string]$Name) {
+    foreach ($child in $Node.children) { if ($child.name -ceq $Name) { return $child } }
+}
+
+function Get-JsonSlice([string]$Text, $Node) {
+    return $Text.Substring($Node.start, $Node.end - $Node.start)
+}
+
+# Hash only our fields by value. A client can reorder object keys, indent or
+# serialize a Unicode profile as \uXXXX without changing any settings.
+function Get-CanonicalJson([string]$Text, $Node) {
+    if ($Node.kind -eq '{') {
+        $members = [Collections.Generic.List[string]]::new()
+        foreach ($child in $Node.children) {
+            $members.Add((ConvertTo-JsonText $child.name) + ':' + (Get-CanonicalJson $Text $child))
+        }
+        $members.Sort([StringComparer]::Ordinal)
+        return '{' + ($members -join ',') + '}'
+    }
+    if ($Node.kind -eq '[') {
+        $items = foreach ($child in $Node.children) { Get-CanonicalJson $Text $child }
+        return '[' + ($items -join ',') + ']'
+    }
+    $raw = Get-JsonSlice $Text $Node
+    if ($Node.kind -eq '"' -and $raw.Contains('\')) {
+        return ConvertTo-JsonText (ConvertFrom-Json -InputObject $raw)
+    }
+    return $raw
+}
+
+function Get-JsonHash([string]$Text, $Node) {
+    if (!$Node) { $Node = Get-JsonTree $Text 'installer values' -Value }
+    Get-Digest ($utf8.GetBytes((Get-CanonicalJson $Text $Node)))
+}
+
+function Find-ArrayItem($Node, [string]$Text, [string]$Field, [string]$Id) {
+    $found = $null
+    foreach ($item in $Node.children) {
+        $key = Get-JsonChild $item $Field
+        if ($key -and $key.kind -eq '"' -and (ConvertFrom-Json -InputObject (Get-JsonSlice $Text $key)) -ceq $Id) {
+            if ($found) { Fail 'Found duplicate model identifiers. Resolve the ambiguity before setup.' }
+            $found = $item
+        }
+    }
+    return $found
+}
+
+function Open-Json([string]$Path) {
+    $doc = New-ToolFile $Path 'json'
+    if (!$doc.text.Trim()) { $doc.text = "{}`r`n" }
+    $doc.root = Get-JsonTree $doc.text $Path
+    return $doc
+}
+
+function Set-JsonField($Doc, [string[]]$Path, $Value, [string]$Selector = '', [switch]$First) {
+    $text = $Doc.text
+    $node = $Doc.root
+    $json = ConvertTo-JsonText $Value
+    $part = @{ path = $Path; hash = Get-JsonHash $json; selector = $Selector }
+    if ($Selector) { $part.id = $Value[$Selector] }
+    for ($i = 0; $i -lt $Path.Count; $i++) {
+        if ($node.kind -ne '{') { Fail "Expected an object at $($Path[$i-1]) in $($Doc.file.path)." }
+        $child = Get-JsonChild $node $Path[$i]
+        if (!$child) {
+            # Build missing ancestors inside out, without claiming ownership of
+            # any siblings added later by the user.
+            if ($Selector) { $json = '[' + $json + ']' }
+            for ($j = $Path.Count - 1; $j -gt $i; $j--) { $json = '{' + (ConvertTo-JsonText $Path[$j]) + ':' + $json + '}' }
+            $insert = (ConvertTo-JsonText $Path[$i]) + ':' + $json
+            if ($node.children.Count) { $insert += ',' }
+            $text = $text.Insert($node.start+1, $insert)
+            break
+        }
+        $node = $child
+        if ($i -ne $Path.Count - 1) { continue }
+        if ($Selector) {
+            if ($node.kind -ne '[') { Fail "Expected an array in $($Doc.file.path)." }
+            $item = Find-ArrayItem $node $text $Selector $part.id
+            if ($item) { $node = $item }
+            elseif ($First -or !$node.children.Count) {
+                if ($node.children.Count) { $json += ',' }
+                $text = $text.Insert($node.start+1, $json)
+                break
+            } else {
+                $text = $text.Insert($node.children[-1].end, ',' + $json)
+                break
+            }
+        }
+        $text = $text.Remove($node.start, $node.end-$node.start).Insert($node.start, $json)
+    }
+    $Doc.file.parts += $part
+    $Doc.text = $text
+    $Doc.root = Get-JsonTree $text $Doc.file.path
+    Set-ToolFile $Doc $text
+}
+
+function Remove-JsonMember([string]$Text, $Parent, $Node) {
+    # Remove the adjacent separator, leaving surrounding comments untouched.
+    $index = $Parent.children.IndexOf($Node)
+    if ($null -ne $Node.comma) { $Text = $Text.Remove($Node.comma, 1) }
+    $Text = $Text.Remove($Node.member, $Node.end - $Node.member)
+    if ($null -eq $Node.comma -and $index -gt 0) { $Text = $Text.Remove($Parent.children[$index-1].comma, 1) }
+    return $Text
+}
+
+function Undo-Json($File, [string]$Text, [string]$Old) {
+    if (!$Old.Trim()) { $Old = '{}' }
+    $original = Get-JsonTree $Old $File.path
+    $initial = Get-JsonTree $Text $File.path
+    # Related defaults must move together. If the user chose another provider,
+    # leave its model alone even when that model id happens to be the same.
+    $piProvider = Get-JsonChild $initial 'defaultProvider'
+    $qwenName = Get-JsonChild (Get-JsonChild $initial 'model') 'name'
+    $keepPiModel = !$piProvider -or (Get-JsonSlice $Text $piProvider) -cne '"tensorfactory"'
+    $keepQwenAuth = !$qwenName -or (Get-JsonSlice $Text $qwenName) -cne (ConvertTo-JsonText $record.model)
+    foreach ($part in $File.parts) {
+        $path = @($part.path)
+        if ($path[0] -eq 'defaultModel' -and $keepPiModel) { continue }
+        if ($path[0] -eq 'security' -and $keepQwenAuth) { continue }
+        $root = Get-JsonTree $Text $File.path
+        $now = $root
+        $then = $original
+        $ancestors = @()
+        foreach ($key in $path) {
+            $ancestors += @{ now = $now; then = $then }
+            $now = Get-JsonChild $now $key
+            $then = Get-JsonChild $then $key
+        }
+        if ($part.selector) {
+            $ancestors += @{ now = $now; then = $then }
+            $now = Find-ArrayItem $now $Text $part.selector $part.id
+            $then = Find-ArrayItem $then $Old $part.selector $part.id
+        }
+        if (!$now -or (Get-JsonHash $Text $now) -ne $part.hash) { continue }
+        if ($then) {
+            $Text = $Text.Remove($now.start, $now.end-$now.start).Insert($now.start, (Get-JsonSlice $Old $then))
+        } else {
+            $i = $ancestors.Count - 1
+            while ($i -gt 0 -and !$ancestors[$i].then -and $ancestors[$i].now.children.Count -eq 1) {
+                $now = $ancestors[$i].now
+                $i--
+            }
+            $Text = Remove-JsonMember $Text $ancestors[$i].now $now
+        }
+    }
+    [void](Get-JsonTree $Text $File.path)
+    return $Text
+}

@@ -232,10 +232,19 @@ nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 | `stop <id>`, `resume <id>`, `rm <id>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
 
 `tf --version` (or `-V`) prints `tensorfactory <version>` from `packages/npm/package.json` and makes no request. It is
-answered in `packages/npm/bin/tensorfactory.js`, before the installer, so it works on Windows. `tf --help` prints the
+answered in `packages/npm/bin/tensorfactory.js`, before the installer. `tf --help` prints the
 installer's usage, then the two lines that name `sandbox --help` and `--version`. The Python package does the same in
 `packages/python/src/tensorfactory/cli.py`, its version from `src/tensorfactory/_version.py` (CI checks it equals
 `pyproject.toml`'s).
+
+**Native Windows setup (owner decision, 2026-12-20).** Both packages ship the same `install.ps1` and
+`windows/*.ps1` as the checkout. Invoke the system Windows PowerShell 5.1 executable with `-NoProfile -File`
+and the original arguments, never an evaluated command string or a policy override. The source script also targets
+PowerShell 7. Local policy must permit scripts. Neither the POSIX `install.sh` path nor the hosted installer changes.
+`tf` and `tensorfactory` keep the same commands, including sign-in and reversible setup for the 15 agents in
+[GUIDES.md](GUIDES.md). Windows configures existing tools without running vendor installers. Use native user
+and application-data paths, respect client overrides and restrict key files and backups to the current user.
+The [Windows guide](docs/install.md#windows) lists key sources, prerequisites and recovery.
 
 The wordmark (`install.sh` `banner`: `assets/banner.png` in half blocks, its trail in the brand purple) is drawn in two
 places only (the owner, 2026-12-16): above `--help`, and at the top of the menu (or `setup` run on its own) when nothing
@@ -254,8 +263,7 @@ not idempotent.
 
 - The key comes from `TENSORFACTORY_API_KEY`, else `${XDG_CONFIG_HOME:-~/.config}/tensorfactory/api_key`
   (refused when it is not a plain file, as `install.sh` does). Neither: `Not signed in. Run: <name> login`, exit 1,
-  where `<name>` is the command the user ran (`tf`, `tensorfactory` or `npx tensorfactory`). On Windows it says to
-  set `TENSORFACTORY_API_KEY` to a key from the API keys page instead, since login needs a POSIX shell.
+  where `<name>` is the command the user ran (`tf`, `tensorfactory` or `npx tensorfactory`) on every platform.
 - The key leaves the process only as the `Authorization` header to `TENSORFACTORY_BASE_URL` (default
   `https://api.tensorfactory.ai/v1`). It is never printed and never put in argv. A key with characters
   outside printable ASCII is refused before `fetch`, because `fetch` quotes an invalid header value in its
@@ -698,10 +706,12 @@ after the bootstrap in §7.3.
 | `publish-pypi` | PyPI `tensorfactory` (`packages/python`: `uvx tensorfactory`) | the job `pypi-check` finds `https://pypi.org/pypi/tensorfactory/<version>/json` a 404 for `pyproject.toml`'s version | `TF_PYPI_TRUSTED_PUBLISHING`; the job runs in the GitHub environment `pypi` | nothing more |
 
 Both wait for `cli-packages`: the npm package's tests on Linux (Node 18, 20, 22) and Windows (Node 22), the Python
-package's tests on Python 3.9 (Linux and Windows; the tests that run `install.sh` skip on Windows), then
-`scripts/build-packages.sh` builds both and CI runs each as a user would. `publish-pypi` builds
-with the same script (`scripts/build-packages.sh python` copies `install.sh` in, then makes the sdist and the wheel)
-and uploads with `pypa/gh-action-pypi-publish`. Both packages ship their source (`bin/`, `lib/`, `install.sh`, the
+package's tests on Python 3.9 (Linux and Windows), then `scripts/build-packages.sh` builds both on each platform.
+`test/install/windows.ps1` targets Windows PowerShell 5.1 and PowerShell 7 with disposable profiles and a loopback API.
+The 5.1 step also runs both aliases from the local npm tarball and wheel. This checks configuration and recovery,
+not live third-party clients. `publish-pypi` uses the same build script with `python` to stage the installers,
+make the sdist and build the wheel. It uploads with `pypa/gh-action-pypi-publish`. Both packages ship their
+source (`bin/`, `lib/`, `install.sh`, `install.ps1`, `windows/*.ps1`, the
 Python modules): §7.1 covers the root package only. CI is read-only by default. Only `publish-cli` and the installer's
 `release-assets` (§7.5) can write to the repo.
 
@@ -750,7 +760,7 @@ token scoped to this repo and this workflow, useless once the run ends.
 
 A trusted publisher **cannot be registered for an npm package that doesn't exist**, so its first release is
 manual. Until step 4, CI warns and stays green instead of 404ing on every commit. Do it once per npm package: the
-root package (`npm run build` first) and `packages/npm` (`cd packages/npm`, where prepack copies `install.sh` in).
+root package (`npm run build` first) and `packages/npm` (`cd packages/npm`, where prepack stages both installers).
 
 1. **Publish once by hand:** `npm login && npm run build && npm publish --access public`
 2. **Register the publisher** on npmjs.com → package → *Settings* → *Trusted publisher*: GitHub Actions

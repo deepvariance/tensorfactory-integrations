@@ -142,15 +142,27 @@ tf speedtest            # times 3 short replies from a model: first token and to
 tf doctor               # checks every setup, makes one test call and offers to repair it
 tf uninstall            # takes TensorFactory out of your tools
 tf remove               # also deletes the saved key and setup records
-tf feedback             # opens a filled-in GitHub issue or email with your message, for you to send
+tf feedback             # prepares a draft for you to send
 tf sandbox create --size m --allow pypi.org
 tf sandbox exec sbx_... -- uname -a
 ```
 
 In every model list you can type part of a name to narrow it down.
 
-These are the same commands as `npx tensorfactory`. The setup commands need macOS or Linux (on Windows, use WSL). The
-Python client and `tf sandbox` need only Python, and their tests run on Windows too.
+On macOS and Linux, setup runs in a POSIX shell. On Windows, use a package that includes the PowerShell installer.
+Version 0.3.0 does not include it. In PowerShell, choose either `uvx` or a pip install:
+
+```powershell
+uvx tensorfactory opencode
+
+py -m pip install tensorfactory
+tf.exe status
+tensorfactory.exe opencode --uninstall
+```
+
+Windows setup needs Windows PowerShell 5.1 and permission to run local scripts. If your policy blocks them,
+ask your administrator. Install the coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
+for the source command, key access and tool-specific steps. The Python client and `tf sandbox` need only Python.
 
 `tf login` saves a key in `~/.config/tensorfactory/api_key`, readable only by you. In scripts and CI, set
 `TENSORFACTORY_API_KEY` instead. The OpenAI SDKs work as well, with `base_url="https://api.tensorfactory.ai/v1"`.

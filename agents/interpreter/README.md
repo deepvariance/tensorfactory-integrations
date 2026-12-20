@@ -2,6 +2,13 @@
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 interpreter`.
+Setup uses `%USERPROFILE%\.openinterpreter\config.toml` or the directory in `INTERPRETER_HOME`.
+Set `TENSORFACTORY_API_KEY` before starting the TOML-based client. Existing model or harness settings can block setup.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- interpreter
 ```

@@ -1,3 +1,5 @@
 src/tensorfactory/install.sh
+src/tensorfactory/install.ps1
+src/tensorfactory/windows/
 dist/
 __pycache__/

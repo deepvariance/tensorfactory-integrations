@@ -41,5 +41,5 @@ build-backend = "hatchling.build"
 packages = ["src/tensorfactory"]
 
 [tool.hatch.build]
-# install.sh is copied in by scripts/build-packages.sh before building (git-ignored here)
-artifacts = ["src/tensorfactory/install.sh"]
+# Staged by scripts/build-packages.sh before building the sdist and wheel.
+artifacts = ["src/tensorfactory/install.sh", "src/tensorfactory/install.ps1", "src/tensorfactory/windows/*.ps1"]
