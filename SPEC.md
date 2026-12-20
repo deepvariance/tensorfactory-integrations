@@ -29,7 +29,7 @@ a single spot to update. The appendices are **append-only logs**: add to them, d
 ## 1. Snapshot
 
 **Volatile facts: update this table in place; don't scatter these numbers through the prose.**
-Last updated: **2026-12-19**.
+Last updated: **2026-12-20**.
 
 | | |
 |---|---|
@@ -38,8 +38,8 @@ Last updated: **2026-12-19**.
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.2.5**, 0.3.0 on this branch (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.2.1**, 0.3.0 on this branch |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.3.0**, 0.4.0 on this branch (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.3.0**, 0.4.0 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |

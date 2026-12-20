@@ -36,8 +36,7 @@ Check it with `tf --version` after a global install, or with `npx tensorfactory 
 
 ### Windows
 
-Use a package that includes the PowerShell installer. Version 0.3.0 does not include it. In PowerShell, choose
-either the one-time command or the global install:
+Windows setup requires version 0.4.0 or later. In PowerShell, choose either the one-time command or the global install:
 
 ```powershell
 npx.cmd tensorfactory opencode

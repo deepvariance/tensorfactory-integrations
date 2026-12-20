@@ -149,8 +149,8 @@ tf sandbox exec sbx_... -- uname -a
 
 In every model list you can type part of a name to narrow it down.
 
-On macOS and Linux, setup runs in a POSIX shell. On Windows, use a package that includes the PowerShell installer.
-Version 0.3.0 does not include it. In PowerShell, choose either `uvx` or a pip install:
+On macOS and Linux, setup runs in a POSIX shell. Windows setup requires version 0.4.0 or later.
+In PowerShell, choose either `uvx` or a pip install:
 
 ```powershell
 uvx tensorfactory opencode

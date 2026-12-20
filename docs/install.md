@@ -16,8 +16,8 @@ them afterwards. For example, to set up OpenCode and check it:
 .\install.ps1 doctor
 ```
 
-The npm and Python commands use Windows PowerShell 5.1. They require a package built with the native installer.
-**Version 0.3.0 doesn't include it.** Choose one route:
+The npm and Python commands use Windows PowerShell 5.1 and require **TensorFactory 0.4.0 or later** for setup.
+Choose one route:
 
 | Run once | Install the command | Check your setups |
 |---|---|---|

@@ -9,8 +9,8 @@ for Windows. From a source checkout, run `.\install.ps1` in PowerShell at the re
 | `npx tensorfactory` (PowerShell: `npx.cmd tensorfactory`) | npm `tensorfactory` | `npm/` |
 | `uvx tensorfactory` or `pipx run tensorfactory` | PyPI `tensorfactory`, plus the Python client for the API | `python/` |
 
-See [Windows setup](../docs/install.md#windows) for prerequisites and examples. Native setup requires a package
-built with the PowerShell installer. Version 0.3.0 does not include it.
+See [Windows setup](../docs/install.md#windows) for prerequisites and examples. Native Windows setup requires
+version 0.4.0 or later.
 
 `scripts/build-packages.sh` stages the installers and builds both into `*/dist/`. CI builds them and runs each built
 package. CI publishes each package when its version is not on its registry yet: npm (job `publish-cli`, from

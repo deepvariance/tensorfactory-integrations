@@ -2,6 +2,11 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.4.0 (2026-12-20)
+
+- Set up 15 coding tools on Windows with `uvx tensorfactory` in PowerShell. A pip install gives you both `tf.exe` and `tensorfactory.exe`.
+- Use `tf.exe doctor` to check or repair your setup. `tf.exe uninstall` restores your previous settings.
+
 ## 0.3.0 (2026-12-19)
 
 - `tf` on its own opens a menu: set up, service and model status, speed test, check and repair, take TensorFactory out
