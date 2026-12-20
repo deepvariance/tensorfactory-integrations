@@ -527,6 +527,14 @@ def check_packed(profile, root):
     profile.run('pip', 'install', '--offline', '--no-index', '--no-deps', '--python', venv / 'Scripts/python.exe',
                 wheel, command=uv, key='')
     npm_version = json.loads((ROOT / 'packages/npm/package.json').read_bytes())['version']
+    # Tools found only on PATH, as a command shim and as a script. Status must detect them without
+    # running them or searching modules. The folder is disposable and outside the profile home.
+    fake = root / 'fake tools'
+    fake.mkdir()
+    invoked = fake / 'invoked.txt'
+    (fake / 'zed.cmd').write_bytes(b'@echo off\r\n>>"%~dp0invoked.txt" echo zed\r\nexit /b 1\r\n')
+    (fake / 'goose.ps1').write_bytes(b"Add-Content -LiteralPath (Join-Path $PSScriptRoot 'invoked.txt') -Value goose\r\nexit 1\r\n")
+    profile.env['PATH'] += os.pathsep + str(fake)
     for folder, suffix, version in ((prefix / 'node_modules/.bin', '.cmd', npm_version),
                                     (venv / 'Scripts', '.exe', wheel.name.split('-')[1])):
         short, long = [folder / ('tf' + suffix)], [folder / ('tensorfactory' + suffix)]
@@ -537,7 +545,11 @@ def check_packed(profile, root):
             assert f'{name} login' in profile.run('sandbox', '--help', command=command)
         original = snapshot(profile.home)
         profile.run('opencode', '--model', MODEL, '--yes', command=long)
-        assert MODEL in profile.run('status', command=short, key='')
+        status = profile.run('status', command=short, key='')
+        for line in (f'OpenCode: set up with {MODEL} on ', 'Zed: found, not set up', 'Goose: found, not set up',
+                     'Aider: not found'):
+            assert '    ' + line in status, f'Packed {suffix} status lacks {line!r}: {ascii(status)}'
+        assert not invoked.exists(), f'Packed {suffix} status ran a tool it only had to find'
         profile.expect_refusal('remove', key='', command=short)
         result = profile.run('remove', '--yes', command=short, key='')
         assert ('npm uninstall -g tensorfactory' if suffix == '.cmd' else 'pip uninstall tensorfactory') in result
@@ -552,6 +564,7 @@ def check_packed(profile, root):
     # Outside the install prefix, require the explicit packaged command from the isolated npm cache.
     usage = profile.run('--offline', '--yes', f'--package={tarball}', '--', 'tensorfactory', '--help', command=npx, key='')
     assert 'npx tensorfactory sandbox --help' in usage, f'Unexpected npx help: {ascii(usage[-1500:])}'
+    assert not invoked.exists(), 'A packed command ran a PATH-only tool'
     print('npx tensorfactory: local status and tarball help passed')
 
 

@@ -5,6 +5,11 @@ param([switch]$Packed, [switch]$CheckPrivacy)
 $ErrorActionPreference = 'Stop'
 
 if ($CheckPrivacy) {
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -and $PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1) {
+        $modules = "$PSHOME\Modules"
+        Import-Module "$modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -Scope Local -Cmdlet Join-Path,Get-ChildItem
+        Import-Module "$modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -Scope Local -Cmdlet Get-Acl
+    }
     # Inspect the real file DACLs, including backups of files containing a user's old credentials.
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
     $state = Join-Path $env:XDG_CONFIG_HOME 'tensorfactory'

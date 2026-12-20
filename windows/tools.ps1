@@ -68,6 +68,8 @@ function Get-ToolDir([string]$Tool) {
 }
 
 function Test-Tool([string]$Tool) {
+    # A missing executable must not trigger discovery of PowerShell modules.
+    $PSModuleAutoLoadingPreference = 'None'
     if (Get-Command -Name $Tool -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) { return $true }
     if ($Tool -eq 'aider' -and [IO.File]::Exists((Join-Path $userDir '.aider.conf.yml'))) { return $true }
     if ($Tool -in 'cline','kilo') {
