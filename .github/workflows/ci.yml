@@ -78,19 +78,26 @@ jobs:
         working-directory: packages/npm
         run: npm test
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        id: uv
       - name: Python package tests
         working-directory: packages/python
         run: uv run --no-project --python 3.9 python -m unittest discover -s tests
       - name: Build npm and Python packages
+        id: build
         shell: bash
         run: sh scripts/build-packages.sh
-      - name: Windows PowerShell 5.1, packed npm and wheel commands
+      - name: Windows PowerShell 5.1 setup and recovery
         if: runner.os == 'Windows'
+        shell: powershell
+        timeout-minutes: 5
+        run: .\test\install\windows.ps1
+      - name: Windows PowerShell 5.1, packed npm and wheel commands
+        if: (success() || failure()) && runner.os == 'Windows' && steps.build.outcome == 'success'
         shell: powershell
         timeout-minutes: 5
         run: .\test\install\windows.ps1 -Packed
       - name: PowerShell 7 setup and recovery
-        if: runner.os == 'Windows'
+        if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'
         shell: pwsh
         timeout-minutes: 5
         run: .\test\install\windows.ps1

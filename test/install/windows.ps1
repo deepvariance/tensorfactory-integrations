@@ -1,5 +1,5 @@
-# Run the source suite in pwsh 7, including on macOS and Linux. On Windows, run
-# Windows PowerShell 5.1 with -Packed for the source suite plus the local tarball and wheel.
+# Run the source suite in Windows PowerShell 5.1 or pwsh 7 (also on macOS and Linux).
+# In a separate Windows PowerShell 5.1 step, -Packed tests the local tarball and wheel only.
 # The driver starts a loopback fixture server and launches each command with a clean environment.
 param([switch]$Packed, [switch]$CheckPrivacy)
 $ErrorActionPreference = 'Stop'
@@ -32,7 +32,7 @@ if ($Packed -and ([Environment]::OSVersion.Platform -ne 'Win32NT' -or $PSVersion
 }
 $shell = (Get-Process -Id $PID).Path
 Write-Host "Testing $shell ($($PSVersionTable.PSVersion))"
-$arguments = @('-B', '-E', '-s', (Join-Path $PSScriptRoot 'windows_smoke.py'), $shell)
+$arguments = @('-u', '-B', '-E', '-s', (Join-Path $PSScriptRoot 'windows_smoke.py'), $shell)
 if ($Packed) { $arguments += '--packed' }
 & uv run --no-project --python 3.12 --with pyyaml==6.0.3 python @arguments
 if ($LASTEXITCODE -ne 0) { throw "Windows setup checks failed ($LASTEXITCODE)" }

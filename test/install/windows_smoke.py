@@ -1,5 +1,6 @@
 """Exercise the selected PowerShell and packed launchers against loopback and disposable profiles."""
 
+import faulthandler
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +19,28 @@ from windows_configs import FIXTURES, KEY, MODEL, TARGETS, check_configs, seed_c
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = [sys.argv[1], '-NoLogo', '-NoProfile', '-NonInteractive', '-File']
 SOURCE = [*SHELL, ROOT / 'install.ps1']
+START = time.monotonic()
+
+
+def progress(message):
+    print(f'[{time.monotonic() - START:6.1f}s] {message}', flush=True)
+    # Reveal the driver stack if process creation or teardown stalls outside the command deadline.
+    faulthandler.dump_traceback_later(45)
+
+
+def stop_command(process):
+    # Keep the Popen handle open. Target only this live launcher and its descendants, never an image name.
+    if os.name == 'nt' and process.poll() is None:
+        taskkill = Path(os.environ['SystemRoot']) / 'System32/taskkill.exe'
+        try:
+            subprocess.run([taskkill, '/PID', str(process.pid), '/T', '/F'], timeout=5,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    elif os.name != 'nt':
+        process.kill()
+    process.wait(timeout=5)
 
 
 class FixtureApi(BaseHTTPRequestHandler):
@@ -27,6 +51,9 @@ class FixtureApi(BaseHTTPRequestHandler):
 
     def reply(self, status, content):
         self.calls.append((self.path, status))
+        route = self.path if self.path in ('/v1/models', '/v1/chat/completions', '/v1/cli/login',
+                                           '/v1/cli/token', '/v1/keys/self') else 'unknown'
+        print(f'  fixture {self.command} {route}: {status}', flush=True)
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(content)))
@@ -98,13 +125,28 @@ class Profile:
                         PSModuleAnalysisCachePath=str(root / 'tmp/modules'), npm_config_cache=str(root / 'npm-cache'))
 
     def run(self, *args, command=SOURCE, expected=0, key=KEY):
-        process = subprocess.run([*command, *args], env={**self.env, 'TENSORFACTORY_API_KEY': key},
-                                 cwd=self.home, stdin=subprocess.DEVNULL, capture_output=True, timeout=35)
-        output = (process.stdout + process.stderr).decode('utf-8', errors='replace')
-        if KEY in output:
+        # Only command names and fixed test verbs reach the log, never the environment or argument list.
+        verb = args[0] if args else 'menu'
+        label = f'{Path(command[0]).name} {verb}'
+        progress(f'start {label}')
+        started = time.monotonic()
+        # Descendants of a Windows launcher can keep inherited pipes open past the timeout.
+        with tempfile.TemporaryFile() as capture:
+            process = subprocess.Popen([*command, *args], env={**self.env, 'TENSORFACTORY_API_KEY': key},
+                                       cwd=self.home, stdin=subprocess.DEVNULL, stdout=capture, stderr=subprocess.STDOUT)
+            try:
+                process.wait(timeout=35)
+            except subprocess.TimeoutExpired:
+                progress(f'timeout {label} after 35s')
+                stop_command(process)
+                raise AssertionError(f'{label} exceeded 35s') from None
+            capture.seek(0)
+            output = capture.read().decode('utf-8', errors='replace')
+        progress(f'end {label}: exit {process.returncode} in {time.monotonic() - started:.1f}s')
+        if KEY in output or (key and key in output):
             raise AssertionError('A command printed the dummy key')
         if process.returncode != expected:
-            raise AssertionError(f'{args}: expected {expected}, got {process.returncode}: {ascii(output)}')
+            raise AssertionError(f'{label}: expected {expected}, got {process.returncode}: {ascii(output)}')
         return output
 
     def expect_refusal(self, *args, expected=1, key=KEY, command=SOURCE):
@@ -263,6 +305,8 @@ def check_packed(profile, root):
         print(f'Packed {suffix} aliases: version, help, sandbox, setup, status and remove passed')
 
 
+packed = '--packed' in sys.argv
+progress(f'Python {sys.version.split()[0]}, {"packed" if packed else "source"} suite: starting loopback')
 with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPServer(('127.0.0.1', 0), FixtureApi) as server:
     server.complete = False
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -270,12 +314,17 @@ with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPSer
     try:
         root = Path(work).resolve()
         url = f'http://127.0.0.1:{server.server_port}/v1'
-        isolated = Profile(root / 'source', url)
-        check_setup(isolated)
-        check_later_edits(isolated)
-        check_login(isolated)
-        if '--packed' in sys.argv:
+        progress('Loopback ready')
+        if packed:
             check_packed(Profile(root / 'packed', url), root)
+        else:
+            isolated = Profile(root / 'source', url)
+            check_setup(isolated)
+            check_later_edits(isolated)
+            check_login(isolated)
     finally:
+        progress('Stopping loopback')
         server.shutdown()
         thread.join()
+faulthandler.cancel_dump_traceback_later()
+print('Smoke suite complete')
