@@ -1,9 +1,13 @@
 """Exercise the selected PowerShell and packed launchers against loopback and disposable profiles."""
 
+import contextlib
+import ctypes
 import faulthandler
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -14,7 +18,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from windows_configs import FIXTURES, KEY, MODEL, TARGETS, check_configs, seed_configs
+from windows_configs import FIXTURES, KEY, MODEL, TARGETS, check_configs, read_json, seed_configs
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = [sys.argv[1], '-NoLogo', '-NoProfile', '-NonInteractive', '-File']
@@ -101,6 +105,85 @@ def snapshot(home):
     return {file.relative_to(home): file.read_bytes() for file in home.rglob('*') if file.is_file()}
 
 
+def file_security(file):
+    """Owner and mode bits on POSIX. On Windows: owner SID, DACL protection and the ACEs in order.
+
+    Only the DACL auto-inherited flag (AI) is ignored: Windows sets it on any rewrite without
+    changing who can open the file.
+    """
+    if os.name != 'nt':
+        info = file.stat()
+        return info.st_uid, stat.S_IMODE(info.st_mode)
+    advapi = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    out = ctypes.POINTER(ctypes.c_void_p)
+    # GetNamedSecurityInfoW(name, type, info, ppsidOwner, ppsidGroup, ppDacl, ppSacl, ppSecurityDescriptor)
+    advapi.GetNamedSecurityInfoW.argtypes = [ctypes.c_wchar_p, ctypes.c_int, ctypes.c_uint32, out, out, out, out, out]
+    advapi.GetNamedSecurityInfoW.restype = ctypes.c_uint32
+    advapi.IsValidSecurityDescriptor.argtypes = [ctypes.c_void_p]
+    advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, out, ctypes.c_void_p]
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    owner, dacl, descriptor, text = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    sections = 0x1 | 0x4  # OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+    # SE_FILE_OBJECT. Owner and DACL point into the descriptor; only the descriptor is freed.
+    error = advapi.GetNamedSecurityInfoW(str(file), 1, sections, ctypes.byref(owner), None,
+                                         ctypes.byref(dacl), None, ctypes.byref(descriptor))
+    if error:
+        raise ctypes.WinError(error)
+    try:
+        assert descriptor.value and advapi.IsValidSecurityDescriptor(descriptor), f'Invalid security descriptor: {file.name}'
+        # A NULL DACL grants everyone full access; never treat it as a comparable ACL.
+        assert owner.value and dacl.value, f'Missing owner or NULL DACL: {file.name}'
+        if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, sections, ctypes.byref(text), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        sddl = ctypes.wstring_at(text.value)
+    finally:
+        if text.value:
+            kernel.LocalFree(text)
+        kernel.LocalFree(descriptor)
+    parsed = re.fullmatch(r'O:(S(?:-\d+)+|[A-Z]{2})D:((?:P|AI|AR|NO_ACCESS_CONTROL)*)((?:\([^()]+\))+)', sddl)
+    # Never print the SDDL: it names the account's SID.
+    assert parsed, f'Unexpected owner or DACL form (empty or unparsed): {file.name}'
+    sid, flags, aces = parsed.groups()
+    return sid, 'P' in flags, tuple(re.findall(r'\([^()]+\)', aces))
+
+
+def assert_security(expected, reason):
+    # Names only: the values carry SIDs or modes of the test account.
+    changed = sorted(file.name for file, value in expected.items() if file_security(file) != value)
+    assert not changed, f'{reason}: {", ".join(changed)}'
+
+
+@contextlib.contextmanager
+def commit_blocked(file):
+    """Let the installer read this existing file, but make any write, replace or delete of it fail."""
+    if os.name == 'nt':
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                                       ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        kernel.CreateFileW.restype = ctypes.c_void_p
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        # GENERIC_READ, FILE_SHARE_READ only (no write or delete sharing), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
+        handle = kernel.CreateFileW(str(file), 0x80000000, 1, None, 3, 0x80, None)
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            kernel.CloseHandle(handle)
+        return
+    parent = file.parent
+    mode = stat.S_IMODE(parent.stat().st_mode)
+    parent.chmod(0o555)
+    try:
+        assert not os.access(parent, os.W_OK), 'Run the POSIX suite as a regular user: root ignores directory modes'
+        yield
+    finally:
+        parent.chmod(mode)
+
+
 def windows_environment():
     # Machine settings only: no user environment, credentials, profile paths or third-party module search paths.
     names = ('SystemRoot', 'SystemDrive', 'WINDIR', 'ComSpec', 'PATHEXT', 'COMPUTERNAME',
@@ -183,8 +266,9 @@ class Profile:
 
     def expect_refusal(self, *args, expected=1, key=KEY, command=SOURCE):
         before = snapshot(self.home)
-        self.run(*args, expected=expected, key=key, command=command)
+        output = self.run(*args, expected=expected, key=key, command=command)
         self.assert_unchanged(before, 'Changed files on refusal')
+        return output
 
     def terminal(self, answers, *args):
         tty = self.home.parent / 'terminal input'
@@ -208,26 +292,52 @@ class Profile:
 
 
 def check_setup(profile):
-    assert 'status' in profile.run('--help')
+    # Running the source script directly, hints name it. A wrapper's TF_CMD still wins.
+    help_text = profile.run('--help')
+    assert 'status' in help_text and '.\\install.ps1 setup' in help_text and '  tf ' not in help_text, help_text
     profile.expect_refusal('bad tool', expected=2)
     profile.expect_refusal('opencode', '--model', expected=2)
-    profile.expect_refusal('opencode', '--yes', key='')
-    profile.expect_refusal('opencode', '--yes', key='tf_invalid_test_key')
+    profile.env['TF_CMD'] = 'tensorfactory'
+    try:
+        no_key = profile.expect_refusal('opencode', '--yes', key='')
+    finally:
+        del profile.env['TF_CMD']
+    assert 'tensorfactory login' in no_key, ascii(no_key)
+    refused = profile.expect_refusal('opencode', '--yes', key='tf_invalid_test_key')
+    assert '.\\install.ps1 login' in refused and 'tf login' not in refused, ascii(refused)
     profile.expect_refusal('opencode', '--model', MODEL, '--yes', key='tf_invalid_test_key')
     assert ('/v1/models', 401) in FixtureApi.calls
     assert MODEL in profile.run('models', key='')
     menu = profile.terminal('2\nqwen\n')
     assert 'Set up TensorFactory' in menu and MODEL in menu
     seed_configs(profile)
+    credentials = [profile.home / TARGETS['cline'], profile.home / '.cline/data/secrets.json',
+                   profile.home / 'Local/hermes/.env']
+    if os.name != 'nt':
+        for file in credentials:
+            file.chmod(0o640)  # Not the umask default and not owner-only.
+    # On Windows the fixtures keep their inherited, unprotected DACL.
+    permissions = {file: file_security(file) for file in credentials}
+    for value in permissions.values():
+        # Restoring an owner-only descriptor would prove nothing: start from a broader one.
+        assert (value[1] != 0o600) if os.name != 'nt' else not value[1], 'Fixture permissions are already private'
+    check_rollback(profile, permissions)
     # A bad second tool must not leave behind the first tool's settings or a new key.
     qwen = profile.home / TARGETS['qwen']
     original_qwen = qwen.read_bytes()
     qwen.write_bytes(b'{"modelProviders":')
     profile.expect_refusal('opencode', 'qwen', '--yes')
     qwen.write_bytes(original_qwen)
+    # An empty root flow map has no block context to append to: refuse before any write.
+    omp = profile.home / TARGETS['omp']
+    original_omp = omp.read_bytes()
+    omp.write_bytes(b'# managed elsewhere\r\n\r\n  {}\r\n')
+    profile.expect_refusal('opencode', 'omp', '--yes')
+    omp.write_bytes(original_omp)
     original = snapshot(profile.home)
     args = (*TARGETS, '--yes', '--model', MODEL)
-    profile.run(*args)
+    output = profile.run(*args)
+    assert 'Undo: .\\install.ps1 opencode --uninstall' in output and 'Undo: tf ' not in output, ascii(output)
     check_configs(profile)
     profile.check_privacy()
     installed = snapshot(profile.home)
@@ -244,9 +354,27 @@ def check_setup(profile):
     profile.run('remove', '--yes', key='')
     assert not profile.state.exists(), 'Saved credentials or state survived remove'
     profile.assert_unchanged(original, 'Original files were not restored byte-for-byte')
+    # Hermes was repaired by doctor in between: its record must still carry the first original permissions.
+    assert_security(permissions, 'Undo did not restore credential file permissions')
     assert not any(path.endswith('keys/self') for path, _ in FixtureApi.calls), 'Revoked a user-provided key'
-    permissions = 'Windows ACLs' if os.name == 'nt' else 'POSIX modes'
-    print(f'All 15 tools: config, {permissions}, repeat setup, offline status, recovery and byte-exact undo passed')
+    kind = 'Windows ACLs' if os.name == 'nt' else 'POSIX modes'
+    print(f'All 15 tools: config, {kind}, repeat setup, offline status, recovery and byte-exact undo passed')
+
+
+def check_rollback(profile, permissions):
+    # A user's own saved key (same value) and credential configs keep their modes or DACLs
+    # when a later write fails mid-commit: rollback restores bytes and permissions.
+    key = profile.state / 'api_key'
+    key.parent.mkdir(parents=True)
+    key.write_text(KEY, encoding='utf-8')
+    if os.name != 'nt':
+        key.chmod(0o640)
+    expected = {**permissions, key: file_security(key)}
+    # Commit order follows the tools named: Cline and Hermes are written before OpenCode fails.
+    with commit_blocked(profile.home / TARGETS['opencode']):
+        profile.expect_refusal('cline', 'hermes', 'opencode', '--yes', '--model', MODEL)
+    assert_security(expected, 'Rollback did not restore permissions')
+    shutil.rmtree(profile.state)
 
 
 def check_recovery(profile):
@@ -262,7 +390,11 @@ def check_recovery(profile):
     config.write_bytes(original.replace(b'responses', b'changed'))
     profile.expect_refusal('remove', '--yes')
     config.write_bytes(original)
-    (profile.xdg / 'opencode/opencode.json').unlink()
+    # One file of each pair is gone; its sibling still holds the key or default. One doctor run
+    # must restore every value (checked below) and keep the first originals for byte-exact undo.
+    for relative in (TARGETS['opencode'], TARGETS['hermes'], TARGETS['omp'],
+                     'Roaming/Block/goose/config/custom_providers/tensorfactory.json'):
+        (profile.home / relative).unlink()
     profile.run('doctor', '--yes', key='')
     assert ('/v1/chat/completions', 200) in FixtureApi.calls
     check_configs(profile)
@@ -274,14 +406,40 @@ def check_later_edits(profile):
     config.write_bytes(b'{"model":"one","model":"two"}')
     profile.expect_refusal('opencode', '--yes')
     config.write_bytes(original)
-    profile.run('opencode', '--yes')
+    profile.run('opencode', 'cline', '--yes')
     current = json.loads(config.read_bytes())
     current.update(theme='nord', model='ollama/local')
     config.write_text(json.dumps(current), encoding='utf-8')
-    profile.run('opencode', '--uninstall', '--yes')
+    providers = profile.home / TARGETS['cline']
+    installed = providers.read_bytes()
+    # The user pointed our inline key at another endpoint. Neither snapshot explains it:
+    # refuse before any write and keep the record, instead of dropping or stranding the key.
+    cline = json.loads(installed)
+    cline['providers']['openai-compatible']['settings']['baseUrl'] = 'http://127.0.0.1:9/v1'
+    providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+    profile.expect_refusal('cline', '--uninstall', '--yes')
+    assert (profile.state / 'installs/cline/manifest.json').is_file()
+    providers.write_bytes(installed)
+    # Cline rewrites its file and stamps updatedAt on use. That metadata-only change must not
+    # leave our endpoint and inline key behind; the user's stamp and other providers stay.
+    cline = json.loads(installed)
+    stamp = '2027-01-02T03:04:05.000Z'
+    cline['providers']['openai-compatible']['updatedAt'] = stamp
+    local = {'settings': {'provider': 'ollama', 'model': 'llama3'}, 'updatedAt': stamp}
+    cline['providers']['ollama'] = local
+    providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+    profile.run('opencode', 'cline', '--uninstall', '--yes')
     edited = json.loads(config.read_bytes())
     assert edited['theme'] == 'nord' and edited['model'] == 'ollama/local'
     assert edited['provider'] == json.loads(original)['provider']
+    raw = providers.read_bytes()
+    assert KEY.encode() not in raw and profile.base.encode() not in raw, 'Cline undo kept the endpoint or key'
+    cline = json.loads(raw)
+    assert cline['providers']['openai-compatible']['updatedAt'] == stamp and cline['providers']['ollama'] == local
+    assert cline['providers']['anthropic']['settings']['apiKey'] == 'user-own-key'
+    assert cline['lastUsedProvider'] == 'anthropic'
+    assert read_json(profile.home / '.cline/data/secrets.json') == {'apiKey': 'user-own-key'}
+    assert not (profile.state / 'installs/cline').exists(), 'Cline undo kept its setup record'
 
 
 def check_login(profile):

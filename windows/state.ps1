@@ -39,12 +39,48 @@ function Get-Text([byte[]]$Bytes) {
     return $utf8.GetString($Bytes).TrimStart([char]0xfeff)
 }
 
+# During repair the staged removal is the input to setup. Probing an
+# alternative name or an untouched default must not register a write.
+function Test-StagedFile([string]$Path) {
+    $path = [IO.Path]::GetFullPath($Path)
+    if ($edits.Contains($path)) { return $null -ne $edits[$path].After }
+    return [IO.File]::Exists($path)
+}
+
+function Get-StagedText([string]$Path) {
+    $path = [IO.Path]::GetFullPath($Path)
+    if ($edits.Contains($path)) { return Get-Text $edits[$path].After }
+    return Get-Text (Get-FileBytes $path)
+}
+
+# SDDL includes the owner, protection flag and inherited ACEs. Do not
+# serialize an ACL object or try to rebuild it from the visible allow rules.
+$accessSections = [Security.AccessControl.AccessControlSections]'Owner,Access'
+function Get-FileAccess([string]$Path) {
+    if (!$onWindows) { return [int][IO.File]::GetUnixFileMode($Path) }
+    return (Get-Acl -LiteralPath $Path -ErrorAction Stop).GetSecurityDescriptorSddlForm($accessSections)
+}
+
+function Restore-FileAccess([string]$Path, $Access) {
+    if (!$onWindows) {
+        [IO.File]::SetUnixFileMode($Path, [IO.UnixFileMode]$Access)
+        return
+    }
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm($Access, $accessSections)
+    Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+}
+
 # Keep the original snapshot through successive edits (notably doctor repair).
 function Get-Edit([string]$Path) {
     $Path = [IO.Path]::GetFullPath($Path)
     if (!$edits.Contains($Path)) {
         $original = Get-FileBytes $Path
-        $edits[$Path] = @{ Path = $Path; Before = $original; After = $original; Private = $true }
+        $access = if ($null -ne $original) { Get-FileAccess $Path }
+        $edits[$Path] = @{
+            Path = $Path; Before = $original; After = $original; Private = $true
+            BeforeAccess = $access; AfterAccess = $access; Harden = $false
+        }
     }
     return $edits[$Path]
 }
@@ -67,9 +103,9 @@ function Protect-File([string]$Path) {
     Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
 }
 
-# A sibling temp file is private *before* its first byte is written. ReplaceFile
-# preserves the destination DACL. Only tighten it on credential-bearing files.
-function Write-PrivateFile([string]$Path, [byte[]]$Bytes, [bool]$Private) {
+# A sibling temp file is private before its first byte is written. Never
+# relax its permissions while it contains unpublished or rollback bytes.
+function Write-PrivateFile([string]$Path, [byte[]]$Bytes) {
     Assert-PlainPath $Path
     if ($null -eq $Bytes) { [IO.File]::Delete($Path); return }
     $parent = [IO.Path]::GetDirectoryName($Path)
@@ -85,8 +121,6 @@ function Write-PrivateFile([string]$Path, [byte[]]$Bytes, [bool]$Private) {
         try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) }
         finally { $stream.Dispose() }
         if ([IO.File]::Exists($Path)) {
-            if ($Private) { Protect-File $Path }
-            elseif (!$onWindows) { [IO.File]::SetUnixFileMode($temp, [IO.File]::GetUnixFileMode($Path)) }
             [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
         } else { [IO.File]::Move($temp, $Path) }
     } finally { [IO.File]::Delete($temp) }
@@ -97,17 +131,49 @@ function Complete-Edits {
     try {
         foreach ($edit in $edits.Values) {
             $before = Get-Digest $edit.Before
-            if ($before -eq (Get-Digest $edit.After)) { continue }
-            if ((Get-Digest (Get-FileBytes $edit.Path)) -ne $before) { Fail "Settings changed during setup: $($edit.Path). Try again." }
-            Write-PrivateFile $edit.Path $edit.After $edit.Private
+            $replace = $before -ne (Get-Digest $edit.After)
+            $restoreAccess = !$edit.Private -and $null -ne $edit.AfterAccess -and $null -ne $edit.After
+            if (!$replace -and !$edit.Harden -and !($restoreAccess -and $edit.BeforeAccess -cne $edit.AfterAccess)) { continue }
+            if ((Get-Digest (Get-FileBytes $edit.Path)) -ne $before -or
+                ($null -ne $edit.Before -and (Get-FileAccess $edit.Path) -cne $edit.BeforeAccess)) {
+                Fail "Settings changed during setup: $($edit.Path). Try again."
+            }
+            # Windows ReplaceFile keeps the old destination DACL. Register
+            # this edit *before* changing it, even if replacement later fails.
             $done.Push($edit)
+            if (($edit.Private -or $edit.HadCredential) -and $null -ne $edit.Before -and
+                $null -ne $edit.After -and ($onWindows -or !$replace)) {
+                $edit.AccessTouched = $true
+                Protect-File $edit.Path
+            }
+            if ($replace) {
+                Write-PrivateFile $edit.Path $edit.After
+                $edit.Replaced = $true
+            }
+            if ($restoreAccess) {
+                $edit.AccessTouched = $true
+                Restore-FileAccess $edit.Path $edit.AfterAccess
+            }
         }
     } catch {
         $failed = $_
         $rollbackFailed = $false
         foreach ($edit in $done) {
-            try { Write-PrivateFile $edit.Path $edit.Before $edit.Private }
-            catch { $rollbackFailed = $true; [Console]::Error.WriteLine("Could not restore $($edit.Path). Keep the backups.") }
+            try {
+                if ($edit.Replaced) {
+                    # Undo may already have restored a broader original ACL.
+                    # Re-protect the destination before putting a key back.
+                    if ($onWindows -and $null -ne $edit.Before -and [IO.File]::Exists($edit.Path)) {
+                        Protect-File $edit.Path
+                    }
+                    Write-PrivateFile $edit.Path $edit.Before
+                }
+                # Restore the old descriptor only after its own bytes are
+                # back. A failed rollback must leave the file private.
+                if (($edit.Replaced -or $edit.AccessTouched) -and $null -ne $edit.BeforeAccess) {
+                    Restore-FileAccess $edit.Path $edit.BeforeAccess
+                }
+            } catch { $rollbackFailed = $true; [Console]::Error.WriteLine("Could not restore $($edit.Path). Keep the backups.") }
         }
         if ($rollbackFailed) { Fail 'Rollback could not finish. Check the files above before retrying.' }
         throw $failed
@@ -149,9 +215,13 @@ function New-ToolFile([string]$Path, [string]$Kind) {
     $edit = Get-Edit $Path
     $bytes = $edit.After
     $edit.Private = ($Tool -in 'cline','hermes','aider') -and ([IO.Path]::GetFileName($Path) -in 'providers.json','secrets.json','.env','aider.env')
+    $edit.Harden = $edit.Private
     $file = [ordered]@{ path = $edit.Path; kind = $Kind; private = $edit.Private; before = Get-Digest $bytes; after = ''; parts = @() }
     $record.files += $file
     if ($null -ne $bytes) {
+        # On doctor repair this is the staged original descriptor, not the
+        # hardened descriptor currently on disk.
+        $file.access = $edit.AfterAccess
         $backup = Join-Path $stateDir "backup/$($record.files.Count)"
         (Get-Edit $backup).After = $bytes
     }
@@ -206,6 +276,7 @@ function Remove-Blocks($File, [string]$Text) {
 function Install-Tool([string]$Tool, $Model, [string]$Key) {
     $stateDir = Join-Path $installDir $Tool
     $record = [ordered]@{ version = 1; tool = $Tool; model = $Model.id; date = [DateTime]::UtcNow.ToString('yyyy-MM-dd'); files = @(); dirs = @() }
+    if ($reusedKey) { $record.keyAccess = $reusedKey }
     Set-ToolConfig $Tool $Model $Key
     if (!$record.files) { Fail "No settings written for $Tool." }
     $manifest = ConvertTo-JsonText $record
@@ -229,7 +300,9 @@ function Remove-Tool([string]$Tool) {
             $backup.After = $null
         }
         $edit = Get-Edit $file.path
-        $edit.Private = $file.private
+        $edit.HadCredential = $file.private
+        $edit.Private = $file.private -and $null -eq $file.access
+        if ($null -ne $file.access) { $edit.AfterAccess = $file.access }
         $current = Get-Digest $edit.After
         if ($current -eq 'absent' -or $current -eq $file.after -or $current -eq $file.before) {
             $edit.After = $old
@@ -244,7 +317,10 @@ function Remove-Tool([string]$Tool) {
         switch ($file.kind) {
             'json' { $text = Undo-Json $file $text (Get-Text $old) }
             'block' { $text = Remove-Blocks $file $text }
-            'own' { Say "Kept $($file.path) because you edited it after setup." }
+            'own' {
+                if ($file.private) { Fail "The key file at $($file.path) was edited. Restore it before retrying." }
+                Say "Kept $($file.path) because you edited it after setup."
+            }
             default { Fail "Invalid setup record for $Tool." }
         }
         $edit.After = $utf8.GetBytes($text)

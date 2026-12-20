@@ -105,12 +105,13 @@ function Open-Json([string]$Path) {
     return $doc
 }
 
-function Set-JsonField($Doc, [string[]]$Path, $Value, [string]$Selector = '', [switch]$First) {
+function Set-JsonField($Doc, [string[]]$Path, $Value, [string]$Selector = '', [switch]$First, [switch]$Guard) {
     $text = $Doc.text
     $node = $Doc.root
     $json = ConvertTo-JsonText $Value
     $part = @{ path = $Path; hash = Get-JsonHash $json; selector = $Selector }
     if ($Selector) { $part.id = $Value[$Selector] }
+    if ($Guard) { $part.guard = $true }
     for ($i = 0; $i -lt $Path.Count; $i++) {
         if ($node.kind -ne '{') { Fail "Expected an object at $($Path[$i-1]) in $($Doc.file.path)." }
         $child = Get-JsonChild $node $Path[$i]
@@ -184,7 +185,16 @@ function Undo-Json($File, [string]$Text, [string]$Old) {
             $now = Find-ArrayItem $now $Text $part.selector $part.id
             $then = Find-ArrayItem $then $Old $part.selector $part.id
         }
-        if (!$now -or (Get-JsonHash $Text $now) -ne $part.hash) { continue }
+        if (!$now -or (Get-JsonHash $Text $now) -ne $part.hash) {
+            # Don't discard recovery state if Cline's current credentials or
+            # endpoint can't be attributed to either snapshot. This includes
+            # earlier records that claimed the entire provider as one field.
+            if ($part.guard -or ($record.tool -eq 'cline' -and $path[-1] -in 'openai-compatible','openAiApiKey','openAiBaseUrl')) {
+                if ($now -and $then -and (Get-JsonHash $Text $now) -eq (Get-JsonHash $Old $then)) { continue }
+                Fail "Cline's credentials or endpoint changed in $($File.path). Restore the original or setup values before retrying."
+            }
+            continue
+        }
         if ($then) {
             $Text = $Text.Remove($now.start, $now.end-$now.start).Insert($now.start, (Get-JsonSlice $Old $then))
         } else {

@@ -82,13 +82,21 @@ function Test-Tool([string]$Tool) {
 }
 
 function Select-File([string]$Stem, [string]$Preferred, [string]$Alternate) {
-    if ([IO.File]::Exists("$Stem.$Alternate") -and ![IO.File]::Exists("$Stem.$Preferred")) { return "$Stem.$Alternate" }
+    if ((Test-StagedFile "$Stem.$Alternate") -and !(Test-StagedFile "$Stem.$Preferred")) { return "$Stem.$Alternate" }
     return "$Stem.$Preferred"
 }
 
 function Open-Yaml([string]$Path) {
     $doc = New-ToolFile $Path 'block'
-    if ($doc.text -match '(?m)^(?:---|\.\.\.|["''&*!?<]|[^#\s:][^:]*:[ \t]*[&*!])') { Fail "Unsupported YAML in $Path. Add TensorFactory manually." }
+    # We splice into a block mapping, never after a flow map, list or scalar.
+    $mapping = $false
+    foreach ($line in ($doc.text -split '\r?\n')) {
+        if ($line -match '^\s*(?:#.*)?$' -or ($mapping -and $line.StartsWith(' '))) { continue }
+        if ($line -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*:(?:[ \t]|$)' -or $line -match '^[^:]+:[ \t]*[&*!]') {
+            Fail "Unsupported YAML in $Path. Add TensorFactory manually."
+        }
+        $mapping = $true
+    }
     return $doc
 }
 
@@ -131,22 +139,28 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
             $doc = Open-Json (Join-Path $dir 'settings/providers.json')
             if (!(Get-JsonChild $doc.root 'version')) { Set-JsonField $doc 'version' 1 }
             if (!(Get-JsonChild $doc.root 'modes')) { Set-JsonField $doc 'modes' @{} }
-            Set-JsonField $doc @('providers','openai-compatible') @{
-                settings = @{ provider = 'openai-compatible'; apiKey = $Key; model = $id; baseUrl = $baseUrl }
-                updatedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); tokenSource = 'manual'
-            }
+            # Cline updates its own timestamp and adds settings independently.
+            # A change to either must not strand our credentials during undo.
+            $provider = @('providers','openai-compatible')
+            $settings = $provider + 'settings'
+            Set-JsonField $doc ($settings + 'provider') 'openai-compatible'
+            Set-JsonField $doc ($settings + 'apiKey') $Key -Guard
+            Set-JsonField $doc ($settings + 'model') $id
+            Set-JsonField $doc ($settings + 'baseUrl') $baseUrl -Guard
+            Set-JsonField $doc ($provider + 'updatedAt') ([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))
+            Set-JsonField $doc ($provider + 'tokenSource') 'manual'
             Set-JsonField $doc 'lastUsedProvider' 'openai-compatible'
             $legacy = Join-Path $dir 'globalState.json'
-            if ([IO.File]::Exists($legacy)) {
+            if (Test-StagedFile $legacy) {
                 $doc = Open-Json $legacy
                 foreach ($mode in 'act','plan') {
                     Set-JsonField $doc "${mode}ModeApiProvider" 'openai'
                     Set-JsonField $doc "${mode}ModeOpenAiModelId" $id
                 }
-                Set-JsonField $doc 'openAiBaseUrl' $baseUrl
+                Set-JsonField $doc 'openAiBaseUrl' $baseUrl -Guard
             }
             $secrets = Join-Path $dir 'secrets.json'
-            if ([IO.File]::Exists($secrets)) { Set-JsonField (Open-Json $secrets) 'openAiApiKey' $Key }
+            if (Test-StagedFile $secrets) { Set-JsonField (Open-Json $secrets) 'openAiApiKey' $Key -Guard }
         }
         'zed' {
             $doc = Open-Json (Join-Path $dir 'settings.json')
@@ -162,7 +176,7 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
                 base_url = "$baseUrl/chat/completions"; models = @(@{ name = $id; context_limit = $ctx }); supports_streaming = $true; requires_auth = $true }
             Set-OwnedFile (Join-Path $dir 'custom_providers/tensorfactory.json') (ConvertTo-JsonText $provider)
             $path = Join-Path $dir 'config.yaml'
-            if ((Get-Text (Get-FileBytes $path)) -notmatch '(?m)^(active_provider|GOOSE_PROVIDER|GOOSE_MODEL):') {
+            if ((Get-StagedText $path) -notmatch '(?m)^(active_provider|GOOSE_PROVIDER|GOOSE_MODEL):') {
                 Add-Block (Open-Yaml $path) "GOOSE_PROVIDER: tensorfactory`nGOOSE_MODEL: `"$id`""
             } else { Say 'Keeping your Goose default. Choose TensorFactory with goose configure.' }
         }
@@ -207,7 +221,7 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
         }
         'crush' {
             $rc = Join-Path $dir 'crushrc'; $json = Join-Path $dir 'crush.json'
-            if ([IO.File]::Exists($json) -and ![IO.File]::Exists($rc)) {
+            if ((Test-StagedFile $json) -and !(Test-StagedFile $rc)) {
                 $doc = Open-Json $json
                 Set-JsonField $doc @('providers','tensorfactory') @{
                     name = 'TensorFactory'; type = 'openai-compat'; base_url = $baseUrl; api_key = '$TENSORFACTORY_API_KEY'
@@ -240,7 +254,7 @@ model small $route
           maxTokensField: max_tokens
 "@
             $path = Select-File (Join-Path $dir 'config') 'yml' 'yaml'
-            $before = Get-Text (Get-FileBytes $path)
+            $before = Get-StagedText $path
             if ($before -match '(?m)^modelRoles:[ \t]*[^\s#]|^\s+default:') { Say "Keeping the current OMP default. Start with: omp --model $route" }
             else { Add-YamlChild (Open-Yaml $path) 'modelRoles' 'default' "  default: $route" }
         }
@@ -250,7 +264,7 @@ model small $route
             if ($doc.text -match '(?m)^model:') { Fail 'Hermes already has a model. Choose TensorFactory with hermes model.' }
             Add-Block $doc "model:`n  default: `"$id`"`n  provider: custom`n  base_url: $baseUrl`n  key_env: $keyVar`n  context_length: $ctx"
             $dotEnv = Join-Path $dir '.env'
-            if ((Get-Text (Get-FileBytes $dotEnv)) -match '(?m)^\s*(export\s+)?TENSORFACTORY_API_KEY\s*=') { Say 'Keeping the TensorFactory key already in the Hermes .env file.' }
+            if ((Get-StagedText $dotEnv) -match '(?m)^\s*(export\s+)?TENSORFACTORY_API_KEY\s*=') { Say 'Keeping the TensorFactory key already in the Hermes .env file.' }
             else { Add-Block (New-ToolFile $dotEnv 'block') "$keyVar=$Key" }
         }
         'openclaw' {

@@ -3,7 +3,7 @@
 $argv = @($args)
 $ErrorActionPreference = 'Stop'
 $cmd = $env:TF_CMD
-if (!$cmd) { $cmd = 'tf' }
+if (!$cmd) { $cmd = '.\install.ps1' }
 $yes = $false
 $tty = $null
 $newLogin = $null
@@ -111,7 +111,7 @@ function Save-Key([string]$Key) {
     Assert-Key $Key
     $file = Get-Edit $keyFile
     $same = $Key -ceq (Get-Text $file.Before).Trim()
-    if ($same -and !$newLogin) { Protect-File $keyFile; return }
+    if ($same -and !$newLogin) { $file.Harden = $true; return }
     if (!$file.Before -or $newLogin) { Set-Text $ownerFile '1' }
     if ([IO.File]::Exists($keyInfo)) { Say 'Your old sign-in key may still be active. Check https://tensorfactory.ai/settings/keys.' }
     Set-Text $keyFile $Key
@@ -131,6 +131,18 @@ function Get-InstallerKey {
     }
     Save-Key $key
     return $key
+}
+
+# A key supplied by the user can predate all our records. Only return its
+# original permissions when uninstalling the last tool with that exact key.
+function Get-ReusedKeyAccess {
+    $saved = Get-Edit $keyFile
+    if ($null -eq $saved.Before -or (Test-StagedFile $ownerFile)) { return }
+    $digest = Get-Digest $saved.Before
+    foreach ($installed in $records.Values) {
+        if ($installed.keyAccess.digest -ceq $digest) { return $installed.keyAccess }
+    }
+    if ($saved.Harden) { return @{ digest = $digest; access = $saved.BeforeAccess } }
 }
 
 function Finish-Changes {
@@ -157,11 +169,12 @@ function Show-Status {
 
 function Invoke-Doctor {
     Say 'Checking TensorFactory'
-    $key = (Get-Text (Get-FileBytes $keyFile)).Trim()
+    $saved = Get-Edit $keyFile
+    $key = (Get-Text $saved.Before).Trim()
     if (!$key) { Fail "No key saved. Fix: $cmd login" }
     Assert-Key $key
-    Protect-File $keyFile
-    Say 'Key file: readable only by you.'
+    $saved.Harden = $true
+    $reusedKey = Get-ReusedKeyAccess
     $list = @(Get-ModelList $key)
     Say "$baseUrl answers."
     $probe = $null; $problems = 0
@@ -189,9 +202,10 @@ function Invoke-Doctor {
         if (!$probe) { $probe = $id }
         Say "$($tools[$name]): $id"
     }
+    if ($problems) { Fail "$problems setup(s) need attention. To repair them, run: $cmd doctor --yes" }
     if ($probe) { Invoke-Check $probe $key }
     Finish-Changes
-    if ($problems) { Fail "$problems setup(s) need attention. To repair them, run: $cmd doctor --yes" }
+    Say 'Key file: readable only by you.'
     Say 'All good.'
 }
 
@@ -213,6 +227,7 @@ function Invoke-Setup([string[]]$Names, [string]$Id, [switch]$Guided) {
     }
     if (!$pending.Count) { Say 'Nothing to change.'; return }
     $key = Get-InstallerKey
+    $reusedKey = Get-ReusedKeyAccess
     if ($Id) {
         # Explicit model ids also work against private catalogs and offline.
         $model = @{ id = $Id; context = 32768 }
@@ -271,6 +286,13 @@ function Invoke-Uninstall([string[]]$Names, [switch]$All, [switch]$Pick) {
         $file.After = $null; $info.After = $null
         (Get-Edit $ownerFile).After = $null
         $cleanupDirs[$tfDir] = $true
+    } elseif ($selected.Count -eq $records.Count -and $hasKey) {
+        $reusedKey = Get-ReusedKeyAccess
+        if ($reusedKey) {
+            $file = Get-Edit $keyFile
+            $file.Private = $false
+            $file.AfterAccess = $reusedKey.access
+        }
     }
     Finish-Changes
     if ($revoke) { Invoke-Revoke $revoke }
