@@ -6,6 +6,13 @@ stores nothing, so a client must send the whole conversation each time.
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 codex`.
+Setup uses `%USERPROFILE%\.codex\config.toml` or `CODEX_HOME`. Set `TENSORFACTORY_API_KEY` before starting Codex.
+Use `web_search = "disabled"` above the first TOML table as described below.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- codex
 ```

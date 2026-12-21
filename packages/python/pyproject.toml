@@ -1,6 +1,6 @@
 [project]
 name = "tensorfactory"
-version = "0.3.0"
+version = "0.4.0"
 description = "TensorFactory's API from Python (chat, images, speech, video, embeddings, sandboxes) and the tf command for your coding tools"
 readme = "README.md"
 license = "MIT"
@@ -41,5 +41,5 @@ build-backend = "hatchling.build"
 packages = ["src/tensorfactory"]
 
 [tool.hatch.build]
-# install.sh is copied in by scripts/build-packages.sh before building (git-ignored here)
-artifacts = ["src/tensorfactory/install.sh"]
+# Staged by scripts/build-packages.sh before building the sdist and wheel.
+artifacts = ["src/tensorfactory/install.sh", "src/tensorfactory/install.ps1", "src/tensorfactory/windows/*.ps1"]

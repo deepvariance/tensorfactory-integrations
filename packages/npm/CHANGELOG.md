@@ -2,6 +2,11 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.4.0 (2026-12-20)
+
+- Set up 15 coding tools on Windows with `npx.cmd tensorfactory` in PowerShell. A global install gives you both `tf.cmd` and `tensorfactory.cmd`.
+- Use `tf.cmd doctor` to check or repair your setup. `tf.cmd uninstall` restores your previous settings.
+
 ## 0.3.0 (2026-12-19)
 
 - `tf` on its own opens a menu: set up, service and model status, speed test, check and repair, take TensorFactory out

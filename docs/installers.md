@@ -1,5 +1,11 @@
 # Installing the tools themselves
 
+**Windows:** Install your coding tools separately using their vendors' Windows instructions. The PowerShell
+installer configures them, but does not run the commands below. Some tools have their own requirements: Qwen Code
+needs Node 22 or later, and the Hermes terminal tool needs Git Bash. See [Windows setup](install.md#windows).
+
+**macOS and Linux:**
+
 When you tick a tool that isn't on your computer, `install.sh` shows that tool's own install command and runs it only if
 you answer `y` at your terminal (answers from a file or a pipe count as no), and runs it without
 `TENSORFACTORY_API_KEY` in its environment. `--yes` never installs anything. Each command is copied from the tool's official docs, read 2026-12-08:

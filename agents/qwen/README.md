@@ -2,6 +2,13 @@
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 qwen`.
+The Qwen Code npm package needs Node 22 or later. Setup edits `%USERPROFILE%\.qwen\settings.json`
+(or the file in `QWEN_HOME`). Set `TENSORFACTORY_API_KEY` before starting Qwen Code.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- qwen
 ```

@@ -2,6 +2,13 @@
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 opencode`.
+Setup updates `%USERPROFILE%\.config\opencode\opencode.json` or the existing `.jsonc` file.
+The provider reads the saved key file. Set `OPENCODE_CONFIG_DIR` if you use a separate config directory.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- opencode
 ```

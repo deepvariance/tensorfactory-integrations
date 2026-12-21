@@ -4,6 +4,13 @@ Hermes calls TensorFactory's Chat Completions API as a custom endpoint.
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 hermes`.
+Setup uses `%LOCALAPPDATA%\hermes` by default. Select the right `HERMES_HOME` and keep its `.env` private.
+Choose a model with at least 64,000 tokens of context. Hermes needs Git Bash for its terminal tool.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- hermes
 ```

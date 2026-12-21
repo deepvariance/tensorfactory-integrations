@@ -8,7 +8,7 @@ Every guide gives the setup first and its test record at the bottom. Configs use
 A recorded run on 2026-12-07 used the config `install.sh` writes and had the tool make a file through its own file tool,
 on two models (`deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`). That shows the tool reaches TensorFactory and
 that one tool call works. It does not yet cover streaming, long contexts or multi-step tasks. **Untested** means no run
-is on record.
+is on record. These records do not establish that a client has run on Windows.
 
 **AntSeed only** means the guide reaches TensorFactory through [AntSeed](quickstart/antseed.md), a network you join by
 running its buyer on your machine, instead of with a TensorFactory API key. Those tools speak only Anthropic's API, and
@@ -16,7 +16,10 @@ TensorFactory did not serve that API when these guides were written.
 
 ## Coding agents
 
-Verified: each has a recorded run, and `install.sh` sets each one up.
+[Windows setup](docs/install.md#windows) uses PowerShell. On macOS and Linux, use `install.sh`. Both installers
+configure the 15 tools marked **one command**. Install the Windows apps themselves separately.
+
+Verified: each of these has a recorded run.
 
 | Tool | Setup |
 |---|---|
@@ -31,7 +34,7 @@ Verified: each has a recorded run, and `install.sh` sets each one up.
 | [Qwen Code](agents/qwen/) | one command |
 
 <details>
-<summary>Untested: 12 more coding agents (Codex CLI and Zed are set up by <code>install.sh</code>; the rest by hand)</summary>
+<summary>Untested: 12 more coding agents</summary>
 
 | Tool | Setup |
 |---|---|
@@ -41,11 +44,11 @@ Verified: each has a recorded run, and `install.sh` sets each one up.
 | [Copilot in VS Code (by hand)](agents/copilot-vscode/) | by hand |
 | [GitHub Copilot CLI](agents/copilot-cli/) | by hand |
 | [Cursor](agents/cursor/) | by hand |
-| [Factory Droid](agents/factory-droid/) | by hand |
-| [Hermes Agent](agents/hermes-agent/) | by hand |
+| [Factory Droid](agents/factory-droid/) | one command |
+| [Hermes Agent](agents/hermes-agent/) | one command |
 | [JetBrains AI Assistant](agents/jetbrains-ai-assistant/) | by hand |
-| [oh-my-pi (`omp`)](agents/oh-my-pi/) | by hand |
-| [OpenClaw](agents/openclaw/) | by hand |
+| [oh-my-pi (`omp`)](agents/oh-my-pi/) | one command |
+| [OpenClaw](agents/openclaw/) | one command |
 | [Zed](agents/zed/) | one command |
 
 </details>

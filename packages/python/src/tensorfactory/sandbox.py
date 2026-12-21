@@ -19,7 +19,6 @@ from typing import Any, Callable
 from .client import (DEFAULT_BASE_URL, ID_RE, KEY_RE, TensorFactory, TensorFactoryError, _tools_wait, saved_key,
                      shell_quote)
 
-KEYS_URL = "https://tensorfactory.ai/settings/keys"
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -41,18 +40,12 @@ def usage_error(message: str) -> Exit:
 
 
 def sign_in() -> str:
-    """How to sign in. Login runs the installer, which needs a POSIX shell, so on Windows the key goes in the variable."""
-    if os.name == "nt":
-        return f"Set TENSORFACTORY_API_KEY to a key from the API keys page: {KEYS_URL}"
+    """Name the login command that saves a key for future sandbox requests."""
     return f"Run: {me()} login"
 
 
 def help_text() -> str:
     n = me()
-    if os.name == "nt":
-        sign_in_line = f"Sign in: set TENSORFACTORY_API_KEY to a key from the API keys page ({KEYS_URL})"
-    else:
-        sign_in_line = f"Sign in with: {n} login (or set TENSORFACTORY_API_KEY)"
     return f"""Usage: {n} sandbox <command> [options]
 
 An isolated microVM with OpenCode inside. It can reach TensorFactory's API and the hosts you allow, nothing else.
@@ -73,7 +66,7 @@ Commands:
 
 Every command takes --json to print the API's answer unchanged.
 
-{sign_in_line}
+Sign in with: {n} login (or set TENSORFACTORY_API_KEY)
 API address: TENSORFACTORY_BASE_URL (default {DEFAULT_BASE_URL})
 """
 

@@ -5,6 +5,13 @@ has its own folder: [../pi](../pi/README.md).
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 omp`.
+Setup uses `%USERPROFILE%\.omp\agent` by default. Check the active profile and `PI_CODING_AGENT_DIR` first.
+Set `TENSORFACTORY_API_KEY` before starting `omp` or it can send the variable name instead of the key.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- omp
 ```

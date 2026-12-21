@@ -8,7 +8,9 @@ We fix security issues in the latest release and on `main`. Older releases do no
 
 This policy covers everything this repo ships:
 
-- `install.sh`, the setup script served at `tensorfactory.ai/install.sh` and attached to each release
+- `install.sh`, the macOS and Linux script served at `tensorfactory.ai/install.sh` and attached to installer releases
+- `install.ps1` and `windows/*.ps1`, the Windows installer and its helpers. Review these together. Report any
+  exposure of the saved key, tool credentials or private backups. Never attach those files to a report.
 - the npm package `tensorfactory`, which installs the commands `tensorfactory` and `tf`, including the sandbox commands
 - the PyPI package `tensorfactory` and its Python client
 - the VS Code setup (`npx @tensorfactory/vscode`) and the TensorFactory VS Code extension
@@ -26,7 +28,7 @@ Do not open a public issue, pull request or discussion about it.
 
 Please include:
 
-- what is affected (`install.sh`, the npm or PyPI package, the VS Code setup, a guide or a config file) and its
+- what is affected (`install.sh`, `install.ps1`, the npm or PyPI package, the VS Code setup, a guide or a config file) and its
   version or commit
 - steps to reproduce it, and what an attacker could do with it
 - your OS and shell, if it matters

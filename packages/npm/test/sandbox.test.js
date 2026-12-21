@@ -59,9 +59,6 @@ beforeEach(() => {
 });
 
 const emptyHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tf-sbx-'));
-// Loaded with node -r: the CLI then takes the Windows branches on any OS.
-const asWindows = path.join(emptyHome(), 'as-windows.js');
-fs.writeFileSync(asWindows, "Object.defineProperty(process, 'platform', { value: 'win32' });\n");
 
 // Record the real deadline. Only the no-answer case needs a signal that expires immediately.
 const recordTimeout = path.join(emptyHome(), 'record-timeout.js');
@@ -177,17 +174,8 @@ test('run quotes the prompt so the remote shell hands it to opencode literally',
 test('no key: says how to sign in, exits 1, calls nothing', async () => {
   const r = await cli(['sandbox', 'list'], { TENSORFACTORY_API_KEY: '' });
   assert.equal(r.status, 1);
-  if (process.platform !== 'win32') assert.equal(r.stderr, 'Not signed in. Run: tensorfactory login\n');
+  assert.equal(r.stderr, 'Not signed in. Run: tensorfactory login\n');
   assert.equal(seen.length, 0);
-});
-
-test('on Windows, where login cannot run, no key says to set the variable and where to get a key', async () => {
-  const r = await cli(['sandbox', 'list'], { TENSORFACTORY_API_KEY: '' }, ['-r', asWindows]);
-  assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'Not signed in. Set TENSORFACTORY_API_KEY to a key from the API keys page: https://tensorfactory.ai/settings/keys\n');
-  const h = await cli(['sandbox', '--help'], { TENSORFACTORY_API_KEY: '' }, ['-r', asWindows]);
-  assert.match(h.stdout, /Sign in: set TENSORFACTORY_API_KEY to a key from the API keys page/);
-  assert.doesNotMatch(h.stdout, / login/);
 });
 
 test('the key file under XDG_CONFIG_HOME is used when the variable is unset', async () => {
@@ -290,6 +278,7 @@ test('help works signed out and names the command it was started as', async () =
   const r = await cli(['sandbox', '--help'], { TENSORFACTORY_API_KEY: '' });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /Usage: tensorfactory sandbox <command>/);
+  assert.match(r.stdout, /Sign in with: tensorfactory login \(or set TENSORFACTORY_API_KEY\)/);
   const viaNpx = await cli(['sandbox', '--help'], { TENSORFACTORY_API_KEY: '', npm_command: 'exec' });
   assert.match(viaNpx.stdout, /Usage: npx tensorfactory sandbox <command>/);
   if (process.platform === 'win32') return;

@@ -1,0 +1,603 @@
+"""Exercise the selected PowerShell and packed launchers against loopback and disposable profiles."""
+
+import contextlib
+import ctypes
+import faulthandler
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from windows_configs import FIXTURES, KEY, MODEL, TARGETS, check_configs, read_json, seed_configs
+
+ROOT = Path(__file__).resolve().parents[2]
+SHELL = [sys.argv[1], '-NoLogo', '-NoProfile', '-NonInteractive', '-File']
+SOURCE = [*SHELL, ROOT / 'install.ps1']
+START = time.monotonic()
+
+
+def progress(message):
+    print(f'[{time.monotonic() - START:6.1f}s] {message}', flush=True)
+    # Reveal the driver stack if process creation or teardown stalls outside the command deadline.
+    faulthandler.dump_traceback_later(45)
+
+
+def stop_command(process):
+    # Keep the Popen handle open. Target only this live launcher and its descendants, never an image name.
+    if os.name == 'nt' and process.poll() is None:
+        taskkill = Path(os.environ['SystemRoot']) / 'System32/taskkill.exe'
+        try:
+            subprocess.run([taskkill, '/PID', str(process.pid), '/T', '/F'], timeout=5,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    elif os.name != 'nt':
+        process.kill()
+    process.wait(timeout=5)
+
+
+class FixtureApi(BaseHTTPRequestHandler):
+    calls = []
+
+    def log_message(self, *args):
+        pass  # The test never logs request headers or bodies.
+
+    def reply(self, status, content):
+        self.calls.append((self.path, status))
+        route = self.path if self.path in ('/v1/models', '/v1/chat/completions', '/v1/cli/login',
+                                           '/v1/cli/token', '/v1/keys/self') else 'unknown'
+        print(f'  fixture {self.command} {route}: {status}', flush=True)
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def do_GET(self):
+        if self.path != '/v1/models':
+            return self.reply(404, b'{}')
+        if self.headers.get('Authorization') not in (None, 'Bearer ' + KEY):
+            return self.reply(401, b'{"error":{"message":"Invalid key"}}')
+        data = json.loads((FIXTURES / 'api/models-final.json').read_bytes())
+        data['items'][1]['context_length'] = 131072
+        self.reply(200, json.dumps(data).encode())
+
+    def do_DELETE(self):
+        if self.path == '/v1/keys/self' and self.headers.get('Authorization') == 'Bearer ' + KEY:
+            return self.reply(204, b'')
+        self.reply(403, b'{}')
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path == '/v1/cli/login':
+            link = f'http://127.0.0.1:{self.server.server_port}/approve'
+            return self.reply(200, json.dumps(dict(device_code='test-device', user_code='TEST-1',
+                                                    verification_uri=link, interval=0)).encode())
+        if self.path == '/v1/cli/token' and body.get('device_code') == 'test-device':
+            return self.reply(200, json.dumps({'api_key': KEY}).encode())
+        if self.path != '/v1/chat/completions' or self.headers.get('Authorization') != 'Bearer ' + KEY:
+            return self.reply(403, b'{}')
+        if body.get('stream') and body.get('model') == MODEL:
+            reply = (b'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n'
+                     b'data: {"usage":{"prompt_tokens":9,"completion_tokens":1}}\n\n')
+            # The first stream includes usage but ends early. It must not count.
+            if self.server.complete:
+                reply += b'data: [DONE]\n\n'
+            self.server.complete = True
+            return self.reply(200, reply)
+        if body.get('model') != MODEL or body.get('max_tokens') != 1:
+            return self.reply(400, b'{}')
+        self.reply(200, (FIXTURES / 'api/chat-ok.json').read_bytes())
+
+
+def snapshot(home):
+    return {file.relative_to(home): file.read_bytes() for file in home.rglob('*') if file.is_file()}
+
+
+def file_security(file):
+    """Owner and mode bits on POSIX. On Windows: owner SID, DACL protection and the ACEs in order.
+
+    Only the DACL auto-inherited flag (AI) is ignored: Windows sets it on any rewrite without
+    changing who can open the file.
+    """
+    if os.name != 'nt':
+        info = file.stat()
+        return info.st_uid, stat.S_IMODE(info.st_mode)
+    advapi = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    out = ctypes.POINTER(ctypes.c_void_p)
+    # GetNamedSecurityInfoW(name, type, info, ppsidOwner, ppsidGroup, ppDacl, ppSacl, ppSecurityDescriptor)
+    advapi.GetNamedSecurityInfoW.argtypes = [ctypes.c_wchar_p, ctypes.c_int, ctypes.c_uint32, out, out, out, out, out]
+    advapi.GetNamedSecurityInfoW.restype = ctypes.c_uint32
+    advapi.IsValidSecurityDescriptor.argtypes = [ctypes.c_void_p]
+    advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, out, ctypes.c_void_p]
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    owner, dacl, descriptor, text = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    sections = 0x1 | 0x4  # OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+    # SE_FILE_OBJECT. Owner and DACL point into the descriptor; only the descriptor is freed.
+    error = advapi.GetNamedSecurityInfoW(str(file), 1, sections, ctypes.byref(owner), None,
+                                         ctypes.byref(dacl), None, ctypes.byref(descriptor))
+    if error:
+        raise ctypes.WinError(error)
+    try:
+        assert descriptor.value and advapi.IsValidSecurityDescriptor(descriptor), f'Invalid security descriptor: {file.name}'
+        # A NULL DACL grants everyone full access; never treat it as a comparable ACL.
+        assert owner.value and dacl.value, f'Missing owner or NULL DACL: {file.name}'
+        if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, sections, ctypes.byref(text), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        sddl = ctypes.wstring_at(text.value)
+    finally:
+        if text.value:
+            kernel.LocalFree(text)
+        kernel.LocalFree(descriptor)
+    parsed = re.fullmatch(r'O:(S(?:-\d+)+|[A-Z]{2})D:((?:P|AI|AR|NO_ACCESS_CONTROL)*)((?:\([^()]+\))+)', sddl)
+    # Never print the SDDL: it names the account's SID.
+    assert parsed, f'Unexpected owner or DACL form (empty or unparsed): {file.name}'
+    sid, flags, aces = parsed.groups()
+    return sid, 'P' in flags, tuple(re.findall(r'\([^()]+\)', aces))
+
+
+def assert_security(expected, reason):
+    # Names only: the values carry SIDs or modes of the test account.
+    changed = sorted(file.name for file, value in expected.items() if file_security(file) != value)
+    assert not changed, f'{reason}: {", ".join(changed)}'
+
+
+@contextlib.contextmanager
+def commit_blocked(file):
+    """Let the installer read this existing file, but make any write, replace or delete of it fail."""
+    if os.name == 'nt':
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                                       ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        kernel.CreateFileW.restype = ctypes.c_void_p
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        # GENERIC_READ, FILE_SHARE_READ only (no write or delete sharing), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
+        handle = kernel.CreateFileW(str(file), 0x80000000, 1, None, 3, 0x80, None)
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            kernel.CloseHandle(handle)
+        return
+    parent = file.parent
+    mode = stat.S_IMODE(parent.stat().st_mode)
+    parent.chmod(0o555)
+    try:
+        assert not os.access(parent, os.W_OK), 'Run the POSIX suite as a regular user: root ignores directory modes'
+        yield
+    finally:
+        parent.chmod(mode)
+
+
+def windows_environment():
+    # Machine settings only: no user environment, credentials, profile paths or third-party module search paths.
+    names = ('SystemRoot', 'SystemDrive', 'WINDIR', 'ComSpec', 'PATHEXT', 'COMPUTERNAME',
+             'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'ALLUSERSPROFILE',
+             'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432',
+             'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',
+             'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS', 'OS')
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    system = Path(env['SystemRoot'])
+    native = system / 'System32/WindowsPowerShell/v1.0'
+    paths = (Path(shutil.which('node')).parent, system / 'System32', system, system / 'System32/Wbem', native)
+    env['PATH'] = os.pathsep.join(map(str, paths))
+    env['PSModulePath'] = os.pathsep.join(dict.fromkeys(str(path / 'Modules') for path in (Path(SHELL[0]).parent, native)))
+    return env
+
+
+class Profile:
+    def __init__(self, root, base):
+        self.home = root / 'user home é 雪'
+        self.xdg = self.home / 'custom config'
+        self.state = self.xdg / 'tensorfactory'
+        self.base = base
+        for directory in (self.xdg, self.home / 'Roaming', self.home / 'Local', root / 'tmp'):
+            directory.mkdir(parents=True)
+        self.env = windows_environment() if os.name == 'nt' else dict(
+            PATH=os.defpath, LANG='en_US.UTF-8', XDG_CACHE_HOME=str(root / 'cache'),
+            XDG_DATA_HOME=str(root / 'data'), XDG_STATE_HOME=str(root / 'state'))
+        self.env.update(HOME=str(self.home), USERPROFILE=str(self.home), XDG_CONFIG_HOME=str(self.xdg),
+                        APPDATA=str(self.home / 'Roaming'), LOCALAPPDATA=str(self.home / 'Local'),
+                        TEMP=str(root / 'tmp'), TMP=str(root / 'tmp'), TMPDIR=str(root / 'tmp'), NO_PROXY='127.0.0.1',
+                        TENSORFACTORY_BASE_URL=base, NO_COLOR='1', TF_BROWSER='none', TF_LOGIN_INTERVAL='0',
+                        POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off',
+                        PSModuleAnalysisCachePath=str(root / 'tmp/modules'), npm_config_cache=str(root / 'npm-cache'))
+        self.host_cache = None
+        if os.name == 'nt' and Path(SHELL[0]).name.lower() == 'pwsh.exe':
+            # PowerShell 7 ConsoleHost.cs:313 profiles noninteractive startup under Platform.CacheDirectory.
+            # Only classify this exact file as host activity if the empty host actually created it here.
+            blank = root / 'empty.ps1'
+            blank.write_bytes(b'')
+            cache = Path('AppData/Local/Microsoft/PowerShell/StartupProfileData-NonInteractive')
+            self.run('-File', blank, command=SHELL[:-1], key='')
+            if (self.home / cache).is_file():
+                self.host_cache = cache
+                progress(f'Empty host wrote {cache.as_posix()}')
+
+    def assert_unchanged(self, before, reason):
+        after = snapshot(self.home)
+        changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        if self.host_cache in changed:
+            progress(f'Host cache changed: {self.host_cache.as_posix()}')
+            changed.remove(self.host_cache)
+        if changed:
+            paths = ', '.join(ascii(p.as_posix()) for p in sorted(changed))
+            raise AssertionError(f'{reason}: {paths}')
+
+    def run(self, *args, command=SOURCE, expected=0, key=KEY, cwd=None):
+        # Only command names and fixed test verbs reach the log, never the environment or argument list.
+        verb = args[0] if args else 'menu'
+        label = f'{Path(command[0]).name} {verb}'
+        progress(f'start {label}')
+        started = time.monotonic()
+        # Descendants of a Windows launcher can keep inherited pipes open past the timeout.
+        with tempfile.TemporaryFile() as capture:
+            process = subprocess.Popen([*command, *args], env={**self.env, 'TENSORFACTORY_API_KEY': key},
+                                       cwd=cwd or self.home, stdin=subprocess.DEVNULL, stdout=capture, stderr=subprocess.STDOUT)
+            try:
+                process.wait(timeout=35)
+            except subprocess.TimeoutExpired:
+                progress(f'timeout {label} after 35s')
+                stop_command(process)
+                if packed and args[-1:] == ('status',):
+                    # Distinguish a slow launcher from a stalled tool probe without logging its output.
+                    capture.seek(0)
+                    lines = capture.read(16384).splitlines()
+                    labels = (b'OpenCode', b'Cline', b'Kilo Code', b'Zed', b'Goose', b'Aider', b'Pi',
+                              b'Open Interpreter', b'Codex CLI', b'Qwen Code', b'Crush', b'oh-my-pi',
+                              b'Hermes Agent', b'OpenClaw', b'Factory Droid')
+                    count = sum(any(line.startswith(b'    ' + name + b': ') for line in lines) for name in labels)
+                    progress(f"Status: Tools header={b'  Tools:' in lines}, tool labels={count}")
+                raise AssertionError(f'{label} exceeded 35s') from None
+            capture.seek(0)
+            output = capture.read().decode('utf-8', errors='replace')
+        progress(f'end {label}: exit {process.returncode} in {time.monotonic() - started:.1f}s')
+        if KEY in output or (key and key in output):
+            raise AssertionError('A command printed the dummy key')
+        if process.returncode != expected:
+            detail = '' if packed else f': {ascii(output)}'
+            raise AssertionError(f'{label}: expected {expected}, got {process.returncode}{detail}')
+        return output
+
+    def expect_refusal(self, *args, expected=1, key=KEY, command=SOURCE):
+        before = snapshot(self.home)
+        output = self.run(*args, expected=expected, key=key, command=command)
+        self.assert_unchanged(before, 'Changed files on refusal')
+        return output
+
+    def terminal(self, answers, *args):
+        tty = self.home.parent / 'terminal input'
+        tty.write_text(answers, encoding='utf-8')
+        self.env['TF_TTY_IN'] = str(tty)
+        try:
+            return self.run(*args, key='')
+        finally:
+            del self.env['TF_TTY_IN']
+
+    def check_privacy(self):
+        if os.name == 'nt':
+            self.run('-CheckPrivacy', command=[*SHELL, ROOT / 'test/install/windows.ps1'])
+            return
+        private = [self.state / 'api_key', self.state / 'aider.env', self.home / 'Local/hermes/.env',
+                   self.home / '.cline/data/settings/providers.json', self.home / '.cline/data/secrets.json']
+        private.extend(file for file in (self.state / 'installs').rglob('*') if file.is_file())
+        for file in private:
+            stat = file.stat()
+            assert stat.st_uid == os.getuid() and stat.st_mode & 0o777 == 0o600, f'Expected owner-only mode: {file}'
+
+
+def check_setup(profile):
+    # Running the source script directly, hints name it. A wrapper's TF_CMD still wins.
+    help_text = profile.run('--help')
+    assert 'status' in help_text and '.\\install.ps1 setup' in help_text and '  tf ' not in help_text, help_text
+    profile.expect_refusal('bad tool', expected=2)
+    profile.expect_refusal('opencode', '--model', expected=2)
+    profile.env['TF_CMD'] = 'tensorfactory'
+    try:
+        no_key = profile.expect_refusal('opencode', '--yes', key='')
+    finally:
+        del profile.env['TF_CMD']
+    assert 'tensorfactory login' in no_key, ascii(no_key)
+    refused = profile.expect_refusal('opencode', '--yes', key='tf_invalid_test_key')
+    assert '.\\install.ps1 login' in refused and 'tf login' not in refused, ascii(refused)
+    profile.expect_refusal('opencode', '--model', MODEL, '--yes', key='tf_invalid_test_key')
+    assert ('/v1/models', 401) in FixtureApi.calls
+    assert MODEL in profile.run('models', key='')
+    menu = profile.terminal('2\nqwen\n')
+    assert 'Set up TensorFactory' in menu and MODEL in menu
+    seed_configs(profile)
+    credentials = [profile.home / TARGETS['cline'], profile.home / '.cline/data/secrets.json',
+                   profile.home / 'Local/hermes/.env']
+    if os.name != 'nt':
+        for file in credentials:
+            file.chmod(0o640)  # Not the umask default and not owner-only.
+    # On Windows the fixtures keep their inherited, unprotected DACL.
+    permissions = {file: file_security(file) for file in credentials}
+    for value in permissions.values():
+        # Restoring an owner-only descriptor would prove nothing: start from a broader one.
+        assert (value[1] != 0o600) if os.name != 'nt' else not value[1], 'Fixture permissions are already private'
+    check_rollback(profile, permissions)
+    # A bad second tool must not leave behind the first tool's settings or a new key.
+    qwen = profile.home / TARGETS['qwen']
+    original_qwen = qwen.read_bytes()
+    qwen.write_bytes(b'{"modelProviders":')
+    profile.expect_refusal('opencode', 'qwen', '--yes')
+    qwen.write_bytes(original_qwen)
+    # An empty root flow map has no block context to append to: refuse before any write.
+    omp = profile.home / TARGETS['omp']
+    original_omp = omp.read_bytes()
+    omp.write_bytes(b'# managed elsewhere\r\n\r\n  {}\r\n')
+    profile.expect_refusal('opencode', 'omp', '--yes')
+    omp.write_bytes(original_omp)
+    original = snapshot(profile.home)
+    args = (*TARGETS, '--yes', '--model', MODEL)
+    output = profile.run(*args)
+    assert 'Undo: .\\install.ps1 opencode --uninstall' in output and 'Undo: tf ' not in output, ascii(output)
+    check_configs(profile)
+    profile.check_privacy()
+    installed = snapshot(profile.home)
+    profile.run(*args)
+    profile.assert_unchanged(installed, 'Repeated setup changed existing files')
+    check_configs(profile)
+    previous = len(FixtureApi.calls)
+    status = profile.run('status', key='')
+    assert status.count(MODEL) == len(TARGETS), status
+    assert len(FixtureApi.calls) == previous, 'status must be offline'
+    profile.expect_refusal('remove')
+    profile.expect_refusal('opencode', '--uninstall')
+    check_recovery(profile)
+    profile.run('remove', '--yes', key='')
+    assert not profile.state.exists(), 'Saved credentials or state survived remove'
+    profile.assert_unchanged(original, 'Original files were not restored byte-for-byte')
+    # Hermes was repaired by doctor in between: its record must still carry the first original permissions.
+    assert_security(permissions, 'Undo did not restore credential file permissions')
+    assert not any(path.endswith('keys/self') for path, _ in FixtureApi.calls), 'Revoked a user-provided key'
+    kind = 'Windows ACLs' if os.name == 'nt' else 'POSIX modes'
+    print(f'All 15 tools: config, {kind}, repeat setup, offline status, recovery and byte-exact undo passed')
+
+
+def check_rollback(profile, permissions):
+    # A user's own saved key (same value) and credential configs keep their modes or DACLs
+    # when a write fails mid-commit: rollback restores bytes and permissions.
+    key = profile.state / 'api_key'
+    key.parent.mkdir(parents=True)
+    key.write_text(KEY, encoding='utf-8')
+    if os.name != 'nt':
+        key.chmod(0o640)
+    expected = {**permissions, key: file_security(key)}
+    # Commit order follows the tools named: the key and Cline's files are written first. The failing
+    # file is itself a credential target: on Windows its DACL is hardened before its bytes are replaced,
+    # so rollback must also undo that. (POSIX blocks the folder, so Hermes' config.yaml fails first.)
+    with commit_blocked(profile.home / 'Local/hermes/.env'):
+        profile.expect_refusal('cline', 'hermes', '--yes', '--model', MODEL)
+    assert_security(expected, 'Rollback did not restore permissions')
+    shutil.rmtree(profile.state)
+
+
+def check_recovery(profile):
+    for relative in ('opencode/manifest.json', 'opencode/backup/1'):
+        file = profile.state / 'installs' / relative
+        original = file.read_bytes()
+        file.write_bytes(original[:-1])
+        profile.expect_refusal('remove', '--yes')
+        profile.expect_refusal('opencode', '--yes')
+        file.write_bytes(original)
+    config = profile.home / '.codex/config.toml'
+    original = config.read_bytes()
+    config.write_bytes(original.replace(b'responses', b'changed'))
+    profile.expect_refusal('remove', '--yes')
+    config.write_bytes(original)
+    # One file of each pair is gone; its sibling still holds the key or default. One doctor run
+    # must restore every value (checked below) and keep the first originals for byte-exact undo.
+    for relative in (TARGETS['opencode'], TARGETS['hermes'], TARGETS['omp'],
+                     'Roaming/Block/goose/config/custom_providers/tensorfactory.json'):
+        (profile.home / relative).unlink()
+    profile.run('doctor', '--yes', key='')
+    assert ('/v1/chat/completions', 200) in FixtureApi.calls
+    check_configs(profile)
+
+
+def check_later_edits(profile):
+    config = profile.xdg / 'opencode/opencode.json'
+    original = config.read_bytes()
+    config.write_bytes(b'{"model":"one","model":"two"}')
+    profile.expect_refusal('opencode', '--yes')
+    config.write_bytes(original)
+    profile.run('opencode', 'cline', '--yes')
+    current = json.loads(config.read_bytes())
+    current.update(theme='nord', model='ollama/local')
+    config.write_text(json.dumps(current), encoding='utf-8')
+    providers = profile.home / TARGETS['cline']
+    installed = providers.read_bytes()
+    # The user pointed our inline key at another endpoint. Neither snapshot explains it:
+    # refuse before any write and keep the record, instead of dropping or stranding the key.
+    cline = json.loads(installed)
+    cline['providers']['openai-compatible']['settings']['baseUrl'] = 'http://127.0.0.1:9/v1'
+    providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+    profile.expect_refusal('cline', '--uninstall', '--yes')
+    assert (profile.state / 'installs/cline/manifest.json').is_file()
+    # Settings replaced by a leaf, or by a list that looks like our object, is not "the key was
+    # deleted": our fields can't be found in it, so refuse and keep the record.
+    for settings in (None, 'openai-compatible', [{'apiKey': KEY, 'baseUrl': profile.base}]):
+        cline = json.loads(installed)
+        cline['providers']['openai-compatible']['settings'] = settings
+        providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+        profile.expect_refusal('cline', '--uninstall', '--yes')
+        assert (profile.state / 'installs/cline/manifest.json').is_file()
+    providers.write_bytes(installed)
+    # Cline rewrites its file and stamps updatedAt on use. That metadata-only change must not
+    # leave our endpoint and inline key behind; the user's stamp and other providers stay.
+    cline = json.loads(installed)
+    stamp = '2027-01-02T03:04:05.000Z'
+    cline['providers']['openai-compatible']['updatedAt'] = stamp
+    local = {'settings': {'provider': 'ollama', 'model': 'llama3'}, 'updatedAt': stamp}
+    cline['providers']['ollama'] = local
+    providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+    profile.run('opencode', 'cline', '--uninstall', '--yes')
+    edited = json.loads(config.read_bytes())
+    assert edited['theme'] == 'nord' and edited['model'] == 'ollama/local'
+    assert edited['provider'] == json.loads(original)['provider']
+    raw = providers.read_bytes()
+    assert KEY.encode() not in raw and profile.base.encode() not in raw, 'Cline undo kept the endpoint or key'
+    cline = json.loads(raw)
+    assert cline['providers']['openai-compatible']['updatedAt'] == stamp and cline['providers']['ollama'] == local
+    assert cline['providers']['anthropic']['settings']['apiKey'] == 'user-own-key'
+    assert cline['lastUsedProvider'] == 'anthropic'
+    assert read_json(profile.home / '.cline/data/secrets.json') == {'apiKey': 'user-own-key'}
+    assert not (profile.state / 'installs/cline').exists(), 'Cline undo kept its setup record'
+    assert not profile.state.exists(), 'Undoing every tool kept the key the installer saved'
+    check_last_uninstall(profile, providers)
+
+
+def check_last_uninstall(profile, providers):
+    # The user saved the same key before setup, with broader permissions than ours.
+    key = profile.state / 'api_key'
+    key.parent.mkdir(parents=True)
+    key.write_text(KEY, encoding='utf-8')
+    if os.name != 'nt':
+        key.chmod(0o640)
+    original_key = file_security(key)
+    assert (original_key[1] != 0o600) if os.name != 'nt' else not original_key[1], 'Key permissions are already private'
+    # From the previous undo: openai-compatible keeps the user's stamp, and has no apiKey to restore.
+    assert 'apiKey' not in read_json(providers)['providers']['openai-compatible'].get('settings', {})
+    secrets = profile.home / '.cline/data/secrets.json'
+    original_secrets = secrets.read_bytes()
+    profile.run('cline', '--yes', '--model', MODEL)
+    assert file_security(key) != original_key, 'Setup did not make the reused key private'
+    # Cline's user removed only the inline key we added, then Cline restamped the entry.
+    cline = read_json(providers)
+    entry = cline['providers']['openai-compatible']
+    assert entry['settings']['apiKey'] == KEY and entry['settings']['baseUrl'] == profile.base
+    del entry['settings']['apiKey']
+    stamp = '2027-02-03T04:05:06.000Z'
+    entry['updatedAt'] = stamp
+    studio = {'settings': {'provider': 'lmstudio', 'model': 'local'}, 'updatedAt': stamp}
+    cline['providers']['lmstudio'] = studio
+    providers.write_text(json.dumps(cline, indent=2), encoding='utf-8')
+    # Undo of the last tool, not remove: the user's key stays with its own permissions.
+    profile.run('cline', '--uninstall', '--yes', key='')
+    raw = providers.read_bytes()
+    assert KEY.encode() not in raw and profile.base.encode() not in raw, 'Cline undo kept the endpoint or key'
+    cline = json.loads(raw)
+    entry = cline['providers']['openai-compatible']
+    assert entry['updatedAt'] == stamp and not {'apiKey', 'baseUrl'} & set(entry.get('settings', {}))
+    assert cline['providers']['lmstudio'] == studio and cline['lastUsedProvider'] == 'anthropic'
+    assert cline['providers']['anthropic']['settings']['apiKey'] == 'user-own-key'
+    assert secrets.read_bytes() == original_secrets, 'Cline undo did not restore secrets.json'
+    assert not (profile.state / 'installs').exists(), 'Cline undo kept its setup record'
+    assert key.read_text(encoding='utf-8') == KEY, 'Undo changed or removed the user-saved key'
+    assert_security({key: original_key}, 'Last-tool undo did not restore the saved key permissions')
+    shutil.rmtree(profile.state)  # The login check expects no saved key.
+
+
+def check_login(profile):
+    assert 'TEST-1' in profile.terminal('\n', 'login')
+    assert (profile.state / 'api_key').read_text() == KEY
+    speed = profile.run('speedtest', '--model', MODEL, key='')
+    assert '2 completed runs' in speed, 'Interrupted stream affected the speed test'
+    profile.run('remove', '--yes', key='')
+    assert FixtureApi.calls.count(('/v1/keys/self', 204)) == 1
+    assert not profile.state.exists()
+
+
+def check_artifacts(tarball, wheel):
+    with tarfile.open(tarball) as npm, zipfile.ZipFile(wheel) as pypi:
+        for source in [ROOT / 'install.ps1', ROOT / 'install.sh', *(ROOT / 'windows').glob('*.ps1')]:
+            name = source.relative_to(ROOT).as_posix()
+            expected = source.read_bytes()
+            assert npm.extractfile('package/' + name).read() == expected, f'npm: {name}'
+            assert pypi.read('tensorfactory/' + name) == expected, f'wheel: {name}'
+
+
+def check_packed(profile, root):
+    tarball, = (ROOT / 'packages/npm/dist').glob('*.tgz')
+    wheel, = (ROOT / 'packages/python/dist').glob('*.whl')
+    check_artifacts(tarball, wheel)
+    prefix, venv = root / 'npm package', root / 'python package'
+    prefix.mkdir()
+    profile.run('install', '--prefix', prefix, '--offline', '--no-audit', '--no-fund', '--ignore-scripts',
+                tarball, command=[shutil.which('npm.cmd')], key='')
+    uv = [shutil.which('uv')]
+    profile.run('venv', '--offline', '--python', sys.executable, venv, command=uv, key='')
+    profile.run('pip', 'install', '--offline', '--no-index', '--no-deps', '--python', venv / 'Scripts/python.exe',
+                wheel, command=uv, key='')
+    npm_version = json.loads((ROOT / 'packages/npm/package.json').read_bytes())['version']
+    # Tools found only on PATH, as a command shim and as a script. Status must detect them without
+    # running them or searching modules. The folder is disposable and outside the profile home.
+    fake = root / 'fake tools'
+    fake.mkdir()
+    invoked = fake / 'invoked.txt'
+    (fake / 'zed.cmd').write_bytes(b'@echo off\r\n>>"%~dp0invoked.txt" echo zed\r\nexit /b 1\r\n')
+    (fake / 'goose.ps1').write_bytes(b"Add-Content -LiteralPath (Join-Path $PSScriptRoot 'invoked.txt') -Value goose\r\nexit 1\r\n")
+    profile.env['PATH'] += os.pathsep + str(fake)
+    for folder, suffix, version in ((prefix / 'node_modules/.bin', '.cmd', npm_version),
+                                    (venv / 'Scripts', '.exe', wheel.name.split('-')[1])):
+        short, long = [folder / ('tf' + suffix)], [folder / ('tensorfactory' + suffix)]
+        for name, command in (('tf', short), ('tensorfactory', long)):
+            assert profile.run('--version', command=command).strip() == 'tensorfactory ' + version
+            help_text = profile.run('--help', command=command)
+            assert 'status' in help_text and f'{name} sandbox --help' in help_text
+            assert f'{name} login' in profile.run('sandbox', '--help', command=command)
+        original = snapshot(profile.home)
+        profile.run('opencode', '--model', MODEL, '--yes', command=long)
+        status = profile.run('status', command=short, key='')
+        for line in (f'OpenCode: set up with {MODEL} on ', 'Zed: found, not set up', 'Goose: found, not set up',
+                     'Aider: not found'):
+            assert '    ' + line in status, f'Packed {suffix} status lacks {line!r}'
+        assert not invoked.exists(), f'Packed {suffix} status ran a tool it only had to find'
+        profile.expect_refusal('remove', key='', command=short)
+        result = profile.run('remove', '--yes', command=short, key='')
+        assert ('npm uninstall -g tensorfactory' if suffix == '.cmd' else 'pip uninstall tensorfactory') in result
+        profile.assert_unchanged(original, f'Packed {suffix} did not restore original files')
+        print(f'Packed {suffix} aliases: version, help, sandbox, setup, status and remove passed')
+
+    # npx checks local commands first. Run the installed shim by name, not the .tgz as a command.
+    npx = [shutil.which('npx.cmd')]
+    assert (prefix / 'node_modules/.bin/tensorfactory.cmd').is_file(), 'Missing local npx command'
+    status = profile.run('--offline', '--yes', 'tensorfactory', 'status', command=npx, key='', cwd=prefix)
+    assert 'Set it up with: npx tensorfactory setup' in status, 'Unexpected npx status hint'
+    # Outside the install prefix, require the explicit packaged command from the isolated npm cache.
+    usage = profile.run('--offline', '--yes', f'--package={tarball}', '--', 'tensorfactory', '--help', command=npx, key='')
+    assert 'npx tensorfactory sandbox --help' in usage, 'Unexpected npx help hint'
+    assert not invoked.exists(), 'A packed command ran a PATH-only tool'
+    print('npx tensorfactory: local status and tarball help passed')
+
+
+packed = '--packed' in sys.argv
+progress(f'Python {sys.version.split()[0]}, {"packed" if packed else "source"} suite: starting loopback')
+with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPServer(('127.0.0.1', 0), FixtureApi) as server:
+    server.complete = False
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        root = Path(work).resolve()
+        url = f'http://127.0.0.1:{server.server_port}/v1'
+        progress('Loopback ready')
+        if packed:
+            check_packed(Profile(root / 'packed', url), root)
+        else:
+            isolated = Profile(root / 'source', url)
+            check_setup(isolated)
+            check_later_edits(isolated)
+            check_login(isolated)
+    finally:
+        progress('Stopping loopback')
+        server.shutdown()
+        thread.join()
+faulthandler.cancel_dump_traceback_later()
+print('Smoke suite complete')

@@ -1,16 +1,16 @@
 {
   "name": "tensorfactory",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "TensorFactory in your terminal: set up open models in your coding tools and run secure sandboxes",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/deepvariance/tensorfactory-integrations.git", "directory": "packages/npm" },
   "homepage": "https://github.com/deepvariance/tensorfactory-integrations/tree/main/packages/npm#readme",
   "bugs": { "url": "https://github.com/deepvariance/tensorfactory-integrations/issues" },
   "keywords": ["tensorfactory", "cli", "llm", "open-models", "coding-agent", "opencode", "sandbox", "microvm", "openai-compatible"],
-  "bin": { "tensorfactory": "bin/tensorfactory.js", "tf": "bin/tensorfactory.js" },
-  "files": ["bin", "lib", "install.sh", "LICENSE", "README.md", "CHANGELOG.md"],
+  "bin": { "tensorfactory": "bin/tensorfactory.js", "tf": "bin/tf.js" },
+  "files": ["bin", "lib", "install.sh", "install.ps1", "windows/*.ps1", "LICENSE", "README.md", "CHANGELOG.md"],
   "scripts": {
-    "prepack": "cp ../../install.sh install.sh && cp ../../LICENSE LICENSE",
+    "prepack": "node prepack.js",
     "test": "node --test test/*.test.js"
   },
   "engines": { "node": ">=18.3" }

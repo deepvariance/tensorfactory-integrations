@@ -9,8 +9,8 @@ const path = require('node:path');
 function commandName(env, script) {
   if (env.TF_CMD) return env.TF_CMD;
   const file = script || '';
-  // On Windows a .cmd shim starts bin/tensorfactory.js for both names, so `tf` is known only from a symlink (POSIX).
-  if (path.basename(file) === 'tf') return 'tf';
+  // npm uses a .cmd shim on Windows, where script is the entry point rather than a symlink.
+  if (['tf', 'tf.js'].includes(path.basename(file))) return 'tf';
   // npm 7+ sets npm_command=exec for npx and npm exec. The npx cache folder (_npx) covers an npm that does not.
   if (env.npm_command === 'exec' || /[\\/]_npx[\\/]/.test(file)) return 'npx tensorfactory';
   return 'tensorfactory';

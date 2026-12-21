@@ -2,6 +2,13 @@
 
 ## Set it up
 
+**[Windows PowerShell](../../docs/install.md#windows)** from the repo root: `.\install.ps1 aider`.
+Setup uses `%USERPROFILE%\.aider.conf.yml` and `.aider.model.metadata.json`. It stores a private key copy in
+`%USERPROFILE%\.config\tensorfactory\aider.env` by default. Existing model or key settings can block setup.
+Add `--uninstall` to undo this setup.
+
+**macOS and Linux:**
+
 ```sh
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- aider
 ```

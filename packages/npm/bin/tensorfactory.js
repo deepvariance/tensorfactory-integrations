@@ -2,13 +2,12 @@
 /**
  * tensorfactory [tools or command] [options], also installed as `tf` and run as `npx tensorfactory`: `sandbox ...`
  * is handled here in Node (lib/sandbox.js, API calls only, so it works on Windows too), and so is `--version`.
- * Everything else runs the TensorFactory installer (install.sh, shipped in this package; from a checkout, the repo's
- * own copy) with sh, passing every argument through. Exits with its status. `--help` adds the commands the installer
+ * Everything else runs the platform installer with the original arguments and exits with its status.
+ * `--help` adds the commands the installer
  * does not know (HELP_TAIL).
  */
 'use strict';
 const { spawnSync } = require('node:child_process');
-const fs = require('node:fs');
 const path = require('node:path');
 
 const argv = process.argv.slice(2);
@@ -33,19 +32,20 @@ if (argv[0] === '--version' || argv[0] === '-V') {
   require('../lib/sandbox.js').main(argv.slice(1)).then((code) => {
     process.exitCode = code;
   });
-} else if (process.platform === 'win32' && wantsHelp) {
-  // the installer can't run here, so its usage can't print: say what does work
-  process.stdout.write(HELP_TAIL);
 } else {
-  if (process.platform === 'win32') {
-    console.error('tensorfactory: this needs a POSIX shell. On Windows, run it inside WSL.');
-    process.exit(1);
-  }
-  const shipped = path.join(__dirname, '..', 'install.sh');
-  const script = fs.existsSync(shipped) ? shipped : path.join(__dirname, '..', '..', '..', 'install.sh');
-  const run = spawnSync('sh', [script, ...argv], { stdio: 'inherit', env: process.env });
+  const windows = process.platform === 'win32';
+  const executable = windows
+    ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    : 'sh';
+  // A previous pack can leave stale copies under packages/npm. Use the original in a checkout.
+  const root = path.resolve(__dirname, '..');
+  const source = root.endsWith(path.join(path.sep, 'packages', 'npm')) ? path.resolve(root, '..', '..') : root;
+  const args = windows
+    ? ['-NoLogo', '-NoProfile', '-File', path.join(source, 'install.ps1'), ...argv]
+    : [path.join(source, 'install.sh'), ...argv];
+  const run = spawnSync(executable, args, { stdio: 'inherit' });
   if (run.error) {
-    console.error(`tensorfactory: couldn't start sh: ${run.error.message}`);
+    console.error(`tensorfactory: couldn't start ${executable}: ${run.error.message}`);
     process.exit(1);
   }
   if (wantsHelp && run.status === 0) process.stdout.write(HELP_TAIL);

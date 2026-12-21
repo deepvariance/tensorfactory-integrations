@@ -34,6 +34,24 @@ It finds the coding tools on your computer, signs you in with your browser, and 
 
 Check it with `tf --version` after a global install, or with `npx tensorfactory --version` without one.
 
+### Windows
+
+Windows setup requires version 0.4.0 or later. In PowerShell, choose either the one-time command or the global install:
+
+```powershell
+npx.cmd tensorfactory opencode
+
+npm.cmd install -g tensorfactory
+tf.cmd status
+tensorfactory.cmd opencode --uninstall
+```
+
+Setup uses Windows PowerShell 5.1. Your Windows settings must allow local scripts. If your policy blocks them,
+ask your administrator. Install the coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
+for the source command, key access and tool-specific steps.
+
+### macOS and Linux
+
 Without Node, the same setup runs from a shell script:
 
 ```sh
@@ -63,7 +81,7 @@ In every model list you can type part of a name to narrow it down.
 ```sh
 tf models               # is the API up, and each model's price, context and recent record
 tf speedtest            # times 3 short replies: first token and tokens per second, and what they cost
-tf feedback             # opens a filled-in GitHub issue or email with your message, for you to send
+tf feedback             # prepares a draft for you to send
 ```
 
 `tf models` needs no key. `tf speedtest --model <id>` skips the list, so it works in scripts.
@@ -110,9 +128,7 @@ In scripts and CI, set `TENSORFACTORY_API_KEY` instead and add `--yes` to setup 
 
 ## Good to know
 
-- Needs Node 18.3 or later. Setup commands also need `curl` and `jq`.
-- Setup commands run on macOS and Linux. They run `install.sh`, which needs a POSIX shell. On Windows, use WSL or Git
-  Bash. We have not tested either.
+- Needs Node 18.3 or later. On macOS and Linux, setup also needs a POSIX shell, `curl` and `jq`.
 - The sandbox commands and `--version` need only Node. They are tested on Windows in CI.
 - `tf` is also a common alias for Terraform. If yours is taken, `tensorfactory` is the same command.
 - It sends no usage data. It talks to TensorFactory's API and, when you say yes, a tool's own installer.
