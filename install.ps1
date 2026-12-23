@@ -2,6 +2,7 @@
 # No param block: powershell.exe and pwsh -File must forward the CLI's literal argv.
 $argv = @($args)
 $ErrorActionPreference = 'Stop'
+$packageDir = $PSScriptRoot   # update compares it with npm's global folder
 $cmd = $env:TF_CMD
 if (!$cmd) { $cmd = '.\install.ps1' }
 $yes = $false
@@ -33,6 +34,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
   $cmd doctor                   check the setup and offer to repair it
   $cmd login                    sign in with your browser and save a new key
   $cmd feedback                 prepare a feedback draft without sending it
+  $cmd update                   look for a new version and install it
 
 Tools: $($tools.Keys -join ' ')
 Set TENSORFACTORY_API_KEY or sign in. The saved key is private to your account.
@@ -370,7 +372,7 @@ function Show-Feedback {
 
 function Invoke-Installer {
     $command = ''; $names = @(); $id = ''; $undo = $false
-    $commands = @('setup','status','models','doctor','speedtest','feedback','login','remove','uninstall')
+    $commands = @('setup','status','models','doctor','speedtest','feedback','login','remove','uninstall','update')
     for ($i = 0; $i -lt $argv.Count; $i++) {
         $arg = $argv[$i]
         if ($arg -in '--help','-h') { Show-Help; return }
@@ -401,6 +403,7 @@ function Invoke-Installer {
         Import-Module "$modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -Scope Local -Cmdlet ConvertFrom-Json,ConvertTo-Json,Read-Host,Select-Object,Sort-Object,Start-Sleep
         Import-Module "$modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -Scope Local -Cmdlet Get-Acl,Set-Acl
     }
+    if ($command -eq 'update') { Invoke-Update; return }   # needs no key and no records
     # Login cancellation may need to revoke the key after this function unwinds.
     $script:baseUrl = Get-ServiceUrl
     if ($command -eq 'models') { Show-Models; return }
@@ -416,9 +419,12 @@ function Invoke-Installer {
     $ownerFile = Join-Path $tfDir '.key-made-by-installer'
     $fromMenu = !$command -and !$names.Count -and !$yes
     if ($fromMenu) {
-        $pick = Choose 'TensorFactory: What would you like to do?' @('Set up TensorFactory in my tools','Service and model status','Speed test a model','Check and repair my setup','Take TensorFactory out of some tools','Remove TensorFactory completely','Send feedback')
-        $command = @('setup','models','speedtest','doctor','uninstall','remove','feedback')[$pick-1]
+        $rows = @('Set up TensorFactory in my tools','Service and model status','Speed test a model','Check and repair my setup','Take TensorFactory out of some tools','Remove TensorFactory completely','Send feedback')
+        if ($env:TF_WRAPPER -in 'npm','pypi') { $rows += "Check for updates (you have $env:TF_VERSION)" }
+        $pick = Choose 'TensorFactory: What would you like to do?' $rows
+        $command = @('setup','models','speedtest','doctor','uninstall','remove','feedback','update')[$pick-1]
         if ($command -eq 'models') { Show-Models; return }
+        if ($command -eq 'update') { Invoke-Update; return }
     }
     Read-Records
     switch ($command) {

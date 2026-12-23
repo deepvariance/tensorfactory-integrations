@@ -81,6 +81,108 @@ function Invoke-Service([string]$Path, [string]$Method = 'GET', $Body = $null, [
     }
 }
 
+# The newest version of the package the CLI came from. Its registry gets no key. TF_UPDATE_URL stands in for
+# the registry in tests, and only as plain HTTP on this computer.
+function Get-NewestVersion([string]$Wrapper) {
+    $url = 'https://registry.npmjs.org/tensorfactory/latest'
+    if ($Wrapper -eq 'pypi') { $url = 'https://pypi.org/pypi/tensorfactory/json' }
+    if ($env:TF_UPDATE_URL -match '\Ahttp://(127\.0\.0\.1|localhost)(:\d+)?/[A-Za-z0-9._/-]*\z') { $url = $env:TF_UPDATE_URL }
+    $version = $null; $response = $null; $reader = $null
+    try {
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        }
+        $request = [Net.HttpWebRequest]::Create($url)
+        $request.Timeout = 15000
+        $request.ReadWriteTimeout = 15000
+        $request.UserAgent = 'TensorFactory-installer/2'
+        $response = $request.GetResponse()
+        $reader = [IO.StreamReader]::new($response.GetResponseStream(), $utf8, $true)
+        $data = ConvertFrom-Json -InputObject $reader.ReadToEnd()
+        $version = $data.version
+        if ($Wrapper -eq 'pypi') { $version = $data.info.version }
+    } catch { $version = $null }
+    finally {
+        if ($reader) { $reader.Dispose() }
+        if ($response) { $response.Dispose() }
+    }
+    if ($version -isnot [string] -or $version -cnotmatch '\A\d{1,9}(\.\d{1,9}){0,5}\z') { Fail "Couldn't look for updates. Check your connection." }
+    return $version
+}
+
+function Test-NewerVersion([string]$New, [string]$Have) {
+    $a = @($New.Split('.') | ForEach-Object { [long]$_ })
+    $b = @()
+    $m = [regex]::Match($Have, '\A\d{1,9}(\.\d{1,9}){0,5}')
+    if ($m.Success) { $b = @($m.Value.Split('.') | ForEach-Object { [long]$_ }) }
+    for ($i = 0; $i -lt [Math]::Max($a.Count, $b.Count); $i++) {
+        $x = 0; $y = 0
+        if ($i -lt $a.Count) { $x = $a[$i] }
+        if ($i -lt $b.Count) { $y = $b[$i] }
+        if ($x -ne $y) { return $x -gt $y }
+    }
+    return $false
+}
+
+# npm's global folder, from the first npm on PATH. Nothing when there is no npm or it doesn't answer.
+function Get-NpmRoot {
+    $name = 'npm'
+    if ($onWindows) { $name = 'npm.cmd' }
+    foreach ($entry in ([string]$env:PATH -split [IO.Path]::PathSeparator)) {
+        $dir = $entry.Trim().Trim('"')
+        if (!$dir -or ![IO.File]::Exists("$dir/$name")) { continue }
+        $script:npm = [IO.Path]::GetFullPath("$dir/$name")
+        try { $root = @(& $script:npm root -g) | Where-Object { "$_".Trim() } | Select-Object -Last 1 } catch { return }
+        if ($root) { return "$root".Trim() }
+        return
+    }
+}
+
+# update: say whether a newer version is out, and install it when npm put this script in its global folder.
+# A running tf.exe can't always be replaced, so the other installs only get the command that updates them.
+# Installing is the last thing done: afterwards only package.json is read from the package folder.
+function Invoke-Update {
+    $wrapper = $env:TF_WRAPPER
+    if ($wrapper -notin 'npm','pypi') { Say "This script doesn't update itself. Get the newest from https://tensorfactory.ai/docs/guides/cli/"; return }
+    $have = [string]$env:TF_VERSION
+    $newest = Get-NewestVersion $wrapper
+    if (!(Test-NewerVersion $newest $have)) { Say "You have the newest version, $have."; return }
+    Say "Version $newest is out. You have $have."
+    $here = [IO.Path]::GetFullPath($packageDir).TrimEnd('\', '/')
+    $where = $here.Replace('\', '/') + '/'
+    if ($wrapper -eq 'pypi') {
+        if ($where -match '/uv/tools/') { Say 'Update with: uv tool upgrade tensorfactory' }
+        elseif ($where -match '/pipx/venvs/') { Say 'Update with: pipx upgrade tensorfactory' }
+        elseif ($where -match '/uv/cache/|/archive-v0/') { Say 'Get it with: uvx tensorfactory@latest' }
+        else {
+            $python = $env:TF_PYTHON
+            if (!$python) { $python = 'python' }
+            if ($python.Contains(' ')) { $python = "`"$python`"" }
+            Say "Update with: $python -m pip install --upgrade tensorfactory"
+        }
+        return
+    }
+    if ($where -match '/_npx/') { Say 'Get it with: npx tensorfactory@latest'; return }
+    $root = Get-NpmRoot
+    $global = $false
+    if ($root) {
+        $mode = [StringComparison]::Ordinal
+        if ($onWindows) { $mode = [StringComparison]::OrdinalIgnoreCase }
+        $global = [string]::Equals([IO.Path]::GetFullPath((Join-Path $root 'tensorfactory')).TrimEnd('\', '/'), $here, $mode)
+    }
+    if (!$global) { Say 'Update it with the tool you installed it with.'; return }
+    $by = 'npm install -g tensorfactory@latest'
+    if (!$yes) {
+        if (!(Can-Ask) -or (Ask 'Update now? [Y/n] ') -notin '','y','yes') { Say "Update with: $by"; return }
+    }
+    $manifest = Join-Path $here 'package.json'
+    & $script:npm install -g tensorfactory@latest | ForEach-Object { Say "$_" }
+    $now = $null
+    try { $now = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($manifest))).version } catch { }
+    if ($now -cne $newest) { Fail "Couldn't update. Run: $by" }
+    Say "Updated to $newest."
+}
+
 function Invoke-Revoke([string]$Key) {
     try { Invoke-Service 'keys/self' 'DELETE' -Key $Key; Say 'Turned off the signed-in key on TensorFactory.' }
     catch { Say 'The key may still be active. Revoke it at https://tensorfactory.ai/settings/keys.' }

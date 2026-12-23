@@ -52,6 +52,8 @@ def stop_command(process):
 class FixtureApi(BaseHTTPRequestHandler):
     calls = []
     extra = []  # models a test adds to the list later
+    newest = '0.5.0'  # the version the package registries answer
+    registry = ('/npm/tensorfactory/latest', '/pypi/tensorfactory/json', '/registry-down')
 
     def log_message(self, *args):
         pass  # The test never logs request headers or bodies.
@@ -59,7 +61,7 @@ class FixtureApi(BaseHTTPRequestHandler):
     def reply(self, status, content):
         self.calls.append((self.path, status))
         route = self.path if self.path in ('/v1/models', '/v1/chat/completions', '/v1/cli/login',
-                                           '/v1/cli/token', '/v1/keys/self') else 'unknown'
+                                           '/v1/cli/token', '/v1/keys/self', *self.registry) else 'unknown'
         print(f'  fixture {self.command} {route}: {status}', flush=True)
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
@@ -68,6 +70,12 @@ class FixtureApi(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_GET(self):
+        if self.path in self.registry:
+            # A package registry never gets the API key.
+            if 'Authorization' in self.headers or self.path == '/registry-down':
+                return self.reply(400 if 'Authorization' in self.headers else 503, b'{}')
+            body = {'version': self.newest} if self.path.startswith('/npm') else {'info': {'version': self.newest}}
+            return self.reply(200, json.dumps(body).encode())
         if self.path != '/v1/models':
             return self.reply(404, b'{}')
         if self.headers.get('Authorization') not in (None, 'Bearer ' + KEY):
@@ -324,6 +332,7 @@ def check_setup(profile):
     assert MODEL in models and 'p95 6.5 s, 98.9% worked' in models and 'p95 2.25 s, 100% worked' in models, ascii(models)
     assert '1234' not in models and ' runs ' not in models, 'models printed a number of runs'
     menu = profile.terminal('2\nqwen\n')
+    assert 'Check for updates' not in menu, 'The source script offers to update itself'
     assert 'Set up TensorFactory' in menu and MODEL in menu
     seed_configs(profile)
     credentials = [profile.home / TARGETS['cline'], profile.home / '.cline/data/secrets.json',
@@ -719,6 +728,91 @@ def check_login(profile):
     assert not profile.state.exists()
 
 
+def fake_npm(folder, log, root, package, fail=False):
+    """npm on PATH that records its arguments, names root as its global folder and installs 0.5.0 (or fails)."""
+    for old in folder.glob('npm*'):
+        old.unlink()
+    if os.name == 'nt':
+        install = 'exit /b 1' if fail else f'>"{package}" echo {{"version":"0.5.0"}}'
+        text = f'@echo off\r\n>>"{log}" echo %*\r\nif "%~1"=="root" echo {root}\r\nif "%~1"=="install" {install}\r\n'
+        (folder / 'npm.cmd').write_bytes(text.encode('ascii'))
+        return
+    install = 'exit 1' if fail else f"""printf '{{"version":"0.5.0"}}' > '{package}'"""
+    script = folder / 'npm'
+    script.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\n"
+                      f"case $1 in root) printf '%s\\n' '{root}' ;; install) {install} ;; esac\n", encoding='utf-8')
+    script.chmod(0o755)
+
+
+def check_update(profile, root, origin):
+    assert "doesn't update itself" in profile.run('update', key='')
+    profile.expect_refusal('update', 'opencode', expected=2)
+    # A copy of the script where npm puts global packages, and an npm that answers for that folder.
+    modules = root / 'npm global/node_modules'
+    package = modules / 'tensorfactory'
+    package.mkdir(parents=True)
+    shutil.copy2(ROOT / 'install.ps1', package)
+    shutil.copytree(ROOT / 'windows', package / 'windows')
+    manifest = package / 'package.json'
+    manifest.write_text('{"version":"0.4.1"}', encoding='utf-8')
+    tools, log = root / 'fake npm', root / 'npm calls.txt'
+    tools.mkdir()
+    command = [*SHELL, package / 'install.ps1']
+    saved = dict(profile.env)
+    profile.env.update(TF_WRAPPER='npm', TF_VERSION='0.4.1', TF_UPDATE_URL=origin + '/npm/tensorfactory/latest',
+                       PATH=str(tools) + os.pathsep + profile.env['PATH'])
+
+    def calls():
+        return log.read_text(encoding='utf-8').split() if log.exists() else []
+
+    def answer(text, *args, expected=0):
+        tty = root / 'update answers'
+        tty.write_text(text, encoding='utf-8')
+        profile.env['TF_TTY_IN'] = str(tty)
+        try:
+            return profile.run(*args, command=command, key='', expected=expected)
+        finally:
+            del profile.env['TF_TTY_IN']
+
+    try:
+        fake_npm(tools, log, modules, manifest)
+        for newest in ('0.4.1', '0.4.0'):
+            FixtureApi.newest = newest
+            assert 'You have the newest version, 0.4.1.' in profile.run('update', command=command, key='')
+        menu = answer('8\n')
+        assert '8) Check for updates (you have 0.4.1)' in menu and 'You have the newest version, 0.4.1.' in menu, ascii(menu)
+        FixtureApi.newest = '0.5.0'
+        # No terminal and no --yes, then a declined question: the command to run, nothing installed.
+        out = profile.run('update', command=command, key='')
+        assert 'Version 0.5.0 is out. You have 0.4.1.' in out and 'Update with: npm install -g tensorfactory@latest' in out
+        out = answer('n\n', 'update')
+        assert 'Update now? [Y/n]' in out and 'Update with: npm install -g tensorfactory@latest' in out, ascii(out)
+        assert 'install' not in calls(), 'Updated without being asked'
+        # npm fails: the package stays as it was.
+        fake_npm(tools, log, modules, manifest, fail=True)
+        out = answer('\n', 'update', expected=1)
+        assert "Couldn't update. Run: npm install -g tensorfactory@latest" in out, ascii(out)
+        assert json.loads(manifest.read_bytes())['version'] == '0.4.1'
+        fake_npm(tools, log, modules, manifest)
+        out = profile.run('update', '--yes', command=command, key='')
+        assert 'Updated to 0.5.0.' in out and json.loads(manifest.read_bytes())['version'] == '0.5.0', ascii(out)
+        assert calls()[-3:] == ['install', '-g', 'tensorfactory@latest'], calls()
+        # Started from npx's cache, or by a Python install: only how to update.
+        npx = root / 'cache/_npx/1a2b/node_modules/tensorfactory'
+        shutil.copytree(package, npx)
+        assert 'Get it with: npx tensorfactory@latest' in profile.run('update', command=[*SHELL, npx / 'install.ps1'], key='')
+        profile.env.update(TF_WRAPPER='pypi', TF_UPDATE_URL=origin + '/pypi/tensorfactory/json', TF_PYTHON='C:\\Py 3\\python.exe')
+        out = profile.run('update', command=command, key='')
+        assert 'Update with: "C:\\Py 3\\python.exe" -m pip install --upgrade tensorfactory' in out, ascii(out)
+        profile.env['TF_UPDATE_URL'] = origin + '/registry-down'
+        assert "Couldn't look for updates. Check your connection." in profile.run('update', command=command, key='', expected=1)
+    finally:
+        profile.env.clear()
+        profile.env.update(saved)
+        FixtureApi.newest = '0.5.0'
+    print('update: newest, newer, npm install, npm failure, declined, no terminal, npx, pip and menu passed')
+
+
 def check_artifacts(tarball, wheel):
     with tarfile.open(tarball) as npm, zipfile.ZipFile(wheel) as pypi:
         for source in [ROOT / 'install.ps1', ROOT / 'install.sh', *(ROOT / 'windows').glob('*.ps1')]:
@@ -802,6 +896,7 @@ with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPSer
             check_again(isolated)
             check_keep(isolated)
             check_login(isolated)
+            check_update(isolated, root, url.removesuffix('/v1'))
     finally:
         progress('Stopping loopback')
         server.shutdown()
