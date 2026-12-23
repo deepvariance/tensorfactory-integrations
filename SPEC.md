@@ -343,6 +343,7 @@ needs the menu:
 | Take TensorFactory out of some tools | `<tool> --uninstall` | a ticked list of the tools set up |
 | Remove TensorFactory completely | `remove [--yes]` | every tool, the saved key, `~/.config/tensorfactory` |
 | Send feedback | `feedback` | a filled-in GitHub issue or email, for the user to send |
+| Check for updates | `update` | asks npm or PyPI for the newest version, then updates with what installed it (npm, uv, pipx or pip) after a yes. Not in the script on its own |
 
 - **Search lists** (`show_search_list`): the model pickers (setup, speedtest) and the models list take typed words: a row
   stays when it holds every word, any case, in its id or its note. Up/down, page up/down, Backspace, Enter, Esc.

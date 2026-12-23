@@ -735,6 +735,48 @@ check "found: uninstall takes away the folder setup made" absent "$CONF/kilo"
 tf status
 check "found: so Kilo Code is not found after" says 'Kilo Code *not found'
 
+# updates: the newest version from the registry, installed with what installed this copy. The curl and npm are fakes, and
+# the script runs from a package folder, as npm's own copy does.
+# shellcheck disable=SC2016  # the fakes' scripts, expanded when they run
+update_home() {  # $1 the newest version, $2 the version npm leaves behind
+  cli_home; unset TENSORFACTORY_API_KEY
+  mkdir -p "$HOME/global/tensorfactory"; cp "$ROOT/install.sh" "$HOME/global/tensorfactory/"
+  SCRIPT=$HOME/global/tensorfactory/install.sh
+  printf '#!/bin/sh\necho "$*" >> "$HOME/asked"\nprintf "{\\"version\\":\\"%s\\"}"\n' "$1" > "$HOME/bin/curl"
+  printf '#!/bin/sh\nif [ "$1" = root ]; then echo "$HOME/global"; exit; fi\necho "$*" >> "$HOME/npm-ran"\necho "{\\"version\\":\\"%s\\"}" > "$HOME/global/tensorfactory/package.json"\n' "$2" > "$HOME/bin/npm"
+  chmod +x "$HOME/bin/curl" "$HOME/bin/npm"
+}
+export TF_WRAPPER=npm TF_VERSION=0.4.9 TF_CMD=tf
+update_home 0.4.9 0.4.9; tf update
+check "update: already the newest" says 'You have the newest version, 0.4.9'
+update_home 0.4.10 0.4.10; tf update
+check "update: 0.4.10 is newer than 0.4.9" says 'Version 0.4.10 is out. You have 0.4.9'
+check "update: no terminal only says how" says 'Update with: npm install -g tensorfactory@latest'
+check "update: nothing installed without a yes" absent "$HOME/npm-ran"
+check "update: no key is sent" not_in 'Authorization\|auth' "$HOME/asked"
+tf update --yes
+check "update: --yes runs npm" [ "$(cat "$HOME/npm-ran")" = 'install -g tensorfactory@latest' ]
+check "update: says it is updated" says 'Updated to 0.4.10'
+update_home 0.5.0 0.4.9
+check "update: a failed update fails" fails update --yes
+check "update: and says what to run" says "Couldn't update. Run: npm install -g tensorfactory@latest"
+update_home 0.5.0 0.5.0; keys 'n'; tf update
+check "update: declined installs nothing" absent "$HOME/npm-ran"
+check "update: declined says how" says 'Update with: npm install -g tensorfactory@latest'
+mv "$HOME/global/tensorfactory" "$HOME/elsewhere"; SCRIPT=$HOME/elsewhere/install.sh; tf update --yes
+check "update: another package manager's copy is left alone" says 'Update it with the tool you installed it with'
+check "update: npm not run for it" absent "$HOME/npm-ran"
+d='\033[B'; update_home 0.4.9 0.4.9; keys "$d$d$d$d$d$d$d\n"; tf
+check "update: last row of the menu" says 'You have the newest version, 0.4.9'
+check "update: the menu shows the version" grep -q 'Check for updates.*you have 0.4.9' "$HOME/tty-out"
+update_home '<html>' 0.4.9
+check "update: a strange answer is no version" fails update
+check "update: says to check the connection" says "Couldn't look for updates"
+unset TF_WRAPPER TF_VERSION TF_CMD
+update_home 0.5.0 0.5.0; tf update
+check "update: the script on its own says where to get it" says "doesn't update itself"
+SCRIPT=$ROOT/install.sh
+
 # feedback: written here, opened filled in, never sent from here
 cli_home; keys '\nIt hangs on step 2\n\n'
 TF_VERSION=9.9.9; export TF_VERSION

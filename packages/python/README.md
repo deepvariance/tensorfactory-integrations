@@ -137,7 +137,7 @@ model. Every file it changes is backed up first. After `pip install tensorfactor
 `tensorfactory`, if `tf` is taken on your computer):
 
 ```sh
-tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback
+tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback, updates
 tf setup                # asks which tools to set up
 tf status               # shows where TensorFactory is set up
 tf models               # is the API up, and each model's price, context and recent record
@@ -146,6 +146,7 @@ tf doctor               # checks every setup, makes one test call and offers to 
 tf uninstall            # takes TensorFactory out of your tools
 tf remove               # also deletes the saved key and setup records
 tf feedback             # prepares a draft for you to send
+tf update               # looks for a new version and installs it
 tf sandbox create --size m --allow pypi.org
 tf sandbox exec sbx_... -- uname -a
 ```

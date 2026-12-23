@@ -151,7 +151,7 @@ function Invoke-Update {
     $here = [IO.Path]::GetFullPath($packageDir).TrimEnd('\', '/')
     $where = $here.Replace('\', '/') + '/'
     if ($wrapper -eq 'pypi') {
-        if ($where -match '/uv/tools/') { Say 'Update with: uv tool upgrade tensorfactory' }
+        if ($where -match '/uv/tools/') { Say 'Update with: uv tool install tensorfactory@latest' }
         elseif ($where -match '/pipx/venvs/') { Say 'Update with: pipx upgrade tensorfactory' }
         elseif ($where -match '/uv/cache/|/archive-v0/') { Say 'Get it with: uvx tensorfactory@latest' }
         else {

@@ -7,6 +7,7 @@ All notable changes to the PyPI package `tensorfactory` (the Python client, and 
 - Set up Claude Code with `tf claude`. Pick any TensorFactory chat model that calls tools with `/model`. `tf claude --uninstall` puts your Claude settings back.
 - Setup now adds every chat model that calls tools to each tool with a model list of its own. It asks for a model only for Aider, Cline, Codex CLI and Open Interpreter.
 - Run `tf <tool>` again to bring in models added since, or with `--model <id>` to change the model it starts with.
+- `tf update`, or "Check for updates" in the menu, looks for a new version and installs it.
 - The menu shows the TensorFactory wordmark every time on macOS and Linux, not only before your first setup.
 - Sandboxes are open to every account. The README and `tf sandbox --help` say what one can reach: TensorFactory's API and,
   for now, the GitHub, PyPI and npm hosts you allow.

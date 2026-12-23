@@ -87,6 +87,7 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 | `doctor` | checks every setup, makes one 1-token test call and offers to repair it |
 | `login` | signs in with your browser and saves a new key |
 | `feedback` | prepares a draft for you to send. On Windows, copy the text from the terminal |
+| `update` | looks for a new version and installs it after a yes |
 
 In every model list you can type part of a name to narrow it down. `speedtest` leaves interrupted replies out of the
 results. If none finish, it exits with an error.

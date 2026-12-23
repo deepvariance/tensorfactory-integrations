@@ -80,6 +80,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
   $ME doctor                   check the setup and offer to repair it
   $ME login                    sign in with your browser and save a new API key
   $ME feedback                 report a problem or send an idea
+  $ME update                   look for a new version and install it
 
 Tools: $TOOLS
 The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
@@ -98,7 +99,7 @@ while [ $# -gt 0 ]; do
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) bad_usage "unknown option $1 (try --help)" ;;
-    status|doctor|login|uninstall|setup|models|speedtest|remove|feedback)
+    status|doctor|login|uninstall|setup|models|speedtest|remove|feedback|update)
       [ -z "$CMD" ] || bad_usage "one command at a time, please"; CMD=$1 ;;
     *) case " $TOOLS " in *" $1 "*) ;; *) bad_usage "I don't know '$1' yet. Pick one of: $TOOLS" ;; esac
        case " $TOOL_LIST " in *" $1 "*) ;; *) TOOL_LIST="${TOOL_LIST:+$TOOL_LIST }$1" ;; esac ;;
@@ -1910,6 +1911,57 @@ remove_everything() {
   esac
 }
 
+# ---------- updates ----------
+# newer <version> <version>: the first is a later version than the second
+newer() {
+  awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0)
+    exit 1 }'
+}
+# update_way: sets HOW, the command that updates the copy that runs now, told by where it sits; or RERUN, for a copy
+# npx or uvx fetched for one run. Neither when it can't be told: a second copy is never installed beside the first.
+update_way() {
+  HOW='' RERUN=''
+  here=$(cd "$(dirname "$0")" && pwd -P)
+  case $TF_WRAPPER:$here in
+    npm:*/_npx/*) RERUN='npx tensorfactory@latest' ;;
+    npm:*)
+      if have npm && [ "$here" = "$(cd "$(npm root -g 2>/dev/null)/tensorfactory" 2>/dev/null && pwd -P)" ]; then
+        HOW='npm install -g tensorfactory@latest'
+      fi ;;
+    pypi:*/uv/tools/*) HOW='uv tool install tensorfactory@latest' ;;
+    pypi:*/pipx/venvs/*) HOW='pipx upgrade tensorfactory' ;;
+    pypi:*/archive-v0/*|pypi:*/uv/cache/*) RERUN='uvx tensorfactory@latest' ;;
+    pypi:*/site-packages/*|pypi:*/dist-packages/*) HOW="${TF_PYTHON:-python3} -m pip install --upgrade tensorfactory" ;;
+  esac
+}
+# check_updates: asks the registry this command came from for its newest version, and installs it on a yes. No key is sent.
+check_updates() {
+  case ${TF_WRAPPER:-} in
+    npm) url=https://registry.npmjs.org/tensorfactory/latest ;;
+    pypi) url=https://pypi.org/pypi/tensorfactory/json ;;
+    *) say "This script doesn't update itself. Get the newest from https://tensorfactory.ai/docs/guides/cli/"; return 0 ;;
+  esac
+  { have curl && have jq; } || die "curl and jq are needed to look for updates."
+  latest=$(curl --connect-timeout 10 --max-time 30 -fsS -A "$UA" "$url" 2>/dev/null | jq -r '.version // .info.version' 2>/dev/null) || latest=''
+  case $latest in ''|*[!0-9.]*) die "Couldn't look for updates. Check your connection." ;; esac
+  if ! newer "$latest" "$TF_VERSION"; then say "You have the newest version, $TF_VERSION."; return 0; fi
+  say "Version $latest is out. You have $TF_VERSION."
+  update_way
+  if [ -n "$RERUN" ]; then say "Get it with: $RERUN"; return 0; fi
+  if [ -z "$HOW" ]; then say "Update it with the tool you installed it with."; return 0; fi
+  if [ -z "$YES" ] && ! { can_ask && ask_yes "Update now?"; }; then say "Update with: $HOW"; return 0; fi
+  case $HOW in
+    *' -m pip '*) "${TF_PYTHON:-python3}" -m pip install --upgrade tensorfactory ;;
+    *) $HOW ;;
+  esac > "$TMP/update" 2>&1 || :
+  # the package itself says what it is now: an installer can finish and still have kept the old one
+  if [ "$TF_WRAPPER" = npm ]; then now=$(jq -r .version "$here/package.json" 2>/dev/null) || now=''
+  else now=$("${TF_PYTHON:-python3}" -m tensorfactory --version 2>/dev/null) || now=''; fi
+  if [ "${now#tensorfactory }" = "$latest" ]; then say "$(tick) Updated to $latest."; return 0; fi
+  tail -5 "$TMP/update"; say "$(cross) Couldn't update. Run: $HOW"; return 1
+}
+
 # ---------- the menu ----------
 # show_main_menu: what to do, when the command runs on a terminal with nothing else asked
 show_main_menu() {
@@ -1925,6 +1977,7 @@ show_main_menu() {
   menu_add 'Take TensorFactory out of some tools' '' '' ''
   menu_add 'Remove TensorFactory completely' 'every tool, the saved key and our records' '' ''
   menu_add 'Send feedback' 'a problem or an idea' '' ''
+  [ -z "${TF_WRAPPER:-}" ] || menu_add 'Check for updates' "you have $TF_VERSION" '' ''
   menu single 'What would you like to do?' || exit 1
   say ''
   case $PICKS in
@@ -1935,6 +1988,7 @@ show_main_menu() {
     5) take_out_tools ;;
     6) remove_everything ;;
     7) send_feedback ;;
+    8) check_updates ;;
   esac
 }
 
@@ -1951,6 +2005,7 @@ case $CMD in
   speedtest) run_speedtest; exit $? ;;
   remove) remove_everything; exit $? ;;
   feedback) send_feedback; exit $? ;;
+  update) check_updates; exit $? ;;
   setup)
     if [ -z "$YES" ]; then
       can_ask || die "setup needs a terminal. Name the tools instead ($ME <tool>...), or add --yes to set up the ones found here."

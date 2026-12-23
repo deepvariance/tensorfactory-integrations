@@ -65,7 +65,7 @@ The examples below use `tf`. Without a global install, use `npx tensorfactory` i
 ## Set up your coding tools
 
 ```sh
-tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback
+tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback, updates
 tf setup                # asks which tools to set up
 tf opencode aider       # sets up the tools you name
 tf status               # shows where TensorFactory is set up
@@ -82,6 +82,7 @@ In every model list you can type part of a name to narrow it down.
 tf models               # is the API up, and each model's price, context and recent record
 tf speedtest            # times 3 short replies: first token and tokens per second, and what they cost
 tf feedback             # prepares a draft for you to send
+tf update               # looks for a new version and installs it
 ```
 
 `tf models` needs no key. `tf speedtest --model <id>` skips the list, so it works in scripts.

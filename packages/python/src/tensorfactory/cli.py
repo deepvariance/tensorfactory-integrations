@@ -57,6 +57,7 @@ def main() -> int:
     # The installer names this package's version in feedback, and says how to remove the command after `remove`.
     os.environ["TF_WRAPPER"] = "pypi"
     os.environ["TF_VERSION"] = __version__
+    os.environ["TF_PYTHON"] = sys.executable  # `update` runs this Python's pip
     try:
         code = subprocess.call([*command, str(script()), *argv])
     except OSError as e:
