@@ -3,6 +3,7 @@
 import contextlib
 import ctypes
 import faulthandler
+import hashlib
 import json
 import os
 import re
@@ -18,7 +19,8 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from windows_configs import FIXTURES, KEY, MODEL, TARGETS, check_configs, read_json, seed_configs
+from windows_configs import (FIXTURES, KEY, LONG, MODEL, SECURITY, SMALL, TARGETS, catalog, check_configs, read_json,
+                             seed_configs)
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = [sys.argv[1], '-NoLogo', '-NoProfile', '-NonInteractive', '-File']
@@ -49,6 +51,7 @@ def stop_command(process):
 
 class FixtureApi(BaseHTTPRequestHandler):
     calls = []
+    extra = []  # models a test adds to the list later
 
     def log_message(self, *args):
         pass  # The test never logs request headers or bodies.
@@ -69,8 +72,8 @@ class FixtureApi(BaseHTTPRequestHandler):
             return self.reply(404, b'{}')
         if self.headers.get('Authorization') not in (None, 'Bearer ' + KEY):
             return self.reply(401, b'{"error":{"message":"Invalid key"}}')
-        data = json.loads((FIXTURES / 'api/models-final.json').read_bytes())
-        data['items'][1]['context_length'] = 131072
+        data = catalog()
+        data['items'] += self.extra
         self.reply(200, json.dumps(data).encode())
 
     def do_DELETE(self):
@@ -229,9 +232,9 @@ class Profile:
                 self.host_cache = cache
                 progress(f'Empty host wrote {cache.as_posix()}')
 
-    def assert_unchanged(self, before, reason):
+    def assert_unchanged(self, before, reason, allowed=()):
         after = snapshot(self.home)
-        changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)} - set(allowed)
         if self.host_cache in changed:
             progress(f'Host cache changed: {self.host_cache.as_posix()}')
             changed.remove(self.host_cache)
@@ -260,7 +263,7 @@ class Profile:
                     lines = capture.read(16384).splitlines()
                     labels = (b'OpenCode', b'Cline', b'Kilo Code', b'Zed', b'Goose', b'Aider', b'Pi',
                               b'Open Interpreter', b'Codex CLI', b'Qwen Code', b'Crush', b'oh-my-pi',
-                              b'Hermes Agent', b'OpenClaw', b'Factory Droid')
+                              b'Hermes Agent', b'OpenClaw', b'Factory Droid', b'Claude Code')
                     count = sum(any(line.startswith(b'    ' + name + b': ') for line in lines) for name in labels)
                     progress(f"Status: Tools header={b'  Tools:' in lines}, tool labels={count}")
                 raise AssertionError(f'{label} exceeded 35s') from None
@@ -317,7 +320,9 @@ def check_setup(profile):
     assert '.\\install.ps1 login' in refused and 'tf login' not in refused, ascii(refused)
     profile.expect_refusal('opencode', '--model', MODEL, '--yes', key='tf_invalid_test_key')
     assert ('/v1/models', 401) in FixtureApi.calls
-    assert MODEL in profile.run('models', key='')
+    models = profile.run('models', key='')
+    assert MODEL in models and 'p95 6.5 s, 98.9% worked' in models and 'p95 2.25 s, 100% worked' in models, ascii(models)
+    assert '1234' not in models and ' runs ' not in models, 'models printed a number of runs'
     menu = profile.terminal('2\nqwen\n')
     assert 'Set up TensorFactory' in menu and MODEL in menu
     seed_configs(profile)
@@ -348,15 +353,28 @@ def check_setup(profile):
     args = (*TARGETS, '--yes', '--model', MODEL)
     output = profile.run(*args)
     assert 'Undo: .\\install.ps1 opencode --uninstall' in output and 'Undo: tf ' not in output, ascii(output)
+    for line in (f'OpenCode set up with 4 models, starts with {MODEL}.', f'Cline set up with {MODEL}.',
+                 f'Hermes Agent set up with {MODEL}.', f'Factory Droid set up with 3 models, starts with {MODEL}.',
+                 f'Claude Code set up with 3 models, starts with {MODEL}.'):
+        assert line in output, f'Setup output lacks {line!r}'
+    assert 'Pick a model with /model.' in output and 'Pick one in Droid under Custom Models' in output
     check_configs(profile)
     profile.check_privacy()
     installed = snapshot(profile.home)
     profile.run(*args)
-    profile.assert_unchanged(installed, 'Repeated setup changed existing files')
+    # The same command again takes ours out and puts it back: the same bytes, except the time Cline's entry
+    # was last changed, and so its record.
+    stamped = [Path(TARGETS['cline'])] + [(profile.state / 'installs/cline' / name).relative_to(profile.home)
+                                          for name in ('manifest.json', 'manifest.sha256')]
+    profile.assert_unchanged(installed, 'Repeated setup changed existing files', allowed=stamped)
+    profile.check_privacy()
     check_configs(profile)
     previous = len(FixtureApi.calls)
     status = profile.run('status', key='')
     assert status.count(MODEL) == len(TARGETS), status
+    for line in ('Kilo Code: set up with 4 models on ', f', starts with {MODEL}', f'Codex CLI: set up with {MODEL} on ',
+                 'Claude Code: set up with 3 models on '):
+        assert line in status, f'Status lacks {line!r}'
     assert len(FixtureApi.calls) == previous, 'status must be offline'
     profile.expect_refusal('remove')
     profile.expect_refusal('opencode', '--uninstall')
@@ -368,7 +386,7 @@ def check_setup(profile):
     assert_security(permissions, 'Undo did not restore credential file permissions')
     assert not any(path.endswith('keys/self') for path, _ in FixtureApi.calls), 'Revoked a user-provided key'
     kind = 'Windows ACLs' if os.name == 'nt' else 'POSIX modes'
-    print(f'All 15 tools: config, {kind}, repeat setup, offline status, recovery and byte-exact undo passed')
+    print(f'All {len(TARGETS)} tools: config, {kind}, repeat setup, offline status, recovery and byte-exact undo passed')
 
 
 def check_rollback(profile, permissions):
@@ -505,6 +523,192 @@ def check_last_uninstall(profile, providers):
     shutil.rmtree(profile.state)  # The login check expects no saved key.
 
 
+def check_model_picks(profile):
+    claude, qwen = profile.home / TARGETS['claude'], profile.home / TARGETS['qwen']
+    originals = {file: file.read_bytes() for file in (claude, qwen)}
+    # Claude Code refuses a model under 64,000 tokens and a key path cmd would change, writing nothing.
+    assert 'at least 64,000 tokens' in profile.expect_refusal('claude', '--yes', '--model', SMALL)
+    profile.env['XDG_CONFIG_HOME'] = str(profile.home / '100% config')
+    try:
+        assert 'reads the key with cmd' in profile.expect_refusal('claude', '--yes')
+    finally:
+        profile.env['XDG_CONFIG_HOME'] = str(profile.xdg)
+    # No --model: the default skips the security model the list runs most.
+    output = profile.run('claude', 'qwen', '--yes')
+    assert f'Claude Code set up with 3 models, starts with {MODEL}.' in output, ascii(output)
+    # The user picks another of our models in each. Undo still puts their old model back.
+    settings = read_json(claude)
+    settings['model'] = LONG + '[1m]'
+    claude.write_text(json.dumps(settings, indent=2), encoding='utf-8')
+    settings = read_json(qwen)
+    settings['model']['name'] = SECURITY
+    qwen.write_text(json.dumps(settings, indent=2), encoding='utf-8')
+    profile.run('claude', 'qwen', '--uninstall', '--yes', key='')
+    for file, original in originals.items():
+        assert read_json(file) == json.loads(original), f'Undo after a model pick left {file.name} changed'
+    assert not profile.state.exists()
+    # The user's own key helper means they took Claude Code over: their values stay. In Qwen Code a model
+    # that isn't ours stays, with the auth type it needs.
+    # Claude Code reads the key file itself, so alone it needs no TENSORFACTORY_API_KEY hint.
+    assert 'TENSORFACTORY_API_KEY' not in profile.run('claude', '--yes')
+    profile.run('qwen', '--yes')
+    mine = read_json(claude)
+    mine['apiKeyHelper'] = 'type C:\\mine\\key'
+    mine['model'] = 'opus'
+    claude.write_text(json.dumps(mine), encoding='utf-8')
+    settings = read_json(qwen)
+    settings['model']['name'] = 'gpt-5'
+    qwen.write_text(json.dumps(settings), encoding='utf-8')
+    profile.run('claude', 'qwen', '--uninstall', '--yes', key='')
+    assert read_json(claude) == mine, 'Undo changed settings the user took over'
+    kept = read_json(qwen)
+    assert kept['model']['name'] == 'gpt-5' and kept['security']['auth']['selectedType'] == 'openai'
+    assert [m['id'] for m in kept['modelProviders']['openai']] == ['gpt-5']
+    for file, original in originals.items():
+        file.write_bytes(original)
+    # Already on another gateway: switched to us, and theirs comes back, byte for byte when untouched and by
+    # key after a later edit.
+    gateway = json.loads(originals[claude])
+    gateway['apiKeyHelper'] = 'type C:\\mine\\key'
+    # The old gateway's secret header and model must not reach us, nor its cloud switches win over our URL.
+    old = {'ANTHROPIC_BASE_URL': 'https://gateway.example', 'CLAUDE_CODE_USE_BEDROCK': '1', 'CLAUDE_CODE_USE_MANTLE': '1',
+           'CLAUDE_CODE_USE_ANTHROPIC_AWS': '1', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD': '1',
+           'ANTHROPIC_CUSTOM_HEADERS': 'X-Gateway-Key: old-secret', 'ANTHROPIC_MODEL': 'their-model'}
+    gateway['env'].update(old)
+    claude.write_text(json.dumps(gateway, indent=2), encoding='utf-8')
+    before = snapshot(profile.home)
+    profile.run('claude', '--yes')
+    switched = read_json(claude)['env']
+    assert switched['ANTHROPIC_BASE_URL'] == profile.base.removesuffix('/v1')
+    assert {name: switched[name] for name in old if name != 'ANTHROPIC_BASE_URL'} == dict.fromkeys(set(old) - {'ANTHROPIC_BASE_URL'}, '')
+    profile.run('claude', '--uninstall', '--yes', key='')
+    profile.assert_unchanged(before, 'Untouched undo did not bring the old gateway back byte for byte')
+    profile.run('claude', '--yes')
+    settings = read_json(claude)
+    settings['theme'] = 'dark'
+    claude.write_text(json.dumps(settings), encoding='utf-8')
+    profile.run('claude', '--uninstall', '--yes', key='')
+    assert read_json(claude) == {**gateway, 'theme': 'dark'}, 'Undo after an edit did not bring the old gateway back'
+    claude.write_bytes(originals[claude])
+    # A record from before model counts still shows and undoes byte for byte.
+    before = snapshot(profile.home)
+    profile.run('opencode', '--yes', '--model', MODEL)
+    manifest = profile.state / 'installs/opencode/manifest.json'
+    old = re.sub(rb',"models":\d+', b'', manifest.read_bytes())
+    assert old != manifest.read_bytes()
+    manifest.write_bytes(old)
+    (manifest.parent / 'manifest.sha256').write_bytes(hashlib.sha256(old).hexdigest().encode())
+    assert f'OpenCode: set up with {MODEL} on ' in profile.run('status', key='')
+    profile.run('opencode', '--uninstall', '--yes', key='')
+    profile.assert_unchanged(before, 'An old record did not undo byte for byte')
+
+
+def check_again(profile):
+    # The same command for a tool set up before: a model added since comes in, the start model and the user's
+    # edit stay, --model changes the start, and undo still gives the original file back with the edit.
+    config = profile.xdg / 'opencode/opencode.json'
+    original = json.loads(config.read_bytes())
+    profile.run('opencode', '--model', MODEL)
+    edited = json.loads(config.read_bytes())
+    edited['theme'] = 'nord'
+    config.write_text(json.dumps(edited, indent=2), encoding='utf-8')
+    FixtureApi.extra = [{'id': 'acme/new-1', 'kind': 'language', 'context_length': 65536, 'capabilities': {'tools': True}}]
+    try:
+        archives = set(profile.xdg.glob('tensorfactory-backup.*'))
+        output = profile.run('opencode')
+        assert 'already set up' not in output and f'OpenCode set up with 5 models, starts with {MODEL}.' in output, ascii(output)
+        # The new setup backs up the edited file itself; no older copy, which can hold a token, is left over.
+        assert set(profile.xdg.glob('tensorfactory-backup.*')) == archives, 'A second run left a backup folder'
+        again = json.loads(config.read_bytes())
+        assert 'acme/new-1' in again['provider']['tensorfactory']['models'] and again['model'] == 'tensorfactory/' + MODEL
+        assert again['theme'] == 'nord'
+        backup = profile.state / 'installs/opencode/backup/1'
+        assert b'tensorfactory' not in backup.read_bytes(), 'The backup holds our settings'
+        profile.run('opencode', '--model', LONG)
+        again = json.loads(config.read_bytes())
+        assert again['model'] == 'tensorfactory/' + LONG and again['theme'] == 'nord'
+        # The user picks another of our models inside OpenCode: a run without --model keeps it.
+        again['model'] = 'tensorfactory/' + MODEL
+        config.write_text(json.dumps(again, indent=2), encoding='utf-8')
+        assert f'starts with {MODEL}.' in profile.run('opencode')
+        assert json.loads(config.read_bytes())['model'] == 'tensorfactory/' + MODEL
+        assert b'tensorfactory' not in backup.read_bytes(), 'The backup holds our settings after a pick in the tool'
+    finally:
+        FixtureApi.extra = []
+    profile.run('opencode', '--uninstall', '--yes', key='')
+    assert json.loads(config.read_bytes()) == {**original, 'theme': 'nord'}, 'Undo after a second setup lost the original'
+    assert not profile.state.exists()
+    # Ours can't come out safely (an edited block): nothing changes, and it says why.
+    crushrc = profile.home / TARGETS['crush']
+    profile.run('crush', '--model', MODEL)
+    installed = crushrc.read_bytes()
+    crushrc.write_bytes(installed.replace(b'model small', b'model  small'))
+    refused = profile.expect_refusal('crush')
+    assert "isn't intact" in refused and 'Your setup from before is unchanged.' in refused, ascii(refused)
+    crushrc.write_bytes(installed)
+    profile.run('crush', '--uninstall', '--yes', key='')
+    assert not profile.state.exists()
+
+
+def check_keep(profile):
+    claude = profile.home / TARGETS['claude']
+    # A pick inside Claude Code (/model) stays on a run without --model.
+    original = snapshot(profile.home)
+    profile.run('claude', 'opencode', '--model', MODEL)
+    settings = read_json(claude)
+    settings['model'] = LONG + '[1m]'
+    claude.write_text(json.dumps(settings, indent=2), encoding='utf-8')
+    profile.run('claude')
+    assert read_json(claude)['model'] == LONG + '[1m]', 'A second run dropped the model picked in Claude Code'
+    # A second run that fails leaves every file and record of the setup from before as it was: a model too
+    # small, a mistyped id, and a write that fails at the end.
+    for args in (('opencode', 'claude', '--model', SMALL), ('claude', '--model', 'chat/typo')):
+        refused = profile.expect_refusal(*args)
+        assert 'Your setup from before is unchanged.' in refused, ascii(refused)
+    assert "I don't know the model 'chat/typo'" in refused
+    FixtureApi.extra = [{'id': 'acme/new-2', 'kind': 'language', 'context_length': 131072, 'capabilities': {'tools': True}}]
+    try:
+        with commit_blocked(claude):
+            assert 'Your setup from before is unchanged.' in profile.expect_refusal('opencode', 'claude')
+    finally:
+        FixtureApi.extra = []
+    profile.run('claude', 'opencode', '--uninstall', '--yes', key='')
+    # The user rewrote Claude Code's file (its /model pick): it comes back by value, the rest byte for byte.
+    picked = claude.relative_to(profile.home)
+    profile.assert_unchanged(original, 'Undo after kept setups did not restore the originals', allowed=[picked])
+    assert read_json(claude) == json.loads(original[picked]), 'Undo after a /model pick lost the original'
+    # Doctor's repair backs up the edited file itself, so no older copy is left in a backup folder.
+    config = profile.xdg / 'opencode/opencode.json'
+    archives = set(profile.xdg.glob('tensorfactory-backup.*'))
+    FixtureApi.extra = [{'id': 'acme/gone', 'kind': 'language', 'context_length': 131072, 'capabilities': {'tools': True}}]
+    try:
+        profile.run('opencode', '--model', 'acme/gone')
+    finally:
+        FixtureApi.extra = []
+    edited = json.loads(config.read_bytes())
+    edited['theme'] = 'solarized'
+    config.write_text(json.dumps(edited), encoding='utf-8')
+    assert 'acme/gone is no longer listed' in profile.run('doctor', '--yes', key='')
+    assert set(profile.xdg.glob('tensorfactory-backup.*')) == archives, 'Doctor repair left a backup folder'
+    profile.run('opencode', '--uninstall', '--yes', key='')
+    first = json.loads(original[config.relative_to(profile.home)])
+    assert json.loads(config.read_bytes()) == {**first, 'theme': 'solarized'}, 'Undo after a repair lost the original'
+    config.write_bytes(original[config.relative_to(profile.home)])
+    # Settings files with only spaces and line breaks count as empty, and come back as they were.
+    goose = profile.home / TARGETS['goose'].replace('config.yaml', 'custom_providers/tensorfactory.json')
+    goose.parent.mkdir(parents=True, exist_ok=True)
+    for file in (claude, goose):
+        file.write_bytes(b'  \r\n\n \t\n')
+    before = snapshot(profile.home)
+    profile.run('claude', 'goose', '--model', MODEL)
+    assert read_json(claude)['model'] == MODEL and read_json(goose)['models'][0]['name'] == MODEL
+    profile.run('claude', 'goose', '--uninstall', '--yes', key='')
+    profile.assert_unchanged(before, 'Blank settings files did not come back byte for byte')
+    goose.unlink()
+    claude.write_bytes(original[claude.relative_to(profile.home)])
+    assert not profile.state.exists()
+
+
 def check_login(profile):
     assert 'TEST-1' in profile.terminal('\n', 'login')
     assert (profile.state / 'api_key').read_text() == KEY
@@ -556,7 +760,7 @@ def check_packed(profile, root):
         original = snapshot(profile.home)
         profile.run('opencode', '--model', MODEL, '--yes', command=long)
         status = profile.run('status', command=short, key='')
-        for line in (f'OpenCode: set up with {MODEL} on ', 'Zed: found, not set up', 'Goose: found, not set up',
+        for line in ('OpenCode: set up with 4 models on ', 'Zed: found, not set up', 'Goose: found, not set up',
                      'Aider: not found'):
             assert '    ' + line in status, f'Packed {suffix} status lacks {line!r}'
         assert not invoked.exists(), f'Packed {suffix} status ran a tool it only had to find'
@@ -594,6 +798,9 @@ with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPSer
             isolated = Profile(root / 'source', url)
             check_setup(isolated)
             check_later_edits(isolated)
+            check_model_picks(isolated)
+            check_again(isolated)
+            check_keep(isolated)
             check_login(isolated)
     finally:
         progress('Stopping loopback')

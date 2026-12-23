@@ -1,6 +1,6 @@
 name: Installer
 
-# The curl installer's release and its hosted copy (SPEC.md 7.5).
+# The curl installer's release and its hosted copy (SPEC.md 7).
 on:
   push:
     branches: [main]
@@ -54,8 +54,7 @@ jobs:
           cat SHA256SUMS
 
   hosted-installer-drift:
-    # https://tensorfactory.ai/install.sh is served from the commit pinned in deepvariance/tensorfactory's wrangler.jsonc
-    # (INSTALL_SH_REF). Warn, never fail, when it is not the newest v* release's install.sh.
+    # Warn, never fail, when https://tensorfactory.ai/install.sh is not the newest v* release's install.sh.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:

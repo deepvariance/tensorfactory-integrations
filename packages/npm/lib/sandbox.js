@@ -49,11 +49,13 @@ function help() {
   const n = me();
   return `Usage: ${n} sandbox <command> [options]
 
-An isolated microVM with OpenCode inside. It can reach TensorFactory's API and the hosts you allow, nothing else.
+A microVM with OpenCode inside. By default it reaches only TensorFactory's API and the hosts you allow.
+For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
 Commands:
   create [--size s|m|l|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]
                                    Start a sandbox. By default size m, stopped after 300 s idle.
+                                   Size xl comes later.
                                    --tools installs security tools at create (trivy, gitleaks, ...)
   list                             Your sandboxes, newest first
   get <id>                         One sandbox

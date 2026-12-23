@@ -13,8 +13,7 @@ See [Windows setup](../docs/install.md#windows) for prerequisites and examples. 
 version 0.4.0 or later.
 
 `scripts/build-packages.sh` stages the installers and builds both into `*/dist/`. CI builds them and runs each built
-package. CI publishes each package when its version is not on its registry yet: npm (job `publish-cli`, from
-`npm/package.json`) and PyPI (job `publish-pypi`, from `python/pyproject.toml`).
+package. A version bump in `npm/package.json` or `python/pyproject.toml`, once merged, is published by CI.
 
 Both packages install one program under two names, `tensorfactory` and `tf`. Both answer `--version` and the `sandbox`
 commands themselves, with API calls only (`npm/lib/sandbox.js` and `python/src/tensorfactory/sandbox.py`, the same

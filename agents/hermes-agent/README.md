@@ -15,8 +15,8 @@ Add `--uninstall` to undo this setup.
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- hermes
 ```
 
-The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. Add
-`--model <id>` to choose one yourself. It needs `curl` and `jq`.
+The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`). Hermes starts with one chat model
+(`--model <id>` chooses it) and switches to any other with `/model custom:<id>`. It needs `curl` and `jq`.
 
 ## What it changes
 
@@ -58,8 +58,8 @@ Put your previous `model` block back, or run `hermes model` and pick another pro
 
 ## Status
 
-- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/hermes.sh`, 21 cases); Hermes itself has not loaded them.
-- Official docs: https://hermesagent.com/docs/integrations/providers (checked 2026-12-07)
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/hermes.sh`); Hermes itself has not loaded them.
+- Official docs: https://hermesagent.com/docs/integrations/providers
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

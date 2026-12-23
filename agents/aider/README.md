@@ -53,8 +53,8 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 
 ## Status
 
-- Verified on 2026-12-07 with Aider (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Aider's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/aider.sh` (31 cases).
-- Official docs: https://aider.chat/docs/llms/openai-compat.html (checked 2026-12-07)
+- Verified on TensorFactory: the installer's config made a file through Aider's file tool. The installer's file edits are tested in `test/install/aider.sh`.
+- Official docs: https://aider.chat/docs/llms/openai-compat.html
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

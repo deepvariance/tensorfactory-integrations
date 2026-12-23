@@ -32,5 +32,5 @@ whole conversation each time), and answers 400 to hosted tools such as `web_sear
 ## Status
 
 Not run yet
-Docs: https://github.com/openai/openai-node (checked 2026-12-07)
+Docs: https://github.com/openai/openai-node
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

@@ -22,7 +22,7 @@ curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- kilo --uninstall
 ```
 
 Each file goes back as it was, and edits you made since setup stay.
-The installer's own tests (`test/install/kilo.sh`, 9 cases) cover these file edits.
+The installer's own tests (`test/install/kilo.sh`) cover these file edits.
 
 ## By hand
 
@@ -35,15 +35,15 @@ pick `MAX_OUTPUT_TOKENS` yourself (a call that sends none may write up to 4,096 
 - **Config file:** merge [kilo.json](kilo.json) into `~/.config/kilo/kilo.json` and set `TENSORFACTORY_API_KEY`
   in your environment. Kilo resolves `{env:...}` only in trusted config (your global config, `KILO_CONFIG`, or a
   managed config), not in a project's `kilo.json`. This file follows Kilo's custom models docs
-  (https://kilo.ai/docs/code-with-ai/agents/custom-models) and is not run yet. The config C9 ran is the installer's,
+  (https://kilo.ai/docs/code-with-ai/agents/custom-models) and is not run yet. The verified config is the installer's,
   which reads the key with `{file:...}` and sets no `tool_call` or `limit`.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
 
 ## Status
 
-- Verified on 2026-12-07 with Kilo Code (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Kilo Code's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The record does not say whether the CLI or the extension ran.
-- Official docs: https://kilo.ai/docs/ai-providers/openai-compatible (checked 2026-12-07)
+- Verified on TensorFactory: the installer's config made a file through Kilo Code's file tool. The record does not say whether the CLI or the extension ran.
+- Official docs: https://kilo.ai/docs/ai-providers/openai-compatible
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

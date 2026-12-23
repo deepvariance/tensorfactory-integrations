@@ -16,7 +16,7 @@ from . import sandbox
 from ._version import __version__
 
 HELP_TAIL = """
-Sandboxes: isolated microVMs with OpenCode inside.
+Sandboxes: microVMs with OpenCode inside.
   {cmd} sandbox --help         list the sandbox commands
   {cmd} --version              print the version
 """

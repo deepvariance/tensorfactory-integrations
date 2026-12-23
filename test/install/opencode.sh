@@ -20,6 +20,22 @@ tf opencode --uninstall
 check "uninstall: byte-identical" same "$F" "$FIX/opencode/opencode.json"
 check "uninstall: nothing of ours left" nothing_left
 
+# the same command again: a model added since comes in, the model it had and the user's edit stay, undo still works
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$CONF/opencode"; cp "$FIX/opencode/opencode.json" "$CONF/opencode/"
+tf opencode --model qwen/qwen4-35b-a3b
+jq '.theme = "nord"' "$F" > "$HOME/x" && cat "$HOME/x" > "$F"
+jq '.items += [{id: "acme/new-1", kind: "language"}]' "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "again: the new model is in" jq_is "$F" '.provider.tensorfactory.models | has("acme/new-1")' true
+check "again: keeps the model it had" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
+check "again: their edit kept" jq_is "$F" .theme nord
+tf opencode --model acme/new-1
+check "again with --model: starts with it" jq_is "$F" .model tensorfactory/acme/new-1
+tf opencode --uninstall
+check "again: undo gives the old file and their edit" [ "$(jq -cS 'del(.theme)' "$F")" = "$(jq -cS 'del(.theme)' "$FIX/opencode/opencode.json")" ]
+check "again: nothing of ours left" nothing_left
+
 # no config at all: the file goes away again
 new_home; F=$CONF/opencode/opencode.json
 tf opencode --model qwen/qwen4-35b-a3b

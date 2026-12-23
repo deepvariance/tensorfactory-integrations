@@ -5,10 +5,9 @@ Every guide gives the setup first and its test record at the bottom. Configs use
 
 ## What Verified means
 
-A recorded run on 2026-12-07 used the config `install.sh` writes and had the tool make a file through its own file tool,
-on two models (`deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`). That shows the tool reaches TensorFactory and
-that one tool call works. It does not yet cover streaming, long contexts or multi-step tasks. **Untested** means no run
-is on record. These records do not establish that a client has run on Windows.
+A recorded run used the config `install.sh` writes and had the tool make a file through its own file tool. That shows
+the tool reaches TensorFactory and that one tool call works. It does not yet cover streaming, long contexts or
+multi-step tasks. **Untested** means no run is on record.
 
 **AntSeed only** means the guide reaches TensorFactory through [AntSeed](quickstart/antseed.md), a network you join by
 running its buyer on your machine, instead of with a TensorFactory API key. Those tools speak only Anthropic's API, and
@@ -17,13 +16,16 @@ TensorFactory did not serve that API when these guides were written.
 ## Coding agents
 
 [Windows setup](docs/install.md#windows) uses PowerShell. On macOS and Linux, use `install.sh`. Both installers
-configure the 15 tools marked **one command**. Install the Windows apps themselves separately.
+configure the tools marked **one command**. Install the Windows apps themselves separately. Tools with a model list of
+their own get every TensorFactory chat model that calls tools. Setup asks for a model only for Aider, Cline, Codex CLI and
+Open Interpreter, which hold one.
 
 Verified: each of these has a recorded run.
 
 | Tool | Setup |
 |---|---|
 | [Aider](agents/aider/) | one command |
+| [Claude Code](agents/claude-code/) | one command |
 | [Cline (VS Code and CLI)](agents/cline/) | one command |
 | [Crush](agents/crush/) | one command |
 | [Goose](agents/goose/) | one command |
@@ -34,11 +36,10 @@ Verified: each of these has a recorded run.
 | [Qwen Code](agents/qwen/) | one command |
 
 <details>
-<summary>Untested: 12 more coding agents</summary>
+<summary>Untested coding agents</summary>
 
 | Tool | Setup |
 |---|---|
-| [Claude Code (AntSeed only)](agents/claude-code/) | by hand |
 | [Codex CLI](agents/codex/) | one command |
 | [Continue](agents/continue/) | by hand |
 | [Copilot in VS Code (by hand)](agents/copilot-vscode/) | by hand |

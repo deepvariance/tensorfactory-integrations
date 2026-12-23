@@ -8,7 +8,7 @@ seed() { mkdir -p "$D"; cp "$FIX/omp/models.yml" "$FIX/omp/config.yml" "$D/"; }
 # yv <file> <ruby dig path...>: a value from a YAML file (fails when the file isn't valid YAML)
 yv() { f=$1; shift; ruby -ryaml -e 'v = YAML.safe_load(File.read(ARGV.shift)); ARGV.each { |k| v = v.is_a?(Array) ? v[k.to_i] : v[k] }; puts v' "$f" "$@"; }
 yv_ok() { yv "$@" > /dev/null; }
-model() { sed -n 's/^TensorFactory is set up in omp with \(.*\)\.$/\1/p' "$HOME/out" | head -1; }
+model() { sed -n 's/^TensorFactory is set up in omp with .*It starts with \(.*\)\.$/\1/p' "$HOME/out" | head -1; }
 fails() { ! sh "$SCRIPT" "$@" > "$HOME/out" 2>&1; }
 says() { grep -q "$1" "$HOME/out"; }
 
@@ -22,6 +22,7 @@ check "base URL" [ "$(yv "$M" providers tensorfactory baseUrl)" = "$TENSORFACTOR
 check "key read by a command, not stored" [ "$(yv "$M" providers tensorfactory apiKey)" = "!cat '$CONF/tensorfactory/api_key'" ]
 check "the command gives the key" [ "$(sh -c "$(yv "$M" providers tensorfactory apiKey | sed 's/^!//')")" = "$KEY" ]
 check "model id" [ "$(yv "$M" providers tensorfactory models 0 id)" = "$MODEL" ]
+check "the other model is in the list too" [ "$(yv "$M" providers tensorfactory models 1 id)" = qwen/qwen4-35b-a3b ]
 check "context window" [ "$(yv "$M" providers tensorfactory models 0 contextWindow)" = 32768 ]
 check "sends max_tokens" [ "$(yv "$M" providers tensorfactory models 0 compat maxTokensField)" = max_tokens ]
 check "user's provider kept" [ "$(yv "$M" providers ollama apiKey)" = ollama ]

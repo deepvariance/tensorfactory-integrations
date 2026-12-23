@@ -93,6 +93,6 @@ TF_LIVE=1 TENSORFACTORY_API_KEY=... pytest tests/test_live.py   # two real runs,
 
 ## Status
 
-- Verified on 2026-12-08, live-tested: `tests/test_live.py` against the live API with LiteLLM 1.112.3 drew a 1280x720 image,
-  then edited it; the result was checked by eye. Offline tests run in CI on 1.112.3 and the newest LiteLLM.
-- Docs: https://docs.litellm.ai/docs/providers/custom_llm_server (checked 2026-12-08)
+- Verified on TensorFactory: `tests/test_live.py` against the live API with LiteLLM 1.112.3 drew a 1280x720 image,
+  then edited it. Offline tests run in CI on 1.112.3 and the newest LiteLLM.
+- Docs: https://docs.litellm.ai/docs/providers/custom_llm_server

@@ -13,7 +13,7 @@ Add `--uninstall` to undo this setup.
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- qwen
 ```
 
-It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
+It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and adds every chat model that calls tools. `--model <id>` picks the one it starts with.
 
 ## What it changes
 
@@ -43,8 +43,8 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 
 ## Status
 
-- Verified on 2026-12-07 with Qwen Code (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Qwen Code's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/qwen.sh` (18 cases).
-- Official docs: https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/ (checked 2026-12-07)
+- Verified on TensorFactory: the installer's config made a file through Qwen Code's file tool. The installer's file edits are tested in `test/install/qwen.sh`.
+- Official docs: https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

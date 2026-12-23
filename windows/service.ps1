@@ -152,9 +152,24 @@ function Get-ModelList([string]$Key = '') {
         $order = [array]::IndexOf($popular, $item.id)
         if ($order -lt 0) { $order = $popular.Count + $rank }
         $rank++
-        [pscustomobject]@{ id = $item.id; chat = $chat; available = !$item.status -or $item.status -eq 'available'
+        [pscustomobject]@{ id = $item.id; name = $item.name; chat = $chat; available = !$item.status -or $item.status -eq 'available'
             context = [long]$context; supports = $supports; rank = $order; price = $item.price_per_million_tokens_usd
-            imagePrice = $item.price_per_image_usd; kind = $item.kind; stats = $item.stats }
+            imagePrice = $item.price_per_image_usd; kind = $item.kind; stats = $item.stats; restricted = $item.security_restricted -eq $true }
+    }
+}
+
+# The models a tool's own list gets, as list_all in install.sh: the start model first, then every chat model
+# that is available and calls tools, the most-run first. A name loses any character that could end a string
+# in a settings file.
+function Get-AllModels($List, $Model) {
+    $chat = @($List | Where-Object { $_.available -and $_.chat })
+    if (@($chat | Where-Object { $null -ne $_.supports }).Count) { $chat = @($chat | Where-Object { $_.supports -eq $true }) }
+    # The model isn't on the list, or there is no list (--model offline): that one alone still goes in first.
+    $start = @($List | Where-Object { $_.id -ceq $Model.id }) + @($Model)
+    foreach ($entry in @($start[0]) + @($chat | Where-Object { $_.id -cne $Model.id } | Sort-Object rank)) {
+        $name = [string]$entry.name
+        if (!$name) { $name = $entry.id }
+        [pscustomobject]@{ id = $entry.id; name = ($name -creplace '[^A-Za-z0-9 ._:+()/-]', ''); context = [long]$entry.context }
     }
 }
 
@@ -164,7 +179,11 @@ function Format-Model($Model) {
     if ($null -ne $Model.price.input) { $details += "`$$($Model.price.input) in / `$$($Model.price.output) out per 1M tokens" }
     if ($null -ne $Model.imagePrice) { $details += "`$$($Model.imagePrice) per image" }
     if ($Model.chat) { $details += "$($Model.context) context" }
-    if ($null -ne $Model.stats.p95_s) { $details += "p95 $($Model.stats.p95_s) s, $($Model.stats.success_pct)% of $($Model.stats.runs) runs worked" }
+    if ($null -ne $Model.stats.p95_s) {
+        $stat = "p95 $($Model.stats.p95_s) s"
+        if ($null -ne $Model.stats.success_pct) { $stat += ", $($Model.stats.success_pct)% worked" }
+        $details += $stat
+    }
     return $details -join '  '
 }
 
@@ -180,7 +199,7 @@ function Show-Models {
     foreach ($model in $list) { Say (Format-Model $model) }
 }
 
-function Select-ChatModel($List, [string]$Id, [switch]$Interactive) {
+function Select-ChatModel($List, [string]$Id, [switch]$Interactive, [string]$Prompt = 'Which model?') {
     $available = @($List | Where-Object { $_.available -and $_.chat } | Sort-Object rank)
     if ($Id) {
         foreach ($item in $available) { if ($item.id -ceq $Id) { return $item } }
@@ -190,13 +209,15 @@ function Select-ChatModel($List, [string]$Id, [switch]$Interactive) {
     if (@($available | Where-Object { $null -ne $_.supports }).Count) {
         $candidates = @($available | Where-Object { $_.supports -eq $true })
     }
-    $first = $candidates | Where-Object { $_.context -ge 64000 } | Select-Object -First 1
-    if (!$first) { $first = $candidates | Select-Object -First 1 }
+    # The default is never a security model: those answer what others refuse, so the user picks one on purpose.
+    $safe = @($candidates | Where-Object { !$_.restricted })
+    $first = $safe | Where-Object { $_.context -ge 64000 } | Select-Object -First 1
+    if (!$first) { $first = $safe | Select-Object -First 1 }
     if (!$first) { Fail 'No available chat model supports this setup. Pass --model <id>.' }
     if (!$Interactive) { return $first }
     $choices = @($first) + @($available | Where-Object { $_.id -cne $first.id })
     do {
-        $query = Ask 'Which model? Type to search, or Enter for all: '
+        $query = Ask "$Prompt Type to search, or Enter for all: "
         $matching = @($choices | Where-Object { $_.id.IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
         if (!$matching.Count) { Say 'Nothing matches.' }
     } while (!$matching.Count)

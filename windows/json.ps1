@@ -59,6 +59,15 @@ function Get-JsonSlice([string]$Text, $Node) {
     return $Text.Substring($Node.start, $Node.end - $Node.start)
 }
 
+# The string at a path of keys, or nothing when a part is missing or not a string.
+function Get-JsonString([string]$Text, $Node, [string[]]$Path) {
+    foreach ($name in $Path) {
+        if (!$Node -or $Node.kind -ne '{') { return }
+        $Node = Get-JsonChild $Node $name
+    }
+    if ($Node -and $Node.kind -eq '"') { return [string](ConvertFrom-Json -InputObject (Get-JsonSlice $Text $Node)) }
+}
+
 # Hash only our fields by value. A client can reorder object keys, indent or
 # serialize a Unicode profile as \uXXXX without changing any settings.
 function Get-CanonicalJson([string]$Text, $Node) {
@@ -164,15 +173,49 @@ function Undo-Json($File, [string]$Text, [string]$Old) {
     # Related defaults must move together. If the user chose another provider,
     # leave its model alone even when that model id happens to be the same.
     $piProvider = Get-JsonChild $initial 'defaultProvider'
-    $qwenName = Get-JsonChild (Get-JsonChild $initial 'model') 'name'
     $keepPiModel = !$piProvider -or (Get-JsonSlice $Text $piProvider) -cne '"tensorfactory"'
-    $keepQwenAuth = !$qwenName -or (Get-JsonSlice $Text $qwenName) -cne (ConvertTo-JsonText $record.model)
+    # Qwen Code: the user may have picked another of our models. While that one is still our entry, their
+    # old model and auth type go back.
+    $qwenName = Get-JsonChild (Get-JsonChild $initial 'model') 'name'
+    $ours = @($File.parts | Where-Object { $_.selector -eq 'id' } | ForEach-Object { $_.id })
+    $keepQwenAuth = $true
+    if ($record.tool -eq 'qwen' -and $qwenName -and $qwenName.kind -eq '"') {
+        $name = ConvertFrom-Json -InputObject (Get-JsonSlice $Text $qwenName)
+        $entry = $null
+        if ($ours -ccontains $name) {
+            $entry = Find-ArrayItem (Get-JsonChild (Get-JsonChild $initial 'modelProviders') 'openai') $Text 'id' $name
+        }
+        $envKey = Get-JsonChild $entry 'envKey'
+        $keepQwenAuth = !$envKey -or (Get-JsonSlice $Text $envKey) -cne '"TENSORFACTORY_API_KEY"'
+    }
+    # Claude Code: /model writes another of our models into model. While apiKeyHelper is still ours, every
+    # value we set goes back. A helper of the user's own means they took over, so their values stay.
+    $claudeOurs = $false
+    if ($record.tool -eq 'claude') {
+        $helper = Get-JsonChild $initial 'apiKeyHelper'
+        $set = @($File.parts | Where-Object { @($_.path) -join '/' -eq 'apiKeyHelper' })
+        $claudeOurs = $helper -and $set.Count -and (Get-JsonHash $Text $helper) -eq $set[0].hash
+    }
+    # A start model the user picked inside the tool, when it is still one of ours, goes back too (as install.sh).
+    $initialText = $Text
+    $route = Get-JsonString $initialText $initial @('model')
+    $primary = Get-JsonString $initialText $initial @('agents','defaults','model','primary')
     foreach ($part in $File.parts) {
         $path = @($part.path)
+        $joined = $path -join '/'
         # Older Cline records owned the whole provider or the legacy fields.
         $guarded = $part.guard -or ($record.tool -eq 'cline' -and $path[-1] -in 'openai-compatible','openAiApiKey','openAiBaseUrl')
         if ($path[0] -eq 'defaultModel' -and $keepPiModel) { continue }
         if ($path[0] -eq 'security' -and $keepQwenAuth) { continue }
+        if ($record.tool -eq 'claude' -and !$claudeOurs) { continue }
+        $force = $claudeOurs -or ($record.tool -eq 'qwen' -and $joined -eq 'model/name' -and !$keepQwenAuth)
+        if ($record.tool -ne 'claude') {
+            if ($joined -eq 'model' -and $route -and $route.StartsWith('tensorfactory/')) { $force = $true }
+            if ($joined -eq 'agents/defaults/model/primary' -and $primary -and $primary.StartsWith('tensorfactory/')) { $force = $true }
+        }
+        if ($record.tool -eq 'pi' -and $joined -eq 'defaultModel') { $force = $true }   # defaultProvider is still ours
+        if ($record.tool -eq 'crush' -and $path[0] -eq 'models' -and
+            (Get-JsonString $initialText $initial ($path + 'provider')) -ceq 'tensorfactory') { $force = $true }
         $root = Get-JsonTree $Text $File.path
         $now = $root
         $then = $original
@@ -192,7 +235,7 @@ function Undo-Json($File, [string]$Text, [string]$Old) {
             $now = Find-ArrayItem $now $Text $part.selector $part.id
             $then = Find-ArrayItem $then $Old $part.selector $part.id
         }
-        if (!$now -or (Get-JsonHash $Text $now) -ne $part.hash) {
+        if (!$now -or (!$force -and (Get-JsonHash $Text $now) -ne $part.hash)) {
             # Accept only a genuine return to the original state. A JSON
             # null has its own node and is not equivalent to an absent key.
             if ($guarded) {

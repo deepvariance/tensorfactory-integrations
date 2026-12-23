@@ -22,7 +22,7 @@ curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- cline --uninstall
 ```
 
 Each file goes back as it was, and edits you made since setup stay.
-The installer's own tests (`test/install/cline.sh`, 24 cases) cover these file edits.
+The installer's own tests (`test/install/cline.sh`) cover these file edits.
 
 ## By hand
 
@@ -41,8 +41,8 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 
 ## Status
 
-- Verified on 2026-12-07 with Cline (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Cline's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The record does not say whether the CLI or the extension ran.
-- Official docs: https://docs.cline.bot/provider-config/openai-compatible (checked 2026-12-07)
+- Verified on TensorFactory: the installer's config made a file through Cline's file tool. The record does not say whether the CLI or the extension ran.
+- Official docs: https://docs.cline.bot/provider-config/openai-compatible
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

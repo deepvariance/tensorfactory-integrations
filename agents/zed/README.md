@@ -43,8 +43,8 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 
 ## Status
 
-- Not run yet. Zed was not run in the C9 production run (2026-12-07); only the installer's file edits are tested (`test/install/zed.sh`, 22 cases).
-- Official docs: https://zed.dev/docs/ai/use-api-access (checked 2026-12-07)
+- Not run yet. Only the installer's file edits are tested (`test/install/zed.sh`).
+- Official docs: https://zed.dev/docs/ai/use-api-access
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

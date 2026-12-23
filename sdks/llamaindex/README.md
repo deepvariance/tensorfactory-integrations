@@ -28,5 +28,5 @@ print(llm.complete("Say OK."))
 ## Status
 
 Not run yet
-Docs: https://developers.llamaindex.ai/python/framework-api-reference/llms/openai_like/ (checked 2026-12-07)
+Docs: https://developers.llamaindex.ai/python/framework-api-reference/llms/openai_like/
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

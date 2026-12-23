@@ -27,5 +27,5 @@ data from earlier responses goes back to the service.
 ## Status
 
 Not run yet
-Docs: https://pydantic.dev/docs/ai/models/compatible-apis/ (checked 2026-12-07)
+Docs: https://pydantic.dev/docs/ai/models/compatible-apis/
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

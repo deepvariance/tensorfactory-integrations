@@ -106,8 +106,12 @@ GitHub issue and `"email"` a message to support@tensorfactory.ai. Nothing is sen
 
 ## Sandboxes
 
-A sandbox is an isolated microVM with its own kernel and OpenCode inside. It can reach TensorFactory's API and the
-hosts you allow, and it never holds your API key. You pay for the time it runs, and a stopped sandbox is not charged.
+A sandbox is a microVM with its own kernel and OpenCode inside, kept apart from other customers' sandboxes. By default it
+reaches only TensorFactory's API and the hosts you allow: for now GitHub, PyPI and npm. We never put your API key in it.
+You pay for the time it runs, and a stopped sandbox is not charged.
+
+Sandboxes are for professional use only. Before your first one, accept
+[section 9 of the Terms](https://tensorfactory.ai/terms#abliterated-models) in the console.
 
 ```python
 box = tf.sandboxes.create(size="m", allow_hosts=["pypi.org"])
@@ -120,8 +124,7 @@ tf.sandboxes.delete(box["id"])
 tool, and `install_tools(id, [...])` adds them to a running sandbox.
 
 `exec` takes a shell command line as a string, or a list of words that each reach the sandbox as one argument. Sizes,
-prices and limits are in the [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open
-to every account yet, and their sizes and prices may change.
+prices and limits are in the [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/).
 
 ## Set up your coding tools
 

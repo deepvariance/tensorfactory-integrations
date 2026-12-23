@@ -28,5 +28,5 @@ console.log(text);
 ## Status
 
 Not run yet
-Docs: https://ai-sdk.dev/providers/openai-compatible-providers (checked 2026-12-07)
+Docs: https://ai-sdk.dev/providers/openai-compatible-providers
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

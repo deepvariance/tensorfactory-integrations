@@ -23,5 +23,5 @@ Add credit to your account before the first call: without it the API answers 402
 ## Status
 
 Not run yet
-Docs: https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/starting-with-openai-compatible (checked 2026-12-07)
+Docs: https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/starting-with-openai-compatible
 TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

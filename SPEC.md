@@ -29,7 +29,6 @@ a single spot to update. The appendices are **append-only logs**: add to them, d
 ## 1. Snapshot
 
 **Volatile facts: update this table in place; don't scatter these numbers through the prose.**
-Last updated: **2026-12-20**.
 
 | | |
 |---|---|
@@ -38,12 +37,11 @@ Last updated: **2026-12-20**.
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.3.0**, 0.4.0 on this branch (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.3.0**, 0.4.0 on this branch |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.4.0**, 0.4.1 on this branch (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.4.0**, 0.4.1 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
-| Tests | CLI **46** · provider **44** · npm CLI **31** · Python package **52** · installer **649** |
 
 ---
 
@@ -110,8 +108,8 @@ when present (and prints the command if that fails), and swaps that id for
 the new one in `argv.json`'s `enable-proposed-api`. The old `deepvariance.*` commands still run the new
 ones for one release (registered in code only, and skipped when the old extension still owns them).
 No setting holds the old id, so settings.json needs no rewrite. The old extension's SecretStorage
-can't be read under the new id; nothing is lost, since its gateway key never worked on TensorFactory
-and the CLI hands the key over again. CI publishes only once `TF_NPM_TRUSTED_PUBLISHING` is true.
+can't be read under the new id; nothing is lost, since its old key never worked on TensorFactory
+and the CLI hands the key over again.
 
 ---
 
@@ -178,12 +176,12 @@ is **not verified yet** ([Appendix A](#appendix-a-open-items)).
 A request carries the whole conversation, so images accumulate across turns. The provider keeps the
 **4 most recent** images and replaces older ones with a visible note. Degrade, don't die, and never
 drop an image silently, or the model answers confidently about something it cannot see. The cap of 4
-is a client-side choice carried over from the old gateway, not a TensorFactory limit.
+is a client-side choice, not a TensorFactory limit.
 
 ### 4.6 Sandbox commands
 
 `tf sandbox <command>` (the same program as `npx tensorfactory sandbox`) starts and drives sandboxes:
-isolated microVMs with their own kernel and OpenCode inside, whose outbound traffic is blocked except
+microVMs with their own kernel and OpenCode inside, whose outbound traffic is blocked except
 TensorFactory's API and the hosts the user allows. It makes API calls only. The code is
 `packages/npm/lib/sandbox.js` (Node built-ins only), the tests `packages/npm/test/sandbox.test.js`. The
 Python package has the same commands with the same output and exit codes (`packages/python/src/tensorfactory/sandbox.py`,
@@ -202,11 +200,11 @@ is 404 `not_found`.
 
 | Route | Request | Success |
 |---|---|---|
-| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (≤20, each a hostname or `*.hostname`, lower-case, no scheme, port or path), idle_timeout_s?: integer 60-3600 (default 300), tools?: string[] (≤8 catalogue names such as trivy or gitleaks, each installed before the answer, up to 600 s each)}` | 201 sandbox |
+| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (for now only `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`), idle_timeout_s?: integer 60-3600 (default 300), tools?: string[] (≤8 catalogue names such as trivy or gitleaks, each installed before the answer, up to 600 s each)}` | 201 sandbox |
 | `GET /v1/sandboxes` | | 200 `{sandboxes: [sandbox]}`: the caller's, not deleted, newest first, at most 100 |
 | `GET /v1/sandboxes/{id}` | | 200 sandbox |
 | `POST /v1/sandboxes/{id}/exec` | `{command: string (1-8000 chars), cwd?: string (absolute path, default "/workspace"), timeout_s?: integer 1-600 (default 120)}` | 200 `{exit_code, stdout, stderr, duration_ms, truncated}`, stdout and stderr each cut at 1,048,576 bytes |
-| `POST /v1/sandboxes/{id}/tools` | `{tools: string[] (1-6 catalogue names, installed one after another, up to 600 s each)}` | 200 `{sandbox: id, results: [{tool, installed, exit_code, stderr}]}`, 502 with the same body when one failed; 409 when the sandbox has run too long to open new hosts (create it with `tools` instead) |
+| `POST /v1/sandboxes/{id}/tools` | `{tools: string[] (1-6 catalogue names, installed one after another, up to 600 s each)}` | 200 `{sandbox: id, results: [{tool, installed, exit_code, stderr}]}`, 502 with the same body when one failed; 409 while another install runs, or when the tools' download hosts could not be opened (try again, or create it with `tools`) |
 | `POST /v1/sandboxes/{id}/stop` | | 200 sandbox (`stopped`) |
 | `POST /v1/sandboxes/{id}/resume` | | 200 sandbox (`running`) |
 | `DELETE /v1/sandboxes/{id}` | | 200 sandbox (`deleted`) |
@@ -215,11 +213,11 @@ Sandbox object: `{id: "sbx_" + 32 hex, name, status: "creating"|"running"|"stopp
 size, model, allow_hosts, idle_timeout_s, price_per_hour_usd, created_at, started_at, stopped_at,
 ready_ms, error}` (`error` null unless failed: `"start_failed"`, `"lost"`, `"no_credit"`).
 
-Errors: 400 `invalid_request` (with `field`), 402 `insufficient_credit`, 404 `not_found` (unknown id,
+Errors: 400 `invalid_request` (with `field`; also for `xl`, which comes later), 402 `insufficient_credit`, 404 `not_found` (unknown id,
 another owner's id, or deleted), 409 `conflict` (exec on a sandbox that is not `running`, and the message
 says to resume it, resume on one not `stopped`, stop on one not `running`), 429 `sandbox_limit` (too many
-live sandboxes), 503 `sandbox_unavailable` with `retry_after_s: 10` (the platform refused or failed,
-nothing is charged), 504 `timeout` when exec passes `timeout_s`.
+live sandboxes or CPU cores), 429 `rate_limited` with `retry_after_s` (too many creates in a minute),
+503 `sandbox_unavailable` with `retry_after_s` (nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 
 **Commands.** Each takes `--json`, which prints the API's answer unchanged.
 
@@ -237,20 +235,27 @@ installer's usage, then the two lines that name `sandbox --help` and `--version`
 `packages/python/src/tensorfactory/cli.py`, its version from `src/tensorfactory/_version.py` (CI checks it equals
 `pyproject.toml`'s).
 
-**Native Windows setup (owner decision, 2026-12-20).** Both packages ship the same `install.ps1` and
+**Native Windows setup.** Both packages ship the same `install.ps1` and
 `windows/*.ps1` as the checkout. Invoke the system Windows PowerShell 5.1 executable with `-NoProfile -File`
 and the original arguments, never an evaluated command string or a policy override. The source script also targets
 PowerShell 7. Local policy must permit scripts. Neither the POSIX `install.sh` path nor the hosted installer changes.
-`tf` and `tensorfactory` keep the same commands, including sign-in and reversible setup for the 15 agents in
+`tf` and `tensorfactory` keep the same commands, including sign-in and reversible setup for the agents in
 [GUIDES.md](GUIDES.md). Windows configures existing tools without running vendor installers. Use native user
 and application-data paths, respect client overrides and restrict key files and backups to the current user.
 The [Windows guide](docs/install.md#windows) lists key sources, prerequisites and recovery.
 
+**Every model, and Claude Code.** A tool with a model
+list of its own gets every chat model that is available and calls tools (`list_all`, `Get-AllModels`), the start model
+first. Setup asks for a model only when a chosen tool holds one: Aider, Cline, Codex CLI, Open Interpreter (`ONE_MODEL`).
+Hermes reads our list itself. The start model is never a security model. The list is the one of the day of setup: running
+the same command again brings in models added since and keeps the start model, or takes the one `--model` names. Claude Code is set up through its
+user settings: `apiKeyHelper` reads the key file, `modelPicker` holds our models, and it needs version 2.1.242 or later
+for that list. Its previous provider comes back on uninstall.
+
 The wordmark (`install.sh` `banner`: `assets/banner.png` in half blocks, its trail in the brand purple) is drawn in two
-places only (the owner, 2026-12-16): above `--help`, and at the top of the menu (or `setup` run on its own) when nothing
-is set up yet or when the script runs by itself (`curl | sh`). It needs a terminal on stdout at least 61 columns wide, a UTF-8 locale
-and a `TERM` other than `dumb`. No other command draws it. Messages stay short: no line promises what the next
-question already shows.
+places only: above `--help`, and at the top of the menu (or `setup` run on its own), every time. It needs a terminal on
+stdout at least 61 columns wide, a UTF-8 locale and a `TERM` other than `dumb`. Without them the menu shows the plain
+title. No other command draws it. Messages stay short: no line promises what the next question already shows.
 
 An API error prints `error.message` on stderr and exits 1. With `--json` it prints once on stdout instead: the API's
 JSON answer (key hidden), or `{"error":{"type":"cli","message":...}}` for the CLI's own errors. A 2xx reply that is
@@ -287,7 +292,7 @@ Not in this version: interactive shells and file copy.
 
 PyPI `tensorfactory` is also a client for the API: `from tensorfactory import TensorFactory`
 (`packages/python/src/tensorfactory/client.py`, standard library only: no runtime dependency). Its calls follow the
-API's OpenAPI file (`docs-site/openapi.yaml` in the tensorfactory repo) and send its field names unchanged.
+[API reference](https://tensorfactory.ai/docs/reference/api/) and send its field names unchanged.
 
 | Call | Request |
 |---|---|
@@ -312,10 +317,9 @@ the API's error body. `status` is 0 when no HTTP error came back: no answer, a b
 `failed` or `cancelled` (then `type` is the job's error type and `body` the job). Nothing is retried; `generate` mints
 a new key per call, so a retry is a new image.
 
-Timeout: the default is 1800 s per read. A non-streaming chat or speech call that finds no box waits silently for one,
-up to the model's `wait_s` (900 s unless its model file says more, tensorfactory `worker/serverless-models.js`
-`CALL_WAIT_S`), then runs up to 600 s, so a shorter read timeout fails cold calls the API would answer: a cold
-transcription took 188 s on 2026-12-16, past 0.1.0's 120 s.
+Timeout: the default is 1800 s per read. A non-streaming chat or speech call to a model that is not running holds the
+connection without a byte while the model starts, then while it runs, which can take many minutes, so a shorter read
+timeout fails calls the API would answer (0.1.0's 120 s did).
 
 The security rules of §4.6 hold here too: the key comes from the `api_key` argument, `TENSORFACTORY_API_KEY`, or the
 key file (refused when not a plain file); it must be printable ASCII; the base URL must be https (http only to
@@ -326,11 +330,6 @@ fetched without the key, and only over https (or http to loopback). A download g
 first, so a broken one leaves nothing at `path`.
 
 ### 4.8 The installer's menu and commands
-
-The owner, 2026-12-19: "before beginning to ask the user whether to install or not, actually you should ask the user
-whether to install or uninstall or completely remove or submit feedback", a command to remove it completely, models
-"searchable like autocomplete", "an option for performance test as well and status of the cloud service and status of
-each model, like in a scrolling screen", "simple but powerful. Same thing for the Python library as well".
 
 `tf` with no arguments on a terminal opens a menu (`install.sh` `show_main_menu`); each row is also a command, so nothing
 needs the menu:
@@ -387,7 +386,7 @@ needs the menu:
   then deletes the key file even when the user put it there (a key from a browser sign-in is turned off first, as
   uninstall does), then `~/.config/tensorfactory`. It names a shell profile that still reads the key file, without
   editing it, and with `TF_WRAPPER` (set by the npm and Python wrappers) says how to remove the command itself.
-- **`feedback`**: the API has no feedback route (checked 2026-12-19: unknown `/v1/*` routes answer 401). The message is
+- **`feedback`**: the API has no feedback route (unknown `/v1/*` routes answer 401). The message is
   typed here, then opened as `issues/new?title=&body=` on this repo or a `mailto:` to support@tensorfactory.ai; the
   user sends it. The body adds the version (`TF_VERSION`, set by the wrappers), `uname -sr` and the tools set up,
   never the key or paths.
@@ -400,8 +399,8 @@ Python: `TensorFactory().status()` answers `{"up", "ms", "models"}` (or `{"up": 
 used and `cost_usd`. `build_feedback_links(message, kind)` (no key, no request) answers the issue and email links
 `tf feedback` opens, the body adding the package version and OS.
 
-New functions in `install.sh` follow the tensorfactory repo's `docs/architecture/code-style.md` where it fits shell:
-verb-first names in full words, functions under 40 lines, comments that say what code does.
+New functions in `install.sh` use verb-first names in full words, stay under 40 lines, and carry comments that say
+what the code does.
 
 ---
 
@@ -564,7 +563,7 @@ otherwise, so nobody gets nagged for nothing. This is why the CLI's own note say
 rather than *reload*: `argv.json` is only read when Electron launches, so the thinking view needs a
 full restart, while the agent host only needs a window load.
 
-**Verified on a clean slate (2026-07-16):** all four settings wiped + extension uninstalled + handoff
+**Verified on a clean slate:** all four settings wiped + extension uninstalled + handoff
 cleared, then the real CLI path: settings written from nothing, key into SecretStorage, reload
 offered, and Qwen3.6 visible in the agent window. Unit tests passed this the whole time it was
 broken; only the wipe-and-rerun caught it. **Do that before claiming an agent-window change works.**
@@ -586,7 +585,7 @@ to an empty session and never over an explicit user pick
 (`_applyConfiguredDefaultForEmptySession`), so the blast radius is "which model a fresh chat opens
 with". Guarded like `ensureByokUtilityDefault`: skip if the setting is absent, and only fill the empty
 default: never overwrite a user value **or an enterprise policy** (`chat.defaultModel` has one:
-`ChatDefaultModel`, 1.127+). One exception: a user-level value that is one of the old gateway's ids
+`ChatDefaultModel`, 1.127+). One exception: a user-level value that is one of the ids older releases wrote
 (`qwen-coder`, or the `qwen/qwen3.6-27b` family that releases up to 0.1.8 wrote) is replaced when
 `/v1/models` doesn't list it, and the ready message says once which model new chats now start on. The
 list is read only when such an id is there; if it can't be read, the value stays.
@@ -651,7 +650,7 @@ Every destructive file write follows the same shape: **read → back up → writ
 ### 6.3 Commands
 
 ```bash
-npm test                      # CLI tests (see Snapshot for count)
+npm test                      # CLI tests
 npm run build:extension       # rebuild + repackage the bundled .vsix  ← after ANY extension/ change
 cd extension && npm test      # provider tests, run against the built bundle
 cd extension && npm run build # bundle only, no .vsix
@@ -688,33 +687,20 @@ The provider stub must define the real part classes (`LanguageModelTextPart`, `�
 
 ## 7. Release & publishing
 
-**Automatic.** Bump `version` in the root `package.json`, merge to `main`, and CI publishes. It checks
-npm first, so every other commit to `main` is a no-op rather than a failed re-publish.
+A release is a version bump in a pull request: the root `package.json` for the VS Code setup,
+`packages/npm/package.json` for the npm CLI, `packages/python/pyproject.toml` (and `_version.py`) for PyPI. Once a
+maintainer merges it, CI publishes the new version. Contributors never publish.
 
-> The publish gate keys off the **root** version. Bumping only `extension/package.json` ships nothing:
+> The VS Code setup ships on the **root** version. Bumping only `extension/package.json` ships nothing:
 > see the recipe in §8.
 
-Authenticated by **npm trusted publishing (OIDC)**: GitHub mints a short-lived token per run. There is
-no `NPM_TOKEN`, no secret to leak or rotate.
-
-**The CLI packages.** Two more jobs in `ci.yml` follow the same rules, each behind its own gate: a repo variable set
-after the bootstrap in §7.3.
-
-| Job | Package | Publishes when | Gate | After a publish |
-|---|---|---|---|---|
-| `publish-cli` | npm `tensorfactory` (`packages/npm`: `npx tensorfactory`, `tf`) | `packages/npm/package.json`'s version is not on npm | `TF_CLI_NPM_TRUSTED_PUBLISHING` | tags the commit `cli-v<version>` and makes a GitHub release, never marked latest, with that version's section of `packages/npm/CHANGELOG.md` (`scripts/release-notes.sh`), or a generic note |
-| `publish-pypi` | PyPI `tensorfactory` (`packages/python`: `uvx tensorfactory`) | the job `pypi-check` finds `https://pypi.org/pypi/tensorfactory/<version>/json` a 404 for `pyproject.toml`'s version | `TF_PYPI_TRUSTED_PUBLISHING`; the job runs in the GitHub environment `pypi` | nothing more |
-
-Both wait for `cli-packages`: the npm package's tests on Linux (Node 18, 20, 22) and Windows (Node 22), the Python
-package's tests on Python 3.9 (Linux and Windows), then `scripts/build-packages.sh` builds both on each platform.
+**What CI checks on a pull request.** The npm package's tests on Linux (Node 18, 20, 22) and Windows (Node 22), the
+Python package's tests on Python 3.9 (Linux and Windows), then `scripts/build-packages.sh` builds both on each platform.
 `test/install/windows.ps1` checks the source installer in Windows PowerShell 5.1 and PowerShell 7 with disposable
 profiles and a loopback API. A separate 5.1 step runs `test/install/windows.ps1 -Packed` to check only the local
 npm tarball and wheel, including both aliases and npx. These checks cover configuration and recovery,
-not live third-party clients. `publish-pypi` uses the same build script with `python` to stage the installers,
-make the sdist and build the wheel. It uploads with `pypa/gh-action-pypi-publish`. Both packages ship their
-source (`bin/`, `lib/`, `install.sh`, `install.ps1`, `windows/*.ps1`, the
-Python modules): §7.1 covers the root package only. CI is read-only by default. Only `publish-cli` and the installer's
-`release-assets` (§7.5) can write to the repo.
+not live third-party clients. Both CLI packages ship their source (`bin/`, `lib/`, `install.sh`, `install.ps1`,
+`windows/*.ps1`, the Python modules): §7.1 covers the root package only.
 
 **What CI runs is pinned and scanned.** Every action is pinned by its full commit SHA, with the version as a comment.
 Dependabot (`.github/dependabot.yml`, weekly) proposes new pins, and updates for npm (the root, `extension/`,
@@ -750,80 +736,14 @@ path: READMEs already published to npm point at it, so replacing the file update
 extension `package` script and the CI `.vsix` step copy it into `extension/` before packaging; nothing
 is swapped. No marketplace account is needed: the `.vsix` rides inside the npm tarball.
 
-### 7.2 Why not a token
+### 7.2 Gotchas for contributors
 
-An npm **automation token bypasses 2FA by design**: a standing credential that publishes with no human
-factor. Leak it (CI logs, a compromised third-party action, a maintainer's laptop) and an attacker
-publishes as you. That's the mechanism behind most recent npm supply-chain compromises. OIDC mints a
-token scoped to this repo and this workflow, useless once the run ends.
-
-### 7.3 Trusted-publishing bootstrap (one-time)
-
-A trusted publisher **cannot be registered for an npm package that doesn't exist**, so its first release is
-manual. Until step 4, CI warns and stays green instead of 404ing on every commit. Do it once per npm package: the
-root package (`npm run build` first) and `packages/npm` (`cd packages/npm`, where prepack stages both installers).
-
-1. **Publish once by hand:** `npm login && npm run build && npm publish --access public`
-2. **Register the publisher** on npmjs.com → package → *Settings* → *Trusted publisher*: GitHub Actions
-   · org `deepvariance` · repo `tensorfactory-integrations` · workflow `ci.yml` · environment empty.
-   `repository.url` in `package.json` must match the repo exactly or npm rejects the OIDC token.
-3. **Slam the door on tokens**: npmjs.com → package → *Settings* → **Publishing access** → **"Require
-   two-factor authentication and disallow tokens"**. This is the step that actually buys the security
-   and is the easy one to skip: adopting OIDC does nothing on its own if a leaked token can still
-   publish. The restriction applies to token auth only: the trusted publisher keeps working.
-4. **Switch CI over:** `gh variable set TF_NPM_TRUSTED_PUBLISHING --body true` for the root package,
-   `gh variable set TF_CLI_NPM_TRUSTED_PUBLISHING --body true` for `packages/npm`.
-
-**PyPI** can trust a publisher before the project exists (a *pending publisher*), so its first release needs no
-hand publish. On pypi.org → *Your account* → *Publishing* (or the project's *Settings* → *Publishing*, once it
-exists), add a GitHub publisher: owner `deepvariance` · repo `tensorfactory-integrations` · workflow `ci.yml` ·
-environment `pypi`. Then `gh variable set TF_PYPI_TRUSTED_PUBLISHING --body true`. The environment name must match:
-the job runs in `pypi`, and PyPI rejects a token minted anywhere else.
-
-A PyPI release can wait for a person: repo *Settings* → *Environments* → `pypi` → *Required reviewers* (add who
-approves releases), and *Deployment branches and tags* → *Selected branches and tags* → `main`. `publish-pypi` then
-pauses after the tests until a reviewer approves it in the run. GitHub asks the reviewer before a job in the
-environment starts, so the version check runs first in its own job, `pypi-check`, outside the environment: only a push
-that bumps `pyproject.toml`'s version reaches `publish-pypi` and asks for approval. Keep the check out of `pypi`.
-
-*Optional, maximum paranoia:* configure the trusted publisher for `npm stage publish` only. CI stages
-a release and a human approves it with an interactive 2FA prompt; `npm stage approve` can't use an OIDC
-token, so even a compromised workflow can't ship unattended.
-
-### 7.4 Release gotchas
-
-- **Requires npm ≥ 11.5.1.** `setup-node` ships npm 10.x, so CI upgrades it in the job.
-- **A `404` on publish is almost always auth**, not a missing package: npm returns 404 when it can't
-  match the run to a trusted publisher. Check org, repo, and workflow filename character for character.
-- **Provenance is on.** The repo is public, so `npm publish --provenance` generates a signed attestation
-  linking the tarball to the commit and workflow. Needs `id-token: write` (set). If the repo ever goes
-  private, drop `--provenance`: it hard-fails on private repos. PyPI gets the same: under trusted publishing,
-  `pypa/gh-action-pypi-publish` uploads a signed attestation with each file, naming the repo, `ci.yml` and the
-  environment `pypi`.
 - **Committing a new `.vsix`?** `git rm` the old versioned file in the same commit: a glob `git add`
   won't stage the deletion, and CI fails if two `.vsix` files are present.
-- **A failed release step after `publish-cli` publishes** leaves the version on npm with no `cli-v` tag, and a
-  re-run skips it because the version is already on npm. Make it by hand from the commit that shipped:
-  `sh scripts/release-notes.sh packages/npm/CHANGELOG.md <version> > notes.md` then
-  `gh release create cli-v<version> --target <sha> --title "tensorfactory <version> (npm)" --notes-file notes.md --latest=false`.
-  The same goes for a version published by hand, such as the CLI's first.
-- **`cli-v*` releases are never latest.** The latest release, and so `releases/latest/download/install.sh`, belongs
-  to the installer's `v*` releases. A CLI release has no `install.sh` asset. GitHub never marks a pre-release latest,
-  so while `v0.3.0` is the only `v*` release and a pre-release, that link is a 404.
 - **`astral-sh/setup-uv` has no major tags since v8.** Its version comment is the full version (`# v10.4.2`). `@v10`
   does not exist.
-
-### 7.5 The installer release
-
-`installer.yml` handles the curl installer, which is not a package.
-
-- **`release-assets`:** a pushed `v*` tag (the installer and VS Code releases, `v0.3.0` first) gets `install.sh`, as
-  it is at that tag, and `SHA256SUMS` uploaded as release assets (`gh release upload --clobber`). If the tag has no
-  release yet, it makes one with checksum notes to edit after. To upload again, run the workflow by hand with the tag.
-- **`hosted-installer-drift`:** on each push to `main` and daily, `scripts/check-hosted-installer.sh` compares
-  `https://tensorfactory.ai/install.sh` with the newest `v*` release's `install.sh` asset. A difference is a warning
-  that names both sha256s, never a failure. The fix is a deploy in deepvariance/tensorfactory: set `INSTALL_SH_REF`
-  in `wrangler.jsonc` to the release's full commit sha, which the warning names.
+- **The installer's releases** (`v*` tags) carry `install.sh` as it is at that tag and its `SHA256SUMS`
+  (`installer.yml`). The latest release, and so `releases/latest/download/install.sh`, is always an installer release.
 
 ---
 
@@ -853,7 +773,7 @@ Code, send a Chat message.
 **Change anything that writes a VS Code setting** (`chat.defaultModel`, `chat.agentHost.*`,
 `chat.byokUtilityModelDefault`): unit tests **cannot** catch the bugs here. They pass against a
 stubbed `inspect()` while the real thing is broken by ordering or by settings that were already on
-the machine. Run the clean-slate test, which is Girish's exact path:
+the machine. Run the clean-slate test, which is a new user's exact path:
 
 ```bash
 # 1. wipe every setting we manage from ~/Library/Application Support/Code/User/settings.json
@@ -911,7 +831,7 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
 
 ### Assumptions (correct these rather than silently inherit them)
 
-1. ~~Forks are equivalent to VS Code.~~ **Wrong, measured 2026-07-16.** Cursor's base is VS Code
+1. ~~Forks are equivalent to VS Code.~~ **Wrong, measured.** Cursor's base is VS Code
    **1.105.1**: `registerLanguageModelChatProvider` exists, but `chat.defaultModel`,
    `chat.byokUtilityModelDefault`, `chat.agentHost.*` and `LanguageModelThinkingPart` are all absent,
    and VS Code's model picker (`chatModelPinned`, `chatModelRecentlyUsed`) is gone; Cursor ships its
@@ -942,17 +862,16 @@ that target's file (back up before writing); guard with a `wants<Target>` flag; 
    guard prevents breakage, not disappearance.
 7. **(Resolved 0.1.4+)** Published to npm via OIDC trusted publishing with provenance; `npx` works.
 8. **(Historical, moot)** Continue's built-in web search returned 401 from *Continue's* own free-trial
-   proxy: never touched our gateway, no config of ours could fix it. Moot since the Continue path was
+   proxy: never touched our API, no config of ours could fix it. Moot since the Continue path was
    removed.
 9. **Not yet checked against TensorFactory (0.2.0):** which field each model streams its thinking in
    (`delta.reasoning` is what the provider reads, §4.4); whether 4 images per request is the right cap
    (§4.5); the whole flow in a real VS Code with a real key, including the clean-slate test (§8).
 10. **Resolved in 0.2.0: upgraded installs kept a stale `chat.defaultModel`.** Releases up to 0.1.8
-    wrote the old gateway's model id there. `ensureDefaultModel` now replaces that id, and only that
+    wrote an old model id there. `ensureDefaultModel` now replaces that id, and only that
     id, when TensorFactory doesn't serve it (§5.5).
 11. **Feedback goes out through the user's browser or mail app** (§4.8): the API has no feedback route. A
-    `POST /v1/feedback` in the tensorfactory repo would let `tf feedback` send it straight away; that is that repo's
-    change to make, not this one's.
+    `POST /v1/feedback` route in the API would let `tf feedback` send it straight away.
 
 ---
 
@@ -967,12 +886,12 @@ or a comment.
 | `--yes` blocked on the editor prompt | With 2+ editors installed it asked which one, even fully flagged → hangs in any non-TTY. | `--yes` takes `editors[0]` |
 | `--yes` blocked on the **email** prompt | Only the editor prompt was guarded; `text()` never resolves on a non-TTY. | guard email on `values.yes \|\| !stdin.isTTY` |
 | Windows install broke on a spaced username | `run()` quoted the binary but not the args, so the npx vsix path split into two tokens under a shell. | quote every whitespace arg |
-| Chat `401` after "pasting" the key | The key was only put on the clipboard; a later run clobbered it, so the paste inserted nothing and VS Code stored an empty key. Copilot's error hid the gateway's real `missing bearer token`. | Never rely on invisible state. (Moot now: no paste at all.) |
+| Chat `401` after "pasting" the key | The key was only put on the clipboard; a later run clobbered it, so the paste inserted nothing and VS Code stored an empty key. Copilot's error hid the API's real `missing bearer token`. | Never rely on invisible state. (Moot now: no paste at all.) |
 | Model showed no thinking | `delta.reasoning` was dropped; only `delta.content` forwarded. | Emit `LanguageModelThinkingPart` (§5.4) |
 | Image in a tool result dumped a byte blob | A `LanguageModelDataPart` hit the `JSON.stringify` fallback. | short `[tool returned an image]` placeholder |
 | `register()` threw a raw `TypeError` on a `null` 2xx body | `null.api_key`. | guard the whole body |
 | Bad flag dumped a raw Node stack trace | `parseArgs` ran outside `main().catch`. | wrap it; print the help |
-| Published extension 404'd every chat | Sent the `qwen-coder` alias after the gateway removed it on the 3.5→3.6 swap. | pin the served id, release; since 0.2.0 the id comes from the model list (§4.3) |
+| Published extension 404'd every chat | Sent the `qwen-coder` alias after the API stopped serving it. | pin the served id, release; since 0.2.0 the id comes from the model list (§4.3) |
 | CI passed a stale/duplicate `.vsix` | `git add *.vsix` staged the new file but not the old one's deletion; the check globbed two files. | assert exactly one `.vsix`; `git rm` the old |
 | `npm test` failed on a fresh clone | Root `node --test` recursed into `extension/`, whose tests need `dist/`. | scope the glob: `node --test test/*.test.js` |
 | `node --test test/` crashed | Node tried to `require()` the directory. | use `test/*.test.js` |
@@ -980,25 +899,23 @@ or a comment.
 | `doctor` lost original settings after a file disappeared | Repair deleted the backup and started with an empty file. | Restore the original first, or stop if its backup is missing. |
 | Uninstall reset a changed default; `remove` could erase the reported backup and claim success despite broken markers | Undo assumed it still owned every default and deleted state on a partial undo. | Respect switched defaults, prepare edits before applying them, refuse damaged blocks and keep originals outside the removal tree. |
 | A bad model list showed as up; an interrupted speed test reported three runs for $0 | Only the list container and first delta were checked. | Validate each id and require completed streams and usage before reporting timing or cost. |
-| `tf` offered Kilo Code on a Mac without it | Setup made `~/.config/kilo` for its file; uninstall put the file back but left the folder, and `found` took any existing config folder as the tool. A later `--yes` or guided setup then set up Kilo again (seen 2026-12-19: the folder was born 2026-12-07 during installer testing). | setup notes the folders it makes and uninstall removes them (`note_new_folders`, `remove_made_folders`); a folder counts only with a file setup didn't write (`holds_tool_files`) |
+| `tf` offered Kilo Code on a Mac without it | Setup made `~/.config/kilo` for its file; uninstall put the file back but left the folder, and `found` took any existing config folder as the tool. A later `--yes` or guided setup then set up Kilo again. | setup notes the folders it makes and uninstall removes them (`note_new_folders`, `remove_made_folders`); a folder counts only with a file setup didn't write (`holds_tool_files`) |
 
 ---
 
 ## Appendix C: Release & model history
 
-**Append-only.** One line per notable release or gateway change, newest last.
+**Append-only.** One line per notable release, newest last.
 
 | When | What | Why |
 |---|---|---|
-| pre-0.1 | Model `Qwen3-VL-30B` (original PDF-era) | first gateway model |
-| pre-0.1 | Gateway swap → Qwen3.5 27B | model changed under us |
 | 0.1.0 | First npx CLI + provider extension, built-in Chat path | replace the manual 6-step guide |
 | 0.1.3 | Repo public, single README, provenance on | drop the two-README split |
 | 0.1.4 | First OIDC-published release | kill the standing npm token |
 | 0.1.5 | Review follow-ups (Windows quoting, `--yes` hang, null-body, etc.) | bugs found in a full review |
-| 0.1.6 | Gateway swap → Qwen3.6 27B; **`qwen-coder` alias removed** | published extension was 404ing every chat |
+| 0.1.6 | Pinned the served model id; **`qwen-coder` alias removed** | published extension was 404ing every chat |
 | 0.1.7 | Auto-set `chat.byokUtilityModelDefault: mainAgent` on activation | agent mode errored out of the box for every BYOK tester |
 | 0.1.8 | Fire `onDidChange` on activation; set `chat.defaultModel`; ask before turning on the agent window (extension 0.3.8) | Agent Sessions only offered "Auto": our model was never resolved into VS Code's cache: testers then had to hunt for it in the picker, and the agent window needs two experimental settings nobody had |
-| 0.2.0 | Moved to TensorFactory: the user's own key (`TENSORFACTORY_API_KEY` or a prompt) instead of register + invite; models from `GET /v1/models` with the default from `most_run`; `--base-url` replaces `--gateway`, `--email` and `--invite` are gone (extension 0.4.0) | the old gateway is retired |
-| 0.3.0 | Renamed to `@tensorfactory/vscode`, extension `tensorfactory.tensorfactory-vscode`, vendor and commands `tensorfactory`; the CLI removes the old extension and migrates `argv.json`; chat models found in a `data`-only list (extension 0.5.0); 0.2.0 was never published | the product is TensorFactory, and the owner asked for the rename |
-| 0.3.2 | API base URL `https://api.tensorfactory.ai/v1`; the default model holds 64K context and is available, with a non-boolean `capabilities.tools` read as tools (rebuilt extension 0.5.0); the README drops the beta labels. 0.3.1 was skipped: `v0.3.1` is the installer release tag | the owner: "bring out everything out of beta"; the four changes since 0.3.0 were unreleased |
+| 0.2.0 | Moved to TensorFactory: the user's own key (`TENSORFACTORY_API_KEY` or a prompt) instead of register + invite; models from `GET /v1/models` with the default from `most_run`; `--base-url` replaces `--gateway`, `--email` and `--invite` are gone (extension 0.4.0) | the product moved to TensorFactory |
+| 0.3.0 | Renamed to `@tensorfactory/vscode`, extension `tensorfactory.tensorfactory-vscode`, vendor and commands `tensorfactory`; the CLI removes the old extension and migrates `argv.json`; chat models found in a `data`-only list (extension 0.5.0); 0.2.0 was never published | the product is TensorFactory |
+| 0.3.2 | API base URL `https://api.tensorfactory.ai/v1`; the default model holds 64K context and is available, with a non-boolean `capabilities.tools` read as tools (rebuilt extension 0.5.0); the README drops the beta labels. 0.3.1 was skipped: `v0.3.1` is the installer release tag | out of beta; the changes since 0.3.0 were unreleased |

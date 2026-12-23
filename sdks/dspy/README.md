@@ -20,5 +20,5 @@ print(lm("Say OK."))
 ## Status
 
 Not run yet
-Docs: https://dspy.ai/current/getting-started/installation/ (checked 2026-12-07)
+Docs: https://dspy.ai/current/getting-started/installation/
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

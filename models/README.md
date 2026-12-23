@@ -1,14 +1,14 @@
 # Models
 
-The chat models the TensorFactory API lists, read from `GET https://api.tensorfactory.ai/v1/models` on 2026-12-08.
+The chat models the TensorFactory API lists, read from `GET https://api.tensorfactory.ai/v1/models`.
 Guides take model ids and context sizes from this table. The list changes, so check it before you rely on a row:
 
 ```sh
 curl -s https://api.tensorfactory.ai/v1/models
 ```
 
-The table shows the chat models of that date (the ones with a `context_length`), without `meta/muse-glimmer-30b`, which was
-taken down on 2026-12-23. Models added later are only in the live list until this table is updated.
+The table shows the chat models (the ones with a `context_length`) when it was last updated. Models added later are only
+in the live list until this table is updated.
 
 | Model id | Context (tokens) | Tools | Inputs |
 |---|---|---|---|
@@ -49,5 +49,5 @@ Start Codex with that profile: `codex --profile tensorfactory` (from Codex 0.134
   [openai/codex](https://github.com/openai/codex) under the Apache-2.0 license, with its six em dashes changed to a
   colon or semicolon (the repo's style rule). Codex refuses a catalog entry without it. The file's `_notice` field says it is modified (Codex ignores the field; 0.172.0 loaded every model in it). Its license is
   [`LICENSE-codex`](LICENSE-codex) and its attribution [`NOTICE`](NOTICE); keep both with the file if you copy it.
-- Codex CLI 0.172.0 loaded the file on 2026-12-08 (`codex debug models`) and listed every id with its context.
+- Codex CLI 0.172.0 loaded the file (`codex debug models`) and listed every id with its context.
   No chat has run through it yet.

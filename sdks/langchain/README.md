@@ -22,5 +22,5 @@ is set.
 ## Status
 
 Not run yet
-Docs: https://docs.langchain.com/oss/python/integrations/chat/openai (checked 2026-12-07)
+Docs: https://docs.langchain.com/oss/python/integrations/chat/openai
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

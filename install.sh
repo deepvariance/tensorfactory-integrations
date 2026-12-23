@@ -12,7 +12,10 @@ CONF_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 TF_DIR=$CONF_HOME/tensorfactory
 KEY_FILE=$TF_DIR/api_key
 KEY_INFO=$TF_DIR/key-info
-TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp hermes openclaw droid"
+TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp hermes openclaw droid claude"
+# These hold one model for a custom provider, so setup asks which. The others get every chat model that calls tools in
+# their own model list (Hermes reads ours live), and the user picks there.
+ONE_MODEL="cline aider interpreter codex"
 BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
 END_MARK='<<< tensorfactory'
 UA='TensorFactory-installer/2'   # the User-Agent of every request this script makes
@@ -34,7 +37,7 @@ sum_of() { if [ -e "$1" ]; then cksum < "$1" | tr -d ' \t'; else echo absent; fi
 COLOR=''
 if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && [ -t 1 ]; then COLOR=1; fi
 paint() { if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
-# The wordmark of assets/banner.png in half blocks, for --help and a first guided setup. Drawn only on a terminal at
+# The wordmark of assets/banner.png in half blocks, for --help, the menu and the guided setup. Drawn only on a terminal at
 # least as wide as it, in a UTF-8 locale (the blocks), never with TERM=dumb. The width is the terminal's own (stty on
 # /dev/tty: inside $(...) stdout is a pipe); a width it can't read draws nothing. False when nothing was drawn.
 banner() {
@@ -54,7 +57,8 @@ name_of() {
     opencode) echo OpenCode ;; cline) echo Cline ;; kilo) echo 'Kilo Code' ;; zed) echo Zed ;; goose) echo Goose ;;
     aider) echo Aider ;; pi) echo Pi ;; interpreter) echo 'Open Interpreter' ;; codex) echo 'Codex CLI' ;;
     qwen) echo 'Qwen Code' ;; crush) echo Crush ;; omp) echo 'oh-my-pi' ;;
-    hermes) echo 'Hermes Agent' ;; openclaw) echo OpenClaw ;; droid) echo 'Factory Droid' ;; *) echo "$1" ;;
+    hermes) echo 'Hermes Agent' ;; openclaw) echo OpenClaw ;; droid) echo 'Factory Droid' ;;
+    claude) echo 'Claude Code' ;; *) echo "$1" ;;
   esac
 }
 
@@ -102,11 +106,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -z "$CMD" ] || [ -z "$TOOL_LIST" ] || [ "$CMD" = uninstall ] || bad_usage "$CMD takes no tool names"
+ASKED=$MODEL   # the --model given, if any
 
 TOOL='' STATE='' MANIFEST=''
 state_of() { TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest; }
 set_up() { [ -s "$TF_DIR/installs/$1/manifest" ]; }
 setup_model() { sed -n 's/^model=//p' "$TF_DIR/installs/$1/info" 2>/dev/null || :; }
+one_model() { case " $ONE_MODEL " in *" $1 "*) ;; *) return 1 ;; esac; }
 installed_tools() { for t in $TOOLS; do if set_up "$t"; then printf '%s ' "$t"; fi; done; }
 
 # Older uninstallers kept backup/ alone after removing an edited setup. An empty manifest isn't that state.
@@ -637,8 +643,39 @@ read_models() {
   curl --connect-timeout 10 --max-time 60 -fsS -H "@$TMP/auth" -A "$UA" "$BASE_URL/models" > "$TMP/models.json" 2>/dev/null \
     && jq -e 'type == "object"' "$TMP/models.json" > /dev/null 2>&1
 }
+# list_all: the models a tool's own list gets, in $TMP/all.json (one object a line) and $TMP/all.tsv (id, name, context):
+# the start model first, then every chat model that is available and calls tools, the most-run first. A name loses any
+# character that could end a string in a settings file.
+list_all() {
+  if have jq; then
+    jq -c --arg m "$MODEL" '
+      def tools: (try .capabilities.tools catch null) as $c | if ($c | type) == "boolean" then $c else .tools == true end;
+      def flagged: has("tools") or ((.capabilities | type) == "object" and (.capabilities | has("tools")));
+      def chat: if has("kind") then .kind == "language" or .kind == "chat"
+        else .context_length != null or (try (.capabilities.context != null) catch false) end;
+      def ready: (.status | if . == null then "available" else . end) == "available";
+      [(.items // .data // [])[] | objects | select((.id | type) == "string" and (.id | test("^[A-Za-z0-9._:/@%+=~-]+$")))] as $rows
+      | [$rows[] | select(chat and ready)] as $chat
+      | (if any($chat[]; flagged) then [$chat[] | select(tools)] else $chat end) as $ok
+      | (.most_run // []) as $top
+      | ([$rows[] | select(.id == $m)][:1] + ([$ok[] | select(.id != $m)] | sort_by(.id as $i | ($top | index($i)) // 1e9)))[]
+      | {id, name: ((.name // .id) | tostring | gsub("[^A-Za-z0-9 ._:+()/-]"; "")),
+         context: ([.context_length, (try .capabilities.context catch null) | numbers | floor | select(. > 0)][0] // 32768)}
+    ' "$TMP/models.json" > "$TMP/all.json" 2>/dev/null || : > "$TMP/all.json"
+    # the model isn't on the list, or there is no list (--model offline): that one alone still goes in first
+    if [ "$(sed -n 1p "$TMP/all.json" | jq -r .id 2>/dev/null)" != "$MODEL" ]; then
+      { jq -nc --arg m "$MODEL" '{id: $m, name: $m, context: 32768}'; cat "$TMP/all.json"; } > "$TMP/all2" && mv "$TMP/all2" "$TMP/all.json"
+    fi
+    jq -r '[.id, .name, .context] | @tsv' "$TMP/all.json" > "$TMP/all.tsv"
+  else printf '%s\t%s\t32768\n' "$MODEL" "$MODEL" > "$TMP/all.tsv"; fi
+}
+count_all() { awk -F '\t' -v least="${1:-0}" '$3 >= least { n++ } END { print n + 0 }' "$TMP/all.tsv"; }   # $1: smallest context
 pick_model() {
-  if [ -n "$MODEL" ]; then read_models || return 0
+  if [ -n "$MODEL" ]; then
+    read_models || { list_all; return 0; }
+    # a mistyped id would be written into the settings, and every call would then fail
+    jq -e --arg m "$MODEL" 'any((.items // .data // [])[] | objects; .id == $m)' "$TMP/models.json" > /dev/null 2>&1 \
+      || die "I don't know the model '$MODEL'. See the models with: $ME models"
   else
     have curl || die "curl is needed to read the model list (or pass --model <id>)."
     have jq || die "jq is needed to read the model list (or pass --model <id>)."
@@ -655,7 +692,8 @@ pick_model() {
       def roomy: ((.context_length // (try .capabilities.context catch null)) | numbers) >= 64000;
       [(.items // .data // [])[] | objects | select(chat and ready)] as $all
       | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end) as $tooled
-      | ($tooled | map(.id)) as $ok | ([$tooled[] | select(roomy)] | map(.id)) as $big
+      | ([$tooled[] | select(.security_restricted != true)] | map(.id)) as $ok
+      | ([$tooled[] | select(roomy and .security_restricted != true)] | map(.id)) as $big
       | def first_of($ids): [(.most_run // [])[] | select(. as $m | $ids | index($m))] + $ids;
         (first_of($big) + first_of($ok))[0] // empty' "$TMP/models.json")
     [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
@@ -666,6 +704,7 @@ pick_model() {
     | numbers][0] // empty' "$TMP/models.json" 2>/dev/null) || :
   CONTEXT=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | (.context_length // (try .capabilities.context catch null))
     | numbers | floor | select(. > 0)][0] // empty' "$TMP/models.json" 2>/dev/null) || :
+  list_all
 }
 # Model ids and the URL go into JSON and YAML as text, so only plain characters are allowed.
 safe() { case $2 in ''|*[!A-Za-z0-9._:/@%+=~-]*) die "$1 '$2' has characters I won't write into a settings file.";; esac; }
@@ -725,15 +764,15 @@ remove_made_folders() {  # remove the folders setup made, deepest first, each on
 jq_set() {
   f=$1; paths=$2; filter=$3; shift 3
   have jq || die "jq is needed for $TOOL's settings. Install jq and run me again."
-  if [ -s "$f" ]; then
+  if has_key "$f" '[^[:space:]]'; then
     jq . "$f" > /dev/null 2>&1 || die "$f has comments or isn't plain JSON, so I won't touch it. Add TensorFactory by hand: see the README."
     src=$f
   else
     echo '{}' > "$TMP/empty.json"; src=$TMP/empty.json
   fi
-  remember "$f" "json $paths"
+  remember "$f" "json $(printf '%s' "$paths" | jq -c .)"   # one line: the manifest holds one file a line
   jq --rawfile key "$KEY_FILE" --arg base "$BASE_URL" --arg model "$MODEL" --arg keyfile "$KEY_FILE" \
-     --argjson context "${CONTEXT:-32768}" "$@" \
+     --argjson context "${CONTEXT:-32768}" --slurpfile all "$TMP/all.json" "$@" \
      '($key | rtrimstr("\n")) as $key | '"$filter" "$src" > "$TMP/out.json"
   put "$f" < "$TMP/out.json"
 }
@@ -749,12 +788,13 @@ mark_insert() {
 
 # ---------- one function per tool ----------
 oc_filter='
-  if has("providers") then
+  ($all | map({(.id): {name: .name}}) | add) as $models
+  | if has("providers") then
     .providers.tensorfactory = {name: "TensorFactory", package: "@opencode/ai/providers/openai-compatible",
-      settings: {baseURL: $base, apiKey: ("{file:" + $keyfile + "}")}, models: {($model): {name: $model}}}
+      settings: {baseURL: $base, apiKey: ("{file:" + $keyfile + "}")}, models: $models}
   else
     .provider.tensorfactory = {npm: "@ai-sdk/openai-compatible", name: "TensorFactory",
-      options: {baseURL: $base, apiKey: ("{file:" + $keyfile + "}")}, models: {($model): {name: $model}}}
+      options: {baseURL: $base, apiKey: ("{file:" + $keyfile + "}")}, models: $models}
   end
   | .model = ("tensorfactory/" + $model)'
 
@@ -791,8 +831,13 @@ install_zed() {
   {
     printf '  "language_models": { "openai_compatible": { "tensorfactory": {\n'
     printf '    "api_url": "%s",\n' "$BASE_URL"
-    printf '    "available_models": [ { "name": "%s", "display_name": "%s (TensorFactory)", "max_tokens": %s,\n' "$MODEL" "$MODEL" "${CONTEXT:-32768}"
-    printf '      "capabilities": { "tools": true, "images": false, "parallel_tool_calls": false, "prompt_cache_key": false } } ] } } },\n'
+    printf '    "available_models": ['; comma=''
+    while IFS='	' read -r id name window; do
+      printf '%s\n      { "name": "%s", "display_name": "%s (TensorFactory)", "max_tokens": %s,\n' "$comma" "$id" "$name" "$window"
+      printf '        "capabilities": { "tools": true, "images": false, "parallel_tool_calls": false, "prompt_cache_key": false } }'
+      comma=','
+    done < "$TMP/all.tsv"
+    printf ' ] } } },\n'
     if ! { [ -e "$ZED_FILE" ] && grep -q '"agent"' "$ZED_FILE"; }; then
       printf '  "agent": { "default_model": { "provider": "tensorfactory", "model": "%s" } },\n' "$MODEL"
     fi
@@ -809,8 +854,13 @@ GOOSE_DIR=$CONF_HOME/goose
 install_goose() {
   f=$GOOSE_DIR/custom_providers/tensorfactory.json
   remember "$f" own
-  printf '{\n  "name": "tensorfactory",\n  "engine": "openai",\n  "display_name": "TensorFactory",\n  "api_key_env": "TENSORFACTORY_API_KEY",\n  "base_url": "%s/chat/completions",\n  "models": [{ "name": "%s", "context_limit": %s }],\n  "supports_streaming": true,\n  "requires_auth": true\n}\n' \
-    "$BASE_URL" "$MODEL" "${CONTEXT:-32768}" | put "$f"
+  models=''
+  while IFS='	' read -r id _ window; do
+    models="${models:+$models,
+    }{ \"name\": \"$id\", \"context_limit\": $window }"
+  done < "$TMP/all.tsv"
+  printf '{\n  "name": "tensorfactory",\n  "engine": "openai",\n  "display_name": "TensorFactory",\n  "api_key_env": "TENSORFACTORY_API_KEY",\n  "base_url": "%s/chat/completions",\n  "models": [%s],\n  "supports_streaming": true,\n  "requires_auth": true\n}\n' \
+    "$BASE_URL" "$models" | put "$f"
   c=$GOOSE_DIR/config.yaml
   if [ -e "$c" ] && grep -Eq '^(active_provider|GOOSE_PROVIDER):' "$c"; then
     GOOSE_HINT="Goose already has a default provider; pick TensorFactory with: goose configure"
@@ -845,9 +895,12 @@ install_omp() {
   { printf '%stensorfactory:\n' "$ind"
     printf '%s  baseUrl: %s\n%s  api: openai-completions\n' "$ind" "$BASE_URL" "$ind"
     printf "%s  apiKey: \"!cat '%s'\"\n" "$ind" "$KEY_FILE"
-    printf '%s  models:\n%s    - id: %s\n%s      contextWindow: %s\n%s      maxTokens: 8192\n' \
-      "$ind" "$ind" "$MODEL" "$ind" "${CONTEXT:-32768}" "$ind"
-    printf '%s      compat:\n%s        maxTokensField: max_tokens\n' "$ind" "$ind"; } > "$TMP/omp"
+    printf '%s  models:\n' "$ind"
+    while IFS='	' read -r id name window; do
+      printf '%s    - id: %s\n%s      name: "%s"\n%s      contextWindow: %s\n%s      maxTokens: 8192\n' \
+        "$ind" "$id" "$ind" "$name" "$ind" "$window" "$ind"
+      printf '%s      compat:\n%s        maxTokensField: max_tokens\n' "$ind" "$ind"
+    done < "$TMP/all.tsv"; } > "$TMP/omp"
   if has_key "$m" '^providers:'; then
     mark_insert "$m" "$TMP/omp" '^providers:' "$ind# $BEGIN_MARK" "$ind# $END_MARK"
   else
@@ -893,28 +946,68 @@ OPENCLAW_DIR=${OPENCLAW_STATE_DIR:-$HOME/.openclaw}
 install_openclaw() {
   jq_set "$OPENCLAW_DIR/openclaw.json" '[["models","providers","tensorfactory"],["agents","defaults","model","primary"]]' '
     .models.providers.tensorfactory = {baseUrl: $base, apiKey: "${TENSORFACTORY_API_KEY}", api: "openai-completions",
-      models: [{id: $model, name: ($model + " (TensorFactory)"), contextWindow: $context, maxTokens: 8192}]}
+      models: [$all[] | {id, name: (.name + " (TensorFactory)"), contextWindow: .context, maxTokens: 8192}]}
     | .agents.defaults.model.primary = ("tensorfactory/" + $model)'
 }
 
-# Factory Droid: one entry in customModels of ~/.factory/settings.json. Its window leaves room for the answer, and when
-# that is under Droid's 250,000-token compaction default (and no limit is set), the limit is lowered to 80% of it.
+# Factory Droid: one entry a model in customModels of ~/.factory/settings.json, for models with more than 16,384 tokens of
+# context. A window leaves room for the answer, and a model whose window is under Droid's 250,000-token compaction
+# default gets a limit of its own at 80% of it, unless the user set one.
 FACTORY_DIR=$HOME/.factory
 install_droid() {
   f=$FACTORY_DIR/settings.json
   [ "${CONTEXT:-32768}" -gt 16384 ] || die "Droid needs a model with more than 16,384 tokens of context; $MODEL has ${CONTEXT:-32768}. Pick another with --model <id>."
-  paths=$(jq -nc --arg m "$MODEL" '[{in: ["customModels"], key: "model", id: $m}]')
-  limit=$(( ${CONTEXT:-32768} - 8192 ))
-  if [ "$limit" -lt 250000 ] && ! { [ -s "$f" ] && jq -e 'has("compactionTokenLimit")' "$f" > /dev/null 2>&1; }; then
-    paths=$(printf '%s' "$paths" | jq -c '. + [["compactionTokenLimit"]]')
-    compact=$((limit * 4 / 5))
-  else compact=''; fi
+  have jq || die "jq is needed for droid's settings. Install jq and run me again."
+  limits='{}'
+  if ! { [ -s "$f" ] && jq -e 'has("compactionTokenLimit")' "$f" > /dev/null 2>&1; }; then
+    set='{}'; if [ -s "$f" ]; then set=$(jq -c '.compactionTokenLimitPerModel // {}' "$f" 2>/dev/null) || set='{}'; fi
+    limits=$(jq -sc --argjson set "$set" '[.[] | select(.context > 16384 and .context - 8192 < 250000)
+      | select(.id as $i | $set | has($i) | not) | {(.id): ((.context - 8192) * 4 / 5 | floor)}] | add // {}' "$TMP/all.json")
+  fi
+  paths=$(jq -sc --argjson limits "$limits" '[.[] | select(.context > 16384) | {in: ["customModels"], key: "model", id}]
+    + [$limits | keys[] | ["compactionTokenLimitPerModel", .]]' "$TMP/all.json")
+  COUNT=$(count_all 16385)
   jq_set "$f" "$paths" '
-    .customModels = ([(.customModels // [])[] | select(.model != $model)]
-      + [{model: $model, displayName: ($model + " (TensorFactory)"), baseUrl: $base, apiKey: "${TENSORFACTORY_API_KEY}",
-          provider: "generic-chat-completion-api", maxOutputTokens: 8192, maxContextLimit: $limit}])
-    | if $compact != "" then .compactionTokenLimit = ($compact | tonumber) else . end' \
-    --argjson limit "$limit" --arg compact "$compact"
+    [$all[] | select(.context > 16384)] as $fit | ($fit | map(.id)) as $ids
+    | .customModels = ([(.customModels // [])[] | select(.model as $m | $ids | index([$m]) | not)]
+      + [$fit[] | {model: .id, displayName: (.name + " (TensorFactory)"), baseUrl: $base, apiKey: "${TENSORFACTORY_API_KEY}",
+          provider: "generic-chat-completion-api", maxOutputTokens: 8192, maxContextLimit: (.context - 8192)}])
+    | if $limits != {} then .compactionTokenLimitPerModel = ((.compactionTokenLimitPerModel // {}) + $limits) else . end' \
+    --argjson limits "$limits"
+}
+
+# Claude Code: the user's settings.json sends it to our Messages API. It reads the key with cat (apiKeyHelper), its /model
+# list holds our models instead of Claude's, whose ids answer 404 here, and each alias it calls by itself (opus, haiku for
+# background work, the auto-mode check) is the start model. The empty variables beat ones the shell exports or the file
+# had: another key ranks above the helper and must not be sent to us, nor may a header with a gateway's secret, a cloud
+# provider's switch would win over the URL, and ANTHROPIC_MODEL over the start model. A gateway the user had before comes
+# back on uninstall.
+# Claude Code doesn't know these models' windows: [1m] after an id says 1M tokens, and one number says it for all the
+# others, so that is the smallest of them. Under 64,000 tokens its own instructions leave no room, so such models stay out.
+CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+install_claude() {
+  f=$CLAUDE_DIR/settings.json
+  [ "${CONTEXT:-32768}" -ge 64000 ] || die "Claude Code needs a model with at least 64,000 tokens of context; $MODEL has ${CONTEXT:-32768}. Pick another with --model <id>."
+  safe_path "$KEY_FILE"
+  COUNT=$(count_all 64000)
+  jq_set "$f" '[["apiKeyHelper"],["model"],["modelPicker"],["env","ANTHROPIC_BASE_URL"],["env","ANTHROPIC_API_KEY"],
+      ["env","ANTHROPIC_AUTH_TOKEN"],["env","ANTHROPIC_CUSTOM_HEADERS"],["env","ANTHROPIC_MODEL"],
+      ["env","CLAUDE_CODE_USE_BEDROCK"],["env","CLAUDE_CODE_USE_VERTEX"],["env","CLAUDE_CODE_USE_FOUNDRY"],
+      ["env","CLAUDE_CODE_USE_ANTHROPIC_AWS"],["env","CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"],["env","CLAUDE_CODE_USE_MANTLE"],
+      ["env","ANTHROPIC_DEFAULT_OPUS_MODEL"],["env","ANTHROPIC_DEFAULT_SONNET_MODEL"],
+      ["env","ANTHROPIC_DEFAULT_HAIKU_MODEL"],["env","ANTHROPIC_DEFAULT_FABLE_MODEL"],["env","CLAUDE_CODE_AUTO_MODE_MODEL"],
+      ["env","CLAUDE_CODE_MAX_CONTEXT_TOKENS"]]' '
+    def called: if .context >= 1000000 then .id + "[1m]" else .id end;
+    [$all[] | select(.context >= 64000)] as $fit | ($fit[0] | called) as $start
+    | .apiKeyHelper = ("cat \u0027" + $keyfile + "\u0027") | .model = $start
+    | .modelPicker = {replaceBuiltInOptions: true, options: [$fit[] | {model: called, label: .name, description: .id}]}
+    | .env = ((.env // {}) + {ANTHROPIC_BASE_URL: ($base | sub("/v1/?$"; "")), ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_CUSTOM_HEADERS: "", ANTHROPIC_MODEL: "",
+        CLAUDE_CODE_USE_BEDROCK: "", CLAUDE_CODE_USE_VERTEX: "", CLAUDE_CODE_USE_FOUNDRY: "",
+        CLAUDE_CODE_USE_ANTHROPIC_AWS: "", CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "", CLAUDE_CODE_USE_MANTLE: "",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: $start, ANTHROPIC_DEFAULT_SONNET_MODEL: $start, ANTHROPIC_DEFAULT_HAIKU_MODEL: $start,
+        ANTHROPIC_DEFAULT_FABLE_MODEL: $start, CLAUDE_CODE_AUTO_MODE_MODEL: $start,
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: ([$fit[].context | select(. < 1000000)] | min // 1000000 | tostring)})'
 }
 
 # cat_nl <file>: print the file (if any), ending it with a line break when its last line has none
@@ -953,7 +1046,7 @@ install_pi() {
   safe_path "$KEY_FILE"
   jq_set "$PI_DIR/models.json" '[["providers","tensorfactory"]]' '
     .providers.tensorfactory = {baseUrl: $base, api: "openai-completions", apiKey: ("!cat \u0027" + $keyfile + "\u0027"),
-      models: [{id: $model, contextWindow: $context}]}'
+      models: [$all[] | {id, name, contextWindow: .context}]}'
   jq_set "$PI_DIR/settings.json" '[["defaultProvider"],["defaultModel"]]' '.defaultProvider = "tensorfactory" | .defaultModel = $model'
 }
 
@@ -991,12 +1084,15 @@ install_codex() {
     "model_context_window = ${CONTEXT:-32768}"
 }
 
-# Qwen Code: an OpenAI-compatible model in ~/.qwen/settings.json, its key read from TENSORFACTORY_API_KEY.
+# Qwen Code: OpenAI-compatible models in ~/.qwen/settings.json, their key read from TENSORFACTORY_API_KEY.
 install_qwen() {
+  have jq || die "jq is needed for qwen's settings. Install jq and run me again."
   jq_set "${QWEN_HOME:-$HOME/.qwen}/settings.json" \
-    "[{\"in\":[\"modelProviders\",\"openai\"],\"id\":\"$MODEL\"},[\"security\",\"auth\",\"selectedType\"],[\"model\",\"name\"]]" '
-    .modelProviders.openai = ([{id: $model, name: ($model + " (TensorFactory)"), envKey: "TENSORFACTORY_API_KEY", baseUrl: $base,
-        generationConfig: {contextWindowSize: $context}}] + ((.modelProviders.openai // []) | map(select(.id != $model))))
+    "$(jq -sc '[["model","name"],["security","auth","selectedType"]] + [.[] | {in: ["modelProviders","openai"], id}]' "$TMP/all.json")" '
+    ($all | map(.id)) as $ids
+    | .modelProviders.openai = ([$all[] | {id, name: (.name + " (TensorFactory)"), envKey: "TENSORFACTORY_API_KEY", baseUrl: $base,
+        generationConfig: {contextWindowSize: .context}}]
+      + ((.modelProviders.openai // []) | map(select(.id as $i | $ids | index([$i]) | not))))
     | .security.auth.selectedType = "openai" | .model.name = $model'
 }
 
@@ -1008,14 +1104,16 @@ install_crush() {
     jq_set "$CRUSH_DIR/crush.json" '[["providers","tensorfactory"],["models","large"],["models","small"]]' '
       .providers.tensorfactory = {name: "TensorFactory", type: "openai-compat", base_url: $base,
         api_key: ("$(cat \u0027" + $keyfile + "\u0027)"),
-        models: [{id: $model, name: $model, context_window: $context, default_max_tokens: 8192}]}
+        models: [$all[] | {id, name, context_window: .context, default_max_tokens: 8192}]}
       | .models.large = {provider: "tensorfactory", model: $model} | .models.small = {provider: "tensorfactory", model: $model}'
     return
   fi
   if has_key "$CRUSH_DIR/crushrc" 'provider add tensorfactory'; then die "$CRUSH_DIR/crushrc already adds a tensorfactory provider."; fi
   {
     printf 'provider add tensorfactory --type completions --base-url "%s" --api-key "$(cat %s)"\n' "$BASE_URL" "'$KEY_FILE'"
-    printf 'model add tensorfactory/%s --name "%s" --context-window %s --default-max-tokens 8192\n' "$MODEL" "$MODEL" "${CONTEXT:-32768}"
+    while IFS='	' read -r id name window; do
+      printf 'model add tensorfactory/%s --name "%s" --context-window %s --default-max-tokens 8192\n' "$id" "$name" "$window"
+    done < "$TMP/all.tsv"
     printf 'model large tensorfactory/%s\nmodel small tensorfactory/%s\n' "$MODEL" "$MODEL"
   } | append_block "$CRUSH_DIR/crushrc"
 }
@@ -1028,12 +1126,14 @@ undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths ins
     # Decide against the current document, not one with half of a provider/model pair already restored.
     . as $current |
     def switched($p):
-      if $p == ["model"] or $p == ["agents","defaults","model","primary"] then
+      if $tool == "claude" then ($current.apiKeyHelper // "" | tostring | contains("/tensorfactory/api_key") | not)
+      elif $p == ["model"] or $p == ["agents","defaults","model","primary"] then
         (($current | getpath($p)) // "" | tostring | startswith("tensorfactory/") | not)
       elif $tool == "pi" and ($p == ["defaultProvider"] or $p == ["defaultModel"]) then $current.defaultProvider != "tensorfactory"
       elif $tool == "crush" and $p[0] == "models" then ($current | getpath($p)).provider != "tensorfactory"
       elif $tool == "qwen" then
-        $current.model.name != $paths[0].id or ($p != ["model","name"] and $current.security.auth.selectedType != "openai")
+        ([$current.modelProviders.openai[]? | select(.envKey == "TENSORFACTORY_API_KEY") | .id] | index([$current.model.name]) | not)
+          or ($p != ["model","name"] and $current.security.auth.selectedType != "openai")
       elif $p == ["lastUsedProvider"] then $current.lastUsedProvider != "openai-compatible"
       elif $p == ["actModeApiProvider"] then $current.actModeApiProvider != "openai"
       elif $p == ["planModeApiProvider"] then $current.planModeApiProvider != "openai"
@@ -1099,7 +1199,9 @@ undo_files() {
         kept="$kept
   $p (you edited it after setup, so it stays; delete it if you don't need it)"
       else put "$p" < "$staged"; fi
-      if [ "$b" != absent ]; then
+      # A repair sets the tool up again right away, and that backs up the file with their edits. The older copy can hold
+      # a token, so it isn't left lying around.
+      if [ "$b" != absent ] && [ "${1:-}" != repair ]; then
         # Outside TF_DIR: remove and later setups must not erase the copy we tell the user about.
         [ -n "$archive" ] || archive=$(mktemp -d "$CONF_HOME/tensorfactory-backup.XXXXXX")
         kept="$kept
@@ -1168,10 +1270,11 @@ found() {
     hermes) cmd_or_dir hermes "$HERMES_DIR" ;;
     openclaw) cmd_or_dir openclaw "$OPENCLAW_DIR" ;;
     droid) cmd_or_dir droid "$FACTORY_DIR" ;;
+    claude) cmd_or_dir claude "$CLAUDE_DIR" ;;
     *) return 1 ;;
   esac
 }
-# install_cmd <tool>: the tool's own install command, from its official docs (read 2026-12-08), for what this computer
+# install_cmd <tool>: the tool's own install command, from its official docs, for what this computer
 # has; nothing when it needs something missing. The sources are in docs/installers.md. Only run on a yes, never with --yes.
 install_cmd() {
   case $1 in
@@ -1191,6 +1294,7 @@ install_cmd() {
     hermes) have bash && echo 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash' ;;
     openclaw) have bash && echo 'curl -fsSL https://openclaw.ai/install.sh | bash' ;;
     droid) echo 'curl -fsSL https://app.factory.ai/cli | sh' ;;
+    claude) have bash && echo 'curl -fsSL https://claude.ai/install.sh | bash' ;;
   esac
 }
 # Another project's installer runs without TENSORFACTORY_API_KEY in its environment.
@@ -1224,23 +1328,65 @@ found_not_set_up() { for t in $TOOLS; do if ! set_up "$t" && found "$t" > /dev/n
 
 # ---------- one tool ----------
 tool_hints() {
-  say "TensorFactory is set up in $TOOL with $MODEL."
+  if [ -n "$COUNT" ]; then say "TensorFactory is set up in $TOOL with $COUNT models. It starts with $MODEL."
+  else say "TensorFactory is set up in $TOOL with $MODEL."; fi
   case $TOOL in
     opencode|kilo) say "Your key is read from $KEY_FILE." ;;
     cline) say "Reload VS Code (or restart the Cline CLI) to use it." ;;
     pi|interpreter|codex|crush|omp) say "Your key is read from $KEY_FILE each time." ;;
+    claude)
+      say "Claude Code now uses TensorFactory and your credit, not your Claude plan or Anthropic key. Pick a model with /model."
+      say "Your key is read from $KEY_FILE each time." ;;
     aider) say "Aider reads the key from $TF_DIR/aider.env, so your own OPENAI_API_KEY stays as it is elsewhere." ;;
-    hermes) say "Hermes reads the key from $HERMES_DIR/.env."; [ -z "$HERMES_HINT" ] || say "$HERMES_HINT" ;;
+    hermes) say "Switch to any other model with /model custom:<id>. $ME models lists the ids."
+      say "Hermes reads the key from $HERMES_DIR/.env."; [ -z "$HERMES_HINT" ] || say "$HERMES_HINT" ;;
     zed|goose|qwen|openclaw|droid)
       say "$TOOL reads the key from TENSORFACTORY_API_KEY. Add this line to your shell profile, then restart $TOOL:"
       say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
       [ -z "$GOOSE_HINT" ] || say "$GOOSE_HINT" ;;
   esac
   [ -z "$OMP_HINT" ] || say "$OMP_HINT"
-  [ "$TOOL" != droid ] || say "Pick it in Droid under Custom Models in /model."
+  [ "$TOOL" != droid ] || say "Pick one in Droid under Custom Models in /model."
   [ "$TOOL" != omp ] || say "The first time, oh-my-pi sends a few short test requests to learn how the model's thinking switches on and off."
   [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
   [ -n "${WIZARD:-}" ] || say "Undo: $ME $TOOL --uninstall"
+}
+# picked_model: the start model the tool's own settings name now, when it is one of ours: a pick with /model is saved there
+picked_model() {
+  case $TOOL in
+    claude) f=$CLAUDE_DIR/settings.json; e='.model' ;;
+    opencode|kilo) f=$(json_of "$CONF_HOME/$TOOL/$TOOL"); e='.model | ours' ;;
+    openclaw) f=$OPENCLAW_DIR/openclaw.json; e='.agents.defaults.model.primary | ours' ;;
+    pi) f=$PI_DIR/settings.json; e='select(.defaultProvider == "tensorfactory") | .defaultModel' ;;
+    qwen) f=${QWEN_HOME:-$HOME/.qwen}/settings.json; e='.model.name' ;;
+    crush) f=$CRUSH_DIR/crush.json; e='.models.large | select(.provider == "tensorfactory") | .model' ;;
+    *) return 0 ;;
+  esac
+  id=$(jq -r 'def ours: strings | select(startswith("tensorfactory/")) | sub("^tensorfactory/"; "");
+    '"$e"' | strings | sub("\\[1m\\]$"; "")' "$f" 2>/dev/null) || return 0
+  if [ -n "$id" ] && listed "$id"; then printf '%s\n' "$id"; fi
+}
+listed() { chat_models | cut -f1 | grep -Fqx "$1"; }
+# keep_setup: a copy of every file of the tool's setup and of its records, in WAS, before it comes out to go in again
+keep_setup() {
+  copy=$TMP/was-$TOOL; rm -rf "$copy"; mkdir -p "$copy/files"; cp -pR "$STATE" "$copy/state"
+  row=0
+  while IFS='	' read -r p _; do
+    row=$((row + 1)); if [ -e "$p" ]; then cp -p "$p" "$copy/files/$row"; fi
+  done < "$MANIFEST"
+  WAS=$copy
+}
+# take_back: the end of a setup that failed. What it wrote goes, and the setup from before comes back as it was.
+take_back() {
+  if [ -n "$INSTALLING" ]; then INSTALLING=''; seal; uninstall > /dev/null 2>&1 || true; fi
+  [ -n "$WAS" ] || return 0
+  row=0
+  while IFS='	' read -r p _; do
+    row=$((row + 1))
+    if [ -e "$WAS/files/$row" ]; then mkdir -p "$(dirname "$p")"; cp -p "$WAS/files/$row" "$p"; else rm -f "$p"; fi
+  done < "$WAS/state/manifest"
+  rm -rf "$STATE"; mkdir -p "$TF_DIR/installs"; cp -pR "$WAS/state" "$STATE"
+  say "Your setup from before is unchanged."
 }
 # run_tool <tool>: set it up in a subshell. A setup that stops halfway is rolled back, so it leaves every file as it
 # found it, and the other tools in this run go on.
@@ -1249,18 +1395,28 @@ try_tool() { set +e; run_tool "$1"; RC=$?; set -e; return 0; }
 run_tool() {
   (
     set -e
-    state_of "$1"; KEEP_KEY=1
-    if [ -s "$MANIFEST" ]; then say "TensorFactory is already set up in $TOOL. To change it, run with --uninstall first."; exit 0; fi
-    INSTALLING=''
-    trap 'if [ -n "$INSTALLING" ]; then INSTALLING=""; seal; uninstall > /dev/null 2>&1 || true; fi' EXIT
+    state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS=''
+    trap take_back EXIT
     trap 'exit 1' INT TERM
+    # Set up before: ours comes out and goes in again, so the same command brings models added since, or another --model.
+    # Without one it keeps the model picked in the tool, else the one of the last setup, while that is still listed.
+    if [ -s "$MANIFEST" ]; then
+      had=$(picked_model); [ -n "$had" ] || had=$(setup_model "$TOOL")
+      prepare_undo || exit 1
+      keep_setup
+      uninstall repair > /dev/null
+      # shellcheck disable=SC2030,SC2031  # on purpose: the model is this tool's alone, not the next one's
+      if [ -z "$ASKED" ] && [ -n "$had" ] && [ "$had" != "$MODEL" ] && listed "$had"; then MODEL=$had; pick_model; fi
+    fi
     mkdir -p "$STATE"; : > "$MANIFEST"
-    GOOSE_HINT='' OMP_HINT='' HERMES_HINT=''
+    GOOSE_HINT='' OMP_HINT='' HERMES_HINT='' COUNT=''
+    if ! one_model "$TOOL" && [ "$TOOL" != hermes ]; then COUNT=$(count_all); fi   # how many models its own list gets
     INSTALLING=1
     "install_$TOOL"
+    [ "$COUNT" != 1 ] || COUNT=''
     seal
-    INSTALLING=''
-    printf 'model=%s\nwhen=%s\nmanifest=%s\n' "$MODEL" "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" > "$STATE/info"
+    printf 'model=%s\nwhen=%s\nmanifest=%s\nmodels=%s\n' "$MODEL" "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" "$COUNT" > "$STATE/info"
+    INSTALLING='' WAS=''
     tool_hints
   )
 }
@@ -1271,6 +1427,7 @@ JQ_USD='def usd: if . == null then null elif . < 0.01 then "$\(.)" else "$" + ((
   | if test("\\.[0-9]$") then . + "0" elif test("\\.") then . else . + ".00" end) end;
   def size: if . >= 1000000 then "\((. / 1048576 * 10 | round) / 10)M" else "\((. / 1024) | round)K" end;'
 # chat_models: one line per chat model, most-run first: id <tab> "$in / $out per 1M tokens, 256K context"
+# shellcheck disable=SC2031  # run_tool's own MODEL is meant to stay in its subshell
 chat_models() {
   jq -r "$JQ_USD"'
     def chat: if has("kind") then .kind == "language" or .kind == "chat"
@@ -1342,7 +1499,9 @@ status() {
       m=$(setup_model "$t")
       if [ -z "$m" ]; then say "    $(cross) $n: setup record incomplete. Run: $ME doctor"; continue; fi
       w=$(sed -n 's/^when=//p' "$TF_DIR/installs/$t/info" 2>/dev/null || :)
-      say "    $(tick) $(printf '%-17s' "$n") set up with $m${w:+ on $w}"
+      many=$(sed -n 's/^models=//p' "$TF_DIR/installs/$t/info" 2>/dev/null || :)
+      if [ -n "$many" ]; then say "    $(tick) $(printf '%-17s' "$n") set up with $many models${w:+ on $w}, starts with $m"
+      else say "    $(tick) $(printf '%-17s' "$n") set up with $m${w:+ on $w}"; fi
     elif why=$(found "$t"); then say "    $(paint 33 '·') $(printf '%-17s' "$n") found ($why), not set up"
     else say "    $(dim "- $(printf '%-17s' "$n") not found")"; fi
   done
@@ -1370,7 +1529,7 @@ doctor() {
       if [ ! -e "$p" ]; then bad="$p is gone"; break; fi
       [ "$(sum_of "$p")" = "$s" ] || changed="${changed:+$changed, }$p"
     done < "$MANIFEST"
-    if [ -z "$bad" ] && [ -n "$m" ] && [ -n "$models_ok" ] && ! chat_models | cut -f1 | grep -Fqx "$m"; then
+    if [ -z "$bad" ] && [ -n "$m" ] && [ -n "$models_ok" ] && ! listed "$m"; then
       bad="its model $m is no longer listed"
     fi
     if [ -n "$bad" ]; then say "  $(cross) $n: $bad"; problems=$((problems + 1)); fixes="$fixes $t"
@@ -1386,12 +1545,11 @@ doctor() {
     fi
   fi
   for t in $fixes; do
-    if [ -n "$YES" ] || { can_ask && ask_yes "Set $(name_of "$t") up again with the default model?"; }; then
+    if [ -n "$YES" ] || { can_ask && ask_yes "Set $(name_of "$t") up again?"; }; then
       state_of "$t"; prepare_undo || continue
       MODEL=''; pick_model
-      KEEP_KEY=1; uninstall repair; KEEP_KEY=''
-      t=$TOOL; try_tool "$t" > /dev/null
-      if [ "$RC" -eq 0 ]; then say "  $(tick) $(name_of "$t") set up again with $MODEL"; problems=$((problems - 1))
+      try_tool "$t" > /dev/null
+      if [ "$RC" -eq 0 ]; then say "  $(tick) $(name_of "$t") set up again with $(setup_model "$t")"; problems=$((problems - 1))
       else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: $ME $t"; fi
     fi
   done
@@ -1400,11 +1558,9 @@ doctor() {
 }
 
 # ---------- the guided setup ----------
-# draw_title <plain title>: the wordmark at a first run (no key, no tool set up yet) and each time this runs as the
-# installer script itself (no wrapper's TF_CMD: curl | sh). Otherwise, or where it can't be drawn, the plain title.
+# draw_title <plain title>: the wordmark, or the plain title where it can't be drawn
 draw_title() {
-  if { [ -z "${TF_CMD:-}" ] || { [ ! -d "$TF_DIR/installs" ] && [ ! -s "$KEY_FILE" ]; }; } && banner; then :
-  else say "$(bold "$1")"; fi
+  banner || say "$(bold "$1")"
   say ''
 }
 wizard() {
@@ -1432,12 +1588,22 @@ wizard() {
   tag='suggested'
   if [ -n "$MODEL" ]; then safe "the model id" "$MODEL"; tag='your --model'; fi
   pick_model
-  say ''
-  pick_model_from_list 'Which model should they start with?' "$tag" || exit 1
+  # only a tool that holds one model needs the question; the others get them all
+  names='' ones=''
+  for t in $CHOSEN; do
+    names="${names:+$names, }$(name_of "$t")"
+    if one_model "$t"; then ones="${ones:+$ones, }$(name_of "$t")"; fi
+  done
+  if [ -n "$ones" ]; then
+    say ''
+    pick_model_from_list "$ones: which model?" "$tag" || exit 1
+  fi
   safe "the model id" "$MODEL"
-  names=''; for t in $CHOSEN; do names="${names:+$names, }$(name_of "$t")"; done
   say ''
-  ask_yes "Set up $names with $MODEL?" || { say "Stopped."; return 0; }
+  if [ "$ones" = "$names" ] || [ "$(count_all)" = 1 ]; then with="with $MODEL"
+  elif [ -n "$ones" ]; then with="with $MODEL, and every model in the rest"
+  else with="with all $(count_all) models"; fi
+  ask_yes "Set up $names $with?" || { say "Stopped."; return 0; }
   say ''
   for t in $CHOSEN; do if ! found "$t" > /dev/null; then offer_install "$t"; fi; done
   ok_n=0 fail_n=0
@@ -1472,7 +1638,7 @@ JQ_MODEL="$JQ_USD"'
       elif (.price_per_image_usd | type) == "number" then "\(.price_per_image_usd | usd) per image"
       else empty end;
   def ctx: .context_length | numbers | select(. > 0) | "\(size) context";
-  def stat: .stats | objects | select(.p95_s != null) | "p95 \(.p95_s) s, \(.success_pct)% of \(.runs) runs worked";
+  def stat: .stats | objects | select(.p95_s != null) | "p95 \(.p95_s) s, \(.success_pct)% worked";
   def soon: (.status // "available") != "available";
   def models: [(.items // .data // [])[] | objects];'
 # check_service: is the API up? GET /models needs no key. SERVICE_MS: how long it took; the list is in $TMP/models.json
@@ -1526,9 +1692,9 @@ show_model_page() {
       (price | "    Price:    \(.)"),
       (.context_length | numbers | select(. > 0) | "    Context:  \(size) tokens"),
       (.stats | objects | select(.p95_s != null)
-        | "    Recently: \(.success_pct)% of \(.runs) runs worked in the last \(.window_days) days, p95 \(.p95_s) s")' \
+        | "    Recently: \(.success_pct)% worked, p95 \(.p95_s) s")' \
     "$TMP/models.json" > "$TMP/page"
-  chat=''; if chat_models | cut -f1 | grep -Fqx "$id"; then chat=1; fi
+  chat=''; if listed "$id"; then chat=1; fi
   sed 's/^/ /' "$TMP/page" >&4
   if [ -n "$chat" ]; then ask_out "$(dim '    t to time it, any other key to go back')"
   else ask_out "$(dim '    any key to go back')"; fi
@@ -1619,7 +1785,7 @@ run_speedtest() {
   if [ -n "$MODEL" ]; then
     safe "the model id" "$MODEL"
     read_models || die "couldn't read $BASE_URL/models. Check the key and your connection."
-    chat_models | cut -f1 | grep -Fqx "$MODEL" || die "$MODEL isn't a chat model you can call now. See the models with: $ME models"
+    listed "$MODEL" || die "$MODEL isn't a chat model you can call now. See the models with: $ME models"
     pick_model
   else
     can_ask || die "name the model: $ME speedtest --model <id> (see them with: $ME models)"

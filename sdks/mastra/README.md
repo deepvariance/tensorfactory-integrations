@@ -29,5 +29,5 @@ Always pass `apiKey`: if it is undefined, `createOpenAI()` falls back to `OPENAI
 ## Status
 
 Not run yet
-Docs: https://mastra.ai/models (checked 2026-12-07)
+Docs: https://mastra.ai/models
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

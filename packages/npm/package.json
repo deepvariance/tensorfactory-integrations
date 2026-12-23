@@ -1,7 +1,7 @@
 {
   "name": "tensorfactory",
-  "version": "0.4.0",
-  "description": "TensorFactory in your terminal: set up open models in your coding tools and run secure sandboxes",
+  "version": "0.4.1",
+  "description": "TensorFactory in your terminal: set up open models in your coding tools and run sandboxes",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/deepvariance/tensorfactory-integrations.git", "directory": "packages/npm" },
   "homepage": "https://github.com/deepvariance/tensorfactory-integrations/tree/main/packages/npm#readme",
