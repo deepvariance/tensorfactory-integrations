@@ -21,7 +21,7 @@ let server;
 let baseUrl;
 let seen; // every HTTP request and every upgrade: {method, url, auth}
 let sessions; // every WebSocket: {url, auth, frames: [client frames], masked, pongs}
-let reply; // (request) => [status, body] for plain routes, or a promise of it
+let reply; // (request) => [status, body] for plain routes, or a promise of it; [0] leaves an upgrade unanswered
 let program; // (conn, start) => void: the stand-in program behind one WebSocket
 
 /** One accepted WebSocket on the server side. */
@@ -117,6 +117,9 @@ class Conn {
   }
 }
 
+const STOPPED = `Stopped sandbox ${ID}. It is not charged while stopped, and its files stay. Open it: tensorfactory sandbox ssh ${ID}. Delete it: tensorfactory sandbox rm ${ID}\n`;
+const LEFT = `Sandbox ${ID} runs and is charged until it is idle for 300 s. Stop it now: tensorfactory sandbox stop ${ID}\n`;
+
 /** Collects stdin frames until close_stdin, then calls done(bytes). Each frame is taken at once, as a quick program would. */
 function readStdin(conn, done) {
   const parts = [];
@@ -145,6 +148,7 @@ before(async () => {
     const r = { method: 'UPGRADE', url: req.url, auth: req.headers.authorization };
     seen.push(r);
     const [status, body] = reply(r);
+    if (status === 0) return;
     if (status !== 101) {
       const text = JSON.stringify(body);
       const location = status === 302 ? 'location: https://example.com/elsewhere\r\n' : '';
@@ -313,7 +317,7 @@ test('a missing id says so and opens nothing', async () => {
   assert.equal(sessions.length, 0);
 });
 
-test('a stopped sandbox is resumed first, with one line, and left running', async () => {
+test('a stopped sandbox is resumed first, with one line, and one at the end says that it is left running', async () => {
   reply = (q) => {
     if (q.method === 'UPGRADE') return [101];
     if (q.url.endsWith('/resume')) return [200, BOX];
@@ -321,7 +325,7 @@ test('a stopped sandbox is resumed first, with one line, and left running', asyn
   };
   const r = await cli(['sandbox', 'run', ID, 'true']);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stderr, `Sandbox ${ID} is stopped. Resuming it.\n`);
+  assert.equal(r.stderr, `Sandbox ${ID} is stopped. Resuming it.\n${LEFT}`);
   assert.deepEqual(seen.map((q) => `${q.method} ${q.url}`), [`GET /v1/sandboxes/${ID}`, `POST /v1/sandboxes/${ID}/resume`, `UPGRADE /v1/sandboxes/${ID}/attach`]);
 });
 
@@ -552,18 +556,17 @@ test('create without a terminal prints the sandbox as before, and --open omp add
   assert.match(bad.stderr, /--open takes opencode, omp, pi, shell or none/);
 });
 
-const STOPPED = `Stopped sandbox ${ID}. It is not charged while stopped, and its files stay. Open it: tensorfactory sandbox ssh ${ID}. Delete it: tensorfactory sandbox rm ${ID}\n`;
-
 test('a signal during the create, the upload or the run stops the sandbox first, and a second one does not end that', posix, async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'job.py'), 'print(1)\n');
   const { signals } = os.constants;
-  for (const [when, signal] of [['create', 'SIGINT'], ['upload', 'SIGINT'], ['upload', 'SIGHUP'], ['run', 'SIGTERM'], ['run', 'SIGINT']]) {
+  for (const [when, signal] of [['create', 'SIGINT'], ['opening', 'SIGINT'], ['upload', 'SIGINT'], ['upload', 'SIGHUP'], ['run', 'SIGTERM'], ['run', 'SIGINT']]) {
     seen = [];
     sessions = [];
     let child;
     reply = (q) => {
-      if (q.method === 'UPGRADE') return [101];
+      if (q.method === 'UPGRADE' && when === 'opening') child.kill(signal);
+      if (q.method === 'UPGRADE') return when === 'opening' ? [0] : [101];
       const stop = q.url.endsWith('/stop');
       if (stop) child.kill('SIGTERM');
       else if (when === 'create') child.kill(signal);
@@ -577,7 +580,7 @@ test('a signal during the create, the upload or the run stops the sandbox first,
     };
     const r = await cli(['sandbox', 'create', '--', 'job.py'], { cwd: dir, spawned: (c) => (child = c) });
     assert.equal(r.status, 128 + signals[signal], `${when} ${signal}: ${r.stderr}`);
-    const attaches = { create: 0, upload: 1, run: 2 }[when];
+    const attaches = { create: 0, opening: 1, upload: 1, run: 2 }[when];
     assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['POST/v1/sandboxes', ...Array(attaches).fill('UPGRADE/attach'), 'POST/stop'], when);
     const lines = [`Created sandbox ${ID}.\n`, 'Stopping the sandbox. This can take a moment.\n'];
     assert.equal(r.stderr, (when === 'create' ? lines.reverse() : lines).join('') + STOPPED);
@@ -593,12 +596,40 @@ test('an output closed early (| head) still stops the sandbox', posix, async () 
   };
   const r = await cli(['sandbox', 'create', '--', 'yes'], { spawned: (c) => c.stdout.once('data', () => c.stdout.destroy()) });
   assert.equal(r.status, 1);
-  assert.ok(r.stderr.endsWith(STOPPED), r.stderr);
+  assert.equal(r.stderr, `Created sandbox ${ID}.\nStopping the sandbox. This can take a moment.\n${STOPPED}`);
   assert.equal(seen.at(-1).url, `/v1/sandboxes/${ID}/stop`);
 });
 
+test('Ctrl-C while a plain create waits says how to find the sandbox; in run it says that a resumed one runs on', posix, async () => {
+  let child;
+  const spawned = (c) => (child = c);
+  const later = (answer) => new Promise((resolve) => setTimeout(resolve, 300, answer));
+  reply = () => {
+    child.kill('SIGINT');
+    return later([201, BOX]);
+  };
+  let r = await cli(['sandbox', 'create'], { spawned });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [130, '', 'The sandbox may still be starting. Check it with: tensorfactory sandbox list\n']);
+  // while the resume waits, while the connection opens, and while the program runs
+  const resuming = `Sandbox ${ID} is stopped. Resuming it.\n`;
+  for (const when of ['resume', 'opening', 'run']) {
+    reply = (q) => {
+      if (q.method === 'GET') return [200, { ...BOX, status: 'stopped' }];
+      const now = q.method === 'UPGRADE' ? 'opening' : 'resume';
+      if (now === when) child.kill('SIGINT');
+      if (now === 'resume') return later([200, BOX]);
+      return when === 'opening' ? [0] : [101];
+    };
+    program = (conn) => {
+      conn.send({ type: 'ready' });
+      child.kill('SIGINT');
+    };
+    r = await cli(['sandbox', 'run', ID, 'sleep', '99'], { spawned });
+    assert.deepEqual([r.status, r.stderr], [130, resuming + (when === 'resume' ? LEFT.replace('runs', 'may still run') : LEFT)], when);
+  }
+});
+
 test('a program that cannot start in a sandbox this command resumed: says that it runs, is charged, and how to stop it', async () => {
-  const left = `Sandbox ${ID} runs and is charged until it is idle for 300 s. Stop it now: tensorfactory sandbox stop ${ID}\n`;
   const refused = [503, { error: { type: 'sandbox_unavailable', message: 'Sandboxes are not available right now.' } }];
   let status = 'stopped';
   let after = 'running';
@@ -612,12 +643,12 @@ test('a program that cannot start in a sandbox this command resumed: says that i
   };
   let r = await cli(['sandbox', 'run', ID, 'true']);
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, `Sandbox ${ID} is stopped. Resuming it.\nSandboxes are not available right now.\n${left}`);
+  assert.equal(r.stderr, `Sandbox ${ID} is stopped. Resuming it.\nSandboxes are not available right now.\n${LEFT}`);
   // it was running before: nothing this command started
   r = await cli(['sandbox', 'run', ID, 'true']);
   assert.equal(r.stderr, 'Sandboxes are not available right now.\n');
   // the API can't be asked, and the API says it does not run
-  for (const [state, end] of [['gone', left.replace('runs', 'may still run')], ['failed', '']]) {
+  for (const [state, end] of [['gone', LEFT.replace('runs', 'may still run')], ['failed', '']]) {
     [status, after] = ['stopped', state];
     r = await cli(['sandbox', 'run', ID, 'true']);
     assert.equal(r.stderr, `Sandbox ${ID} is stopped. Resuming it.\nSandboxes are not available right now.\n${end}`);
@@ -666,10 +697,10 @@ const RESET = '\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\
 
 /**
  * Runs `sandbox ssh` (or `args`) in a real pty, 24x80, from a shell that saves `stty -a` before and after. The driver types Ctrl-C
- * once "hello from the sandbox" shows, and resizes to 50x132 once "ctrl-c reached" shows. Answers the exit status, all
+ * once `typeAt` shows, and resizes to 50x132 once "ctrl-c reached" shows. Answers the exit status, all
  * the pty showed, and whether the terminal's modes came back as they were.
  */
-async function sshInPty(args = ['ssh', ID]) {
+async function sshInPty(args = ['ssh', ID], typeAt = 'hello from the sandbox') {
   const dir = tmp();
   const driver = path.join(dir, 'drive.py');
   fs.writeFileSync(driver, `
@@ -680,7 +711,7 @@ pid, fd = pty.fork()
 if pid == 0:
     size(0, 24, 80)
     os.execvp(sys.argv[1], sys.argv[1:])
-out, step, end = b"", 0, time.time() + 20
+out, step, end, at = b"", 0, time.time() + 20, os.environ["TYPE_AT"].encode()
 while time.time() < end:
     r, _, _ = select.select([fd], [], [], 0.2)
     if r:
@@ -691,7 +722,8 @@ while time.time() < end:
         if not data:
             break
         out += data
-    if step == 0 and b"hello from the sandbox" in out:
+    if step == 0 and at in out:
+        time.sleep(0.3)
         lflag = termios.tcgetattr(fd)[3]
         if not lflag & (termios.ICANON | termios.ECHO | termios.ISIG):
             out += b"[raw mode on]"
@@ -706,9 +738,9 @@ sys.exit(os.WEXITSTATUS(status))
 `);
   const before = path.join(dir, 'before');
   const afterFile = path.join(dir, 'after');
-  const script = 'stty -a > "$1"; f="$2"; shift 2; "$@"; echo "exit=$?"; stty -a > "$f"';
+  const script = 'trap : INT; stty -a > "$1"; f="$2"; shift 2; "$@"; echo "exit=$?"; stty -a > "$f"';
   const home = tmp();
-  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TENSORFACTORY_API_KEY: KEY, TENSORFACTORY_BASE_URL: baseUrl, TERM: 'xterm-256color' };
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TENSORFACTORY_API_KEY: KEY, TENSORFACTORY_BASE_URL: baseUrl, TERM: 'xterm-256color', TYPE_AT: typeAt };
   delete env.TF_CMD;
   delete env.npm_command;
   const r = await new Promise((resolve) => {
@@ -760,6 +792,12 @@ test('create in a terminal that cannot open it says that the sandbox runs, is ch
   reply = (q) => (q.method === 'UPGRADE' ? [404, { error: { type: 'not_found', message: 'No such endpoint.' } }] : q.method === 'POST' ? [201, BOX] : [200, q.url.endsWith(ID) ? BOX : { sandboxes: [BOX] }]);
   const r = await sshInPty(['create']);
   assert.match(r.stdout, new RegExp(`No such endpoint\\.\\r?\\nSandbox ${ID} runs and is charged until it is idle for 300 s\\. Stop it now: tensorfactory sandbox stop ${ID}\\r?\\nexit=1`));
+});
+
+test('Ctrl-C while create opens the terminal says that the sandbox runs and how to stop it', { skip: posix.skip || !python }, async () => {
+  reply = (q) => (q.method === 'UPGRADE' ? [0] : [201, BOX]);
+  const r = await sshInPty(['create'], 'Opening OpenCode.');
+  assert.ok(r.stdout.replace(/\r/g, '').endsWith(`${LEFT}exit=130\n`), r.stdout);
 });
 
 test('a cut connection in a live terminal undoes what the program did to the screen', { skip: posix.skip || !python }, async () => {

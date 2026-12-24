@@ -66,6 +66,18 @@ class AttachTest(unittest.TestCase):
         env.pop("TF_CMD", None)
         return env
 
+    def signalled(self, *argv, cwd=None, close_at_output=False):
+        """Starts the command into self.child, for a route or program to signal. Answers (code, stderr text), and with
+        `close_at_output` closes its stdout once something came."""
+        self.child = subprocess.Popen([sys.executable, "-m", "tensorfactory", "sandbox", *argv], cwd=cwd, env=self.env(),
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        with self.child as child:
+            if close_at_output:
+                child.stdout.read(1)
+                child.stdout.close()
+            err = child.stderr.read().decode()
+        return child.returncode, err.split("is sent there.\n")[-1]
+
     def cli(self, *argv, stdin=b"", cwd=None):
         """Runs the command with `stdin` on a pipe. Answers (code, stdout bytes, stderr text)."""
         r = subprocess.run([sys.executable, "-m", "tensorfactory", "sandbox", *argv], input=stdin,
@@ -179,7 +191,7 @@ class AttachTest(unittest.TestCase):
     def test_a_stopped_sandbox_is_resumed_first(self):
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(BOX)
-        self.assertEqual(self.cli("run", SID, "true"), (0, b"", f"Sandbox {SID} is stopped. Resuming it.\n"))
+        self.assertEqual(self.cli("run", SID, "true"), (0, b"", f"Sandbox {SID} is stopped. Resuming it.\n{LEFT}"))
         self.assertEqual(self.calls(), [f"GET /v1/sandboxes/{SID}", f"POST /v1/sandboxes/{SID}/resume", f"GET {ATTACH}"])
 
     def test_an_http_error_on_the_upgrade_shows_the_message_and_a_redirect_is_not_followed(self):
@@ -398,43 +410,106 @@ class AttachTest(unittest.TestCase):
     def test_a_signal_during_the_create_the_upload_or_the_run_stops_the_sandbox_first(self):
         d = tempfile.mkdtemp(dir=self.tmp.name)
         Path(d, "job.py").write_text("print(1)\n")
-        for when, sig in (("create", signal.SIGINT), ("upload", signal.SIGINT), ("upload", signal.SIGHUP),
-                          ("run", signal.SIGTERM), ("run", signal.SIGINT)):
+        for when, sig in (("create", signal.SIGINT), ("opening", signal.SIGINT), ("upload", signal.SIGINT),
+                          ("upload", signal.SIGHUP), ("run", signal.SIGTERM), ("run", signal.SIGINT)):
             with self.subTest(when=when, sig=sig):
                 self.api.seen.clear()
-                child = []
 
-                def create(req, when=when, sig=sig, child=child):
+                def create(req, when=when, sig=sig):
                     if when == "create":
-                        child[0].send_signal(sig)
+                        self.child.send_signal(sig)
                         time.sleep(0.2)  # the signal is there before the answer
                     return 201, {}, BOX
 
-                def stop(req, child=child):
-                    child[0].send_signal(signal.SIGTERM)  # a second signal does not end the stop
+                def stop(req):
+                    self.child.send_signal(signal.SIGTERM)  # a second signal does not end the stop
                     time.sleep(0.2)
                     return 200, {}, {**BOX, "status": "stopped"}
 
-                def program(conn, start, when=when, sig=sig, child=child):
+                def program(conn, start, when=when, sig=sig):
                     conn.send({"type": "ready"})
                     if start["command"] == "sh" and when == "run":
                         read_stdin(conn, lambda b: conn.exit(0))
                     else:
-                        child[0].send_signal(sig)
+                        self.child.send_signal(sig)
                 self.api.routes[("POST", "/v1/sandboxes")] = create
                 self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = stop
                 self.api.sockets[ATTACH] = program
-                child.append(subprocess.Popen(
-                    [sys.executable, "-m", "tensorfactory", "sandbox", "create", "--", "job.py"], cwd=d, env=self.env(),
-                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE))
-                _, err = child[0].communicate(timeout=30)
-                text = err.decode().split("is sent there.\n")[-1]
-                self.assertEqual(child[0].returncode, 128 + sig, text)
-                attaches = {"create": 0, "upload": 1, "run": 2}[when]
+                if when == "opening":
+                    del self.api.sockets[ATTACH]
+                    self.api.routes[("GET", ATTACH)] = self.interrupt
+                code, text = self.signalled("create", "--", "job.py", cwd=d)
+                self.assertEqual(code, 128 + sig, text)
+                attaches = {"create": 0, "opening": 1, "upload": 1, "run": 2}[when]
                 self.assertEqual(self.calls(), ["POST /v1/sandboxes", *[f"GET {ATTACH}"] * attaches,
                                                 f"POST /v1/sandboxes/{SID}/stop"])
                 lines = [f"Created sandbox {SID}.\n", "Stopping the sandbox. This can take a moment.\n"]
                 self.assertEqual(text, "".join(lines[::-1] if when == "create" else lines) + STOPPED)
+
+    def interrupt(self, req, answer=(503, {}, {})):
+        """A route that sends the command SIGINT, and answers later"""
+        self.child.send_signal(signal.SIGINT)
+        time.sleep(0.4)
+        return answer
+
+    @unittest.skipIf(os.name == "nt", "signals are POSIX only")
+    def test_ctrl_c_says_how_to_find_a_created_sandbox_and_that_a_resumed_one_runs_on(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = lambda req: self.interrupt(req, (201, {}, BOX))
+        self.assertEqual(self.signalled("create"), (
+            130, "The sandbox may still be starting. Check it with: tensorfactory sandbox list\n"))
+        resume = ("POST", f"/v1/sandboxes/{SID}/resume")
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        for when in ("resume", "opening", "run"):
+            self.api.routes[resume] = ok(BOX)
+            self.api.sockets.clear()
+            if when == "resume":
+                self.api.routes[resume] = lambda req: self.interrupt(req, (200, {}, BOX))
+            elif when == "opening":
+                self.api.routes[("GET", ATTACH)] = self.interrupt
+            else:
+                self.api.sockets[ATTACH] = lambda conn, start: self.interrupt(conn.send({"type": "ready"}))
+            want = LEFT.replace("runs", "may still run") if when == "resume" else LEFT
+            self.assertEqual(self.signalled("run", SID, "sleep", "99"),
+                             (130, f"Sandbox {SID} is stopped. Resuming it.\n{want}"), when)
+
+    @unittest.skipIf(os.name == "nt", "a closed pipe reads differently there")
+    def test_an_output_closed_early_still_stops_the_sandbox(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            try:
+                for _ in range(200):
+                    conn.out("line\n")
+                    time.sleep(0.02)
+            except OSError:
+                pass
+        self.api.sockets[ATTACH] = program
+        self.assertEqual(self.signalled("create", "--", "yes", close_at_output=True), (
+            1, f"Created sandbox {SID}.\nStopping the sandbox. This can take a moment.\n{STOPPED}"))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_a_terminal_closed_during_create_with_a_command_stops_the_sandbox_and_exits_129(self):
+        import pty
+        started = threading.Event()
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out("some output\r\n")
+            started.set()
+        self.api.sockets[ATTACH] = program
+        env = self.env()
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe(sys.executable, [sys.executable, "-m", "tensorfactory", "sandbox", "create", "--", "sleep", "99"], env)
+        self.assertTrue(started.wait(20))
+        time.sleep(0.3)
+        os.close(fd)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 129)
+        self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
 
     def test_a_program_that_cannot_start_in_a_sandbox_this_command_resumed_says_that_it_runs(self):
         refused = ok({"error": {"type": "sandbox_unavailable", "message": "Sandboxes are not available right now."}}, 503)
@@ -494,9 +569,9 @@ class AttachTest(unittest.TestCase):
         self.assertEqual(err.getvalue().replace(note, ""), line + line)
         self.assertEqual(self.calls(), ["POST /v1/sandboxes"])
 
-    def ssh_in_pty(self, *args):
+    def ssh_in_pty(self, *args, type_at=b"hello from the sandbox"):
         """Runs `sandbox ssh` (or `args`) in a real pty, 24x80, from a shell that saves `stty -a` before and after. The
-        driver types Ctrl-C once "hello from the sandbox" shows, and resizes to 50x132 once "ctrl-c reached" shows.
+        driver types Ctrl-C once `type_at` shows, and resizes to 50x132 once "ctrl-c reached" shows.
         Answers the exit status, all the pty showed, whether raw mode was on, and whether the terminal's modes came back
         as they were."""
         import fcntl
@@ -507,7 +582,7 @@ class AttachTest(unittest.TestCase):
 
         d = tempfile.mkdtemp(dir=self.tmp.name)
         before, after = str(Path(d, "before")), str(Path(d, "after"))
-        script = 'stty -a > "$1"; f="$2"; shift 2; "$@"; echo "exit=$?"; stty -a > "$f"'
+        script = 'trap : INT; stty -a > "$1"; f="$2"; shift 2; "$@"; echo "exit=$?"; stty -a > "$f"'
         env = {**self.env(), "TERM": "xterm-256color"}
 
         def size(fd, rows, cols):
@@ -529,7 +604,8 @@ class AttachTest(unittest.TestCase):
                 if not data:
                     break
                 out += data
-            if step == 0 and b"hello from the sandbox" in out:
+            if step == 0 and type_at in out:
+                time.sleep(0.3)
                 raw = not termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO | termios.ISIG)
                 os.write(fd, b"\x03")
                 step = 1
@@ -584,6 +660,17 @@ class AttachTest(unittest.TestCase):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
         _, text, _, _ = self.ssh_in_pty("create")
         self.assertIn(f"No such endpoint.\n{LEFT}exit=1", text.replace("\r", ""))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_ctrl_c_while_create_opens_the_terminal_says_that_the_sandbox_runs(self):
+        def hang(req):
+            time.sleep(2)
+            return 503, {}, {}
+        self.api.sockets.clear()
+        self.api.routes[("GET", ATTACH)] = hang
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        _, text, _, _ = self.ssh_in_pty("create", type_at=b"Opening OpenCode.")
+        self.assertTrue(text.replace("\r", "").endswith(f"{LEFT}exit=130\n"), text)
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
     def test_a_cut_connection_undoes_what_the_program_did_to_the_screen(self):

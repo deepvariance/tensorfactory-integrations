@@ -34,15 +34,17 @@ const RESET = '\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\
 
 /**
  * Asks for the WebSocket. Answers {socket} on 101, or {status, text} for any other answer.
- * Rejects with the network error (its `code` names it) when nothing usable came back in `timeoutMs`.
+ * Rejects with the network error (its `code` names it) when nothing usable came back in `timeoutMs`, or once `signal`
+ * (an AbortSignal) says so.
  */
-function open(url, headers, timeoutMs) {
+function open(url, headers, timeoutMs, signal) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const key = crypto.randomBytes(16).toString('base64');
     const lib = u.protocol === 'https:' ? https : http;
     const req = lib.request(u, {
       method: 'GET',
+      signal,
       headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': key },
     });
     req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error('no answer'), { code: `no answer in ${Math.round(timeoutMs / 1000)} s` })));

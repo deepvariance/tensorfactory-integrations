@@ -328,18 +328,21 @@ function plan(words) {
   return { file: null, command: first, args: rest };
 }
 
-/** Opens GET /sandboxes/{id}/attach. An answer other than 101 is shown as any other API error. */
+/** Opens GET /sandboxes/{id}/attach, null when a signal came first (guarded). An answer other than 101 is shown as any other API error. */
 async function connectAttach(ctx, id) {
+  if (ctx.halted) return null;
   const route = `/sandboxes/${id}/attach`;
+  ctx.ws = null;
+  ctx.opening = new AbortController();
   let r;
   try {
-    r = await attach.open(ctx.base + route, { authorization: `Bearer ${ctx.key}`, 'user-agent': USER_AGENT }, 60_000);
+    r = await attach.open(ctx.base + route, { authorization: `Bearer ${ctx.key}`, 'user-agent': USER_AGENT }, 60_000, ctx.opening.signal);
   } catch (err) {
+    if (ctx.halted) return null;
     throw new Exit(1, `Couldn't reach ${ctx.base}: ${err && typeof err.code === 'string' ? clean(err.code) : 'network error'}.`);
   }
   if (r.socket) {
     ctx.ws = r.socket;
-    if (ctx.halted) r.socket.close(1000);
     return r.socket;
   }
   let json = null;
@@ -363,42 +366,30 @@ async function running(ctx, id) {
   const s = (await call(ctx, 'GET', `/sandboxes/${id}`)).json;
   if (s.status !== 'stopped') return s;
   process.stderr.write(`Sandbox ${id} is stopped. Resuming it.\n`);
-  ctx.started = (await call(ctx, 'POST', `/sandboxes/${id}/resume`, undefined, 120_000)).json;
+  ctx.started = (await orSay(charged(s, 'may still run'), () => call(ctx, 'POST', `/sandboxes/${id}/resume`, undefined, 120_000))).json;
   return ctx.started;
 }
 
-/**
- * After a failure, for the sandbox this command started (ctx.started): that it runs and is charged, when it stops by
- * itself and how to stop it. '' when the API says it does not run.
- */
+/** For a sandbox this command started: that it `runs` and is charged, when it stops by itself and how to stop it. */
+function charged(s, runs) {
+  return `Sandbox ${clean(s.id)} ${runs} and is charged until it is idle for ${clean(s.idle_timeout_s)} s. Stop it now: ${me()} sandbox stop ${clean(s.id)}\n`;
+}
+
+/** After a failure: `charged` for the sandbox this command started (ctx.started), '' when the API says it does not run. */
 async function leftRunning(ctx) {
-  const { id, idle_timeout_s: idle } = ctx.started;
   let now = null;
   try {
-    now = (await call(ctx, 'GET', `/sandboxes/${id}`, undefined, 10_000)).json;
+    now = (await call(ctx, 'GET', `/sandboxes/${ctx.started.id}`, undefined, 10_000)).json;
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
   }
-  if (now && now.status !== 'running') return '';
-  return `\nSandbox ${clean(id)} ${now ? 'runs' : 'may still run'} and is charged until it is idle for ${clean(idle)} s. Stop it now: ${me()} sandbox stop ${clean(id)}`;
+  return now && now.status !== 'running' ? '' : charged(ctx.started, now ? 'runs' : 'may still run');
 }
 
-/**
- * Runs `work` with SIGINT, SIGTERM, SIGHUP and a closed output caught. The first of them prints `note`, sets ctx.halted to
- * our exit code and ends the open connection, and with it the program. More of them change nothing, so `work` can still
- * stop its sandbox.
- */
-async function guarded(ctx, note, work) {
-  const halt = (code) => {
-    if (ctx.halted) return;
-    ctx.halted = code;
-    process.stderr.write(note);
-    if (ctx.ws) ctx.ws.close(1000);
-  };
-  const onSignal = (signal, number) => halt(128 + number);
+/** Runs `work` with SIGINT, SIGTERM and SIGHUP caught: `on` gets the exit code each stands for, 128 plus its number. */
+async function catching(on, work) {
+  const onSignal = (signal, number) => on(128 + number);
   for (const s of attach.SIGNALS) process.on(s, onSignal);
-  // for good: what is still written to a closed output would end this process
-  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => halt(1));
   try {
     return await work();
   } finally {
@@ -406,9 +397,36 @@ async function guarded(ctx, note, work) {
   }
 }
 
+/** Runs `work`. A signal meanwhile prints `text` and ends this command. */
+function orSay(text, work) {
+  return catching((code) => {
+    process.stderr.write(text);
+    process.exit(code);
+  }, work);
+}
+
+/**
+ * Runs `work` with the signals and a closed output caught. The first of them prints `note`, sets ctx.halted to our exit
+ * code and ends the connection, open or opening, and with it the program. More of them change nothing, so `work` can
+ * still stop its sandbox.
+ */
+function guarded(ctx, note, work) {
+  const halt = (code) => {
+    if (ctx.halted) return;
+    ctx.halted = code;
+    process.stderr.write(note);
+    if (ctx.ws) ctx.ws.close(1000);
+    else if (ctx.opening) ctx.opening.abort();
+  };
+  // for good: what is still written to a closed output would end this process
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => halt(1));
+  return catching(halt, work);
+}
+
 /** Uploads a local file to `remote` through attach: sh -c 'cat > "$0"', 8 KiB stdin frames, then close_stdin. */
 async function upload(ctx, id, file, remote) {
   const ws = await connectAttach(ctx, id);
+  if (!ws) return;
   const r = await attach.session(ws, { type: 'start', command: 'sh', args: ['-c', 'cat > "$0"', remote], tty: false }, {
     ready: () => attach.pump(ws, fs.createReadStream(file, { highWaterMark: attach.CHUNK })),
     stdout: process.stdout,
@@ -424,9 +442,9 @@ async function upload(ctx, id, file, remote) {
  * Answers its exit code, or ctx.halted when a signal ended it (guarded).
  */
 async function runProgram(ctx, id, p) {
-  if (p.file && !ctx.halted) await upload(ctx, id, p.file, p.remote);
-  if (ctx.halted) return ctx.halted;
+  if (p.file) await upload(ctx, id, p.file, p.remote);
   const ws = await connectAttach(ctx, id);
+  if (!ws) return ctx.halted;
   const piped = !process.stdin.isTTY;
   try {
     const r = await attach.session(ws, { type: 'start', command: p.command, args: p.args, tty: false }, {
@@ -447,7 +465,7 @@ async function runProgram(ctx, id, p) {
  */
 async function openTerminal(ctx, s, words) {
   const id = s.id;
-  const ws = await connectAttach(ctx, id);
+  const ws = await orSay(ctx.started ? charged(s, 'runs') : '', () => connectAttach(ctx, id));
   const term = TERM_RE.test(process.env.TERM || '') ? process.env.TERM : 'xterm-256color';
   const r = await attach.terminal(ws, { type: 'start', command: words[0], args: words.slice(1), tty: true, term });
   const n = me();
@@ -525,7 +543,7 @@ const COMMANDS = {
       return id;
     };
     if (words) return guarded(ctx, 'Stopping the sandbox. This can take a moment.\n', async () => runThenStop(ctx, checked((await make()).json.id), p));
-    const r = await make();
+    const r = await orSay(`${hint}\n`, make);
     const s = r.json;
     if (ctx.json || open === 'none' || !terminal()) {
       print(ctx, r, describe);
@@ -593,7 +611,11 @@ const COMMANDS = {
     if (!p) throw new Exit(2, `run takes a file or a program. To talk to OpenCode: ${me()} sandbox ssh ${id} -- opencode`);
     Object.assign(ctx, connect());
     await running(ctx, id);
-    return guarded(ctx, '', () => runProgram(ctx, id, p));
+    return guarded(ctx, '', async () => {
+      const code = await runProgram(ctx, id, p);
+      if (ctx.started) process.stderr.write(charged(ctx.started, 'runs'));
+      return code;
+    });
   },
   stop: (ctx, args) => change(ctx, args, 'stop', 'POST', '/stop'),
   resume: (ctx, args) => change(ctx, args, 'resume', 'POST', '/resume'),
@@ -642,7 +664,7 @@ async function main(argv) {
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     if (ctx.json) process.stdout.write(withNewline(err.body ?? JSON.stringify({ error: { type: 'cli', message: err.message } })));
-    else process.stderr.write(`${err.message}${ctx.started ? await leftRunning(ctx) : ''}\n`);
+    else process.stderr.write(`${err.message}\n${ctx.started ? await leftRunning(ctx) : ''}`);
     return err.code;
   }
 }

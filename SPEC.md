@@ -256,7 +256,7 @@ live sandboxes or CPU cores), 429 `rate_limited` with `retry_after_s` (too many 
 | `list`, `get <id>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
 | `exec <id> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
 | `ssh <id> [-- <program> [args]...]` | `GET /sandboxes/{id}` (and `POST .../resume` with the line `Sandbox <id> is stopped. Resuming it.` when it is stopped), then attach with `tty: true`, our terminal's size and `TERM` (`xterm-256color` when unset or not a valid name). `bash -l` by default. Needs a terminal on stdin and stdout, else exit 2 |
-| `run <id> <file or program> [args]...` | As ssh's first two steps, then attach with `tty: false`: the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal (else `close_stdin` at once), exit with the remote exit code. The sandbox is left running |
+| `run <id> <file or program> [args]...` | As ssh's first two steps, then attach with `tty: false`: the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal (else `close_stdin` at once), exit with the remote exit code. The sandbox is left running, and one that was resumed is named at the end |
 | `create ... [--open opencode\|omp\|pi\|shell\|none] [-- <file or program> [args]...]` | In a terminal (stdin and stdout), no command and no `--json`: prints `id` and `price`, then opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). `none`, no terminal or `--json`: prints the sandbox as before. With a command: prints `Created sandbox <id>.` on stderr, runs it as `run` does, then `POST .../stop` whatever happened, and says on stderr that it is stopped with the `ssh` and `rm` commands for it. `--json` with a command is exit 2 |
 | `stop <id>`, `resume <id>`, `rm <id>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
 
@@ -279,12 +279,15 @@ may have ended) and exits 1. A connection that ends without `exit` or `error` pr
 SIGINT, SIGTERM and SIGHUP in `run` and in create's command form close the connection, which ends the program, and exit
 with 128 plus the signal's number. Create's command form catches them from before the create call until the stop is
 answered: it prints `Stopping the sandbox. This can take a moment.` and stops the sandbox first, also when the terminal has
-gone, and a second signal does not end that. In Node a closed output (`| head`) does the same and exits 1. Python leaves
-a signal ignored that it was started with ignored (nohup).
+gone, and a second signal does not end that. A connection that is still opening ends at once. A closed output (`| head`)
+does the same and exits 1. Python leaves a signal ignored that it was started with ignored (nohup).
 
-When `create`, `ssh` or `run` fails after it created or resumed a sandbox that it would leave running, it asks
-`GET /sandboxes/{id}` and, unless that says it does not run, adds `Sandbox <id> runs and is charged until it is idle for
-N s. Stop it now: tf sandbox stop <id>` (`may still run` when there is no answer).
+A sandbox that `create`, `ssh` or `run` created or resumed and leaves running is named on stderr: `Sandbox <id> runs and is
+charged until it is idle for N s. Stop it now: tf sandbox stop <id>`. `run` says it at the end, also after a signal, and
+all three after a failure, once `GET /sandboxes/{id}` does not say that it is not running (`may still run` when there is no
+answer), and when a signal comes while the terminal opens. A signal during the resume says it with `may still run`. A
+signal during a plain `create` prints `The sandbox may still be starting. Check it with: tf sandbox list`. Each exits with
+128 plus the signal's number.
 
 The live terminal puts our terminal in raw mode, so every key, Ctrl-C too, goes to the program in the sandbox. It sends
 a `resize` on each window change (Node: stdout `resize`; Python: SIGWINCH), and restores the terminal on a normal end,

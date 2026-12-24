@@ -350,7 +350,7 @@ def connect_attach(ctx: dict[str, Any], sid: str) -> attach.Socket:
 
 def outcome(sid: str, result: tuple[str, Any] | None) -> int:
     """The exit code of a finished session, or the Exit for an error from the API or a lost connection."""
-    if result is None:
+    if result is None or result[0] == "closed":
         raise Exit(1, f"Connection lost. The sandbox may still be running: {me()} sandbox ssh {sid}")
     if result[0] == "error":
         raise Exit(1, clean(result[1]))
@@ -364,24 +364,29 @@ def running(ctx: dict[str, Any], sid: str) -> dict[str, Any]:
     if s.get("status") != "stopped":
         return s
     sys.stderr.write(f"Sandbox {sid} is stopped. Resuming it.\n")
-    _, s = call(ctx, "POST", f"/sandboxes/{sid}/resume", None, 120)
+    _, s = or_say(charged(s, "may still run"), lambda: call(ctx, "POST", f"/sandboxes/{sid}/resume", None, 120))
     ctx["started"] = s if isinstance(s, dict) else {}
     return ctx["started"]
 
 
+def charged(s: dict[str, Any], runs: str) -> str:
+    """For a sandbox this command started: that it `runs` and is charged, when it stops by itself and how to stop it."""
+    sid = clean(s.get("id"))
+    return (f"Sandbox {sid} {runs} and is charged until it is idle for {clean(s.get('idle_timeout_s'))} s. "
+            f"Stop it now: {me()} sandbox stop {sid}\n")
+
+
 def left_running(ctx: dict[str, Any]) -> str:
-    """After a failure, for the sandbox this command started (ctx["started"]): that it runs and is charged, when it stops
-    by itself and how to stop it. "" when the API says it does not run."""
-    sid, idle = clean(ctx["started"].get("id")), clean(ctx["started"].get("idle_timeout_s"))
+    """After a failure: `charged` for the sandbox this command started (ctx["started"]), "" when the API says it does not
+    run."""
     now = None
     try:
-        _, now = call(ctx, "GET", f"/sandboxes/{sid}", None, 10)
+        _, now = call(ctx, "GET", f"/sandboxes/{clean(ctx['started'].get('id'))}", None, 10)
     except Exit:
         pass
     if isinstance(now, dict) and now.get("status") != "running":
         return ""
-    return (f"\nSandbox {sid} {'runs' if now else 'may still run'} and is charged until it is idle for {idle} s. "
-            f"Stop it now: {me()} sandbox stop {sid}")
+    return charged(ctx["started"], "runs" if now else "may still run")
 
 
 def say(text: str) -> None:
@@ -393,27 +398,57 @@ def say(text: str) -> None:
         pass
 
 
-def guarded(ctx: dict[str, Any], note: str, work: Callable[[], int]) -> int:
-    """Runs `work` with SIGINT, SIGTERM and SIGHUP caught. The first of them prints `note`, sets ctx["halted"] to our exit
-    code, and while a program runs (ctx["open"]) raises KeyboardInterrupt there. More of them change nothing, so `work`
-    can still stop its sandbox. A signal we were started to ignore (nohup) stays ignored."""
-    def on_signal(signum: int, _: Any) -> None:
-        if ctx["halted"]:
-            return
-        ctx["halted"] = 128 + signum
-        try:
-            os.write(2, note.encode())  # not sys.stderr: the signal may have come inside one of its writes
-        except OSError:
-            pass
-        if ctx["open"]:
-            raise KeyboardInterrupt
+def say_now(text: str) -> None:
+    """To stderr from a signal handler: not through sys.stderr, the signal may have come inside one of its writes."""
+    try:
+        os.write(2, text.encode())
+    except OSError:
+        pass
 
-    old = {s: signal.signal(s, on_signal) for s in attach.SIGNALS if signal.getsignal(s) != signal.SIG_IGN}
+
+def catching(on: Callable[[int], None], work: Callable[[], Any]) -> Any:
+    """Runs `work` with SIGINT, SIGTERM and SIGHUP caught: `on` gets the exit code each stands for, 128 plus its number.
+    A signal we were started to ignore (nohup) stays ignored."""
+    old = {s: signal.signal(s, lambda signum, _: on(128 + signum)) for s in attach.SIGNALS
+           if signal.getsignal(s) != signal.SIG_IGN}
     try:
         return work()
     finally:
         for s, handler in old.items():
             signal.signal(s, handler)
+
+
+def or_say(text: str, work: Callable[[], Any]) -> Any:
+    """Runs `work`. A signal meanwhile prints `text` and ends this command."""
+    def on(code: int) -> None:
+        say_now(text)
+        raise SystemExit(code)
+
+    return catching(on, work)
+
+
+def guarded(ctx: dict[str, Any], note: str, work: Callable[[], int]) -> int:
+    """Runs `work` with the signals and a closed output caught. The first of them prints `note` and sets ctx["halted"] to
+    our exit code, and a signal while a program runs (ctx["open"]) raises KeyboardInterrupt there. More of them change
+    nothing, so `work` can still stop its sandbox."""
+    def halt(code: int) -> None:
+        if ctx["halted"]:
+            return
+        ctx["halted"] = code
+        say_now(note)
+        if ctx["open"]:
+            raise KeyboardInterrupt
+
+    ctx["halt"] = halt
+    try:
+        return catching(halt, work)
+    finally:
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (OSError, ValueError):
+                # it has gone: the interpreter's own last flush must not fail and change our exit code
+                os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
 
 
 def upload(ctx: dict[str, Any], sid: str, file: Path, remote: str) -> None:
@@ -441,7 +476,10 @@ def run_program(ctx: dict[str, Any], sid: str, p: dict[str, Any]) -> int:
             return ctx["halted"]
         if p["file"]:
             upload(ctx, sid, p["file"], p["remote"])
-        return outcome(sid, attach.run(connect_attach(ctx, sid), frame, source, sys.stdout, sys.stderr, more))
+        result = attach.run(connect_attach(ctx, sid), frame, source, sys.stdout, sys.stderr, more)
+        if result is not None and result[0] == "closed":
+            ctx["halt"](1)
+        return outcome(sid, result)
     except KeyboardInterrupt:
         return ctx["halted"]
     finally:
@@ -453,7 +491,7 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str]) -> i
     back, also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). The
     terminal is already back to normal when anything is printed."""
     sid = s["id"]
-    ws = connect_attach(ctx, sid)
+    ws = or_say(charged(s, "runs") if ctx["started"] else "", lambda: connect_attach(ctx, sid))
     env_term = os.environ.get("TERM", "")
     term = env_term if TERM_RE.fullmatch(env_term) else "xterm-256color"
     frame = {"type": "start", "command": words[0], "args": words[1:], "tty": True, "term": term}
@@ -535,7 +573,7 @@ def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
     if p:
         return guarded(ctx, "Stopping the sandbox. This can take a moment.\n",
                        lambda: run_then_stop(ctx, checked(make()[1].get("id")), p))
-    text, s = make()
+    text, s = or_say(f"{hint}\n", make)
     wants_live = not ctx["json"] and harness != "none" and is_terminal()
     if not (wants_live and attach.LIVE):
         emit(ctx, text, s, describe)
@@ -630,7 +668,14 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
         raise Exit(2, f"run takes a file or a program. To talk to OpenCode: {me()} sandbox ssh {sid} -- opencode")
     ctx["client"] = connect()
     running(ctx, sid)
-    return guarded(ctx, "", lambda: run_program(ctx, sid, p))
+
+    def work() -> int:
+        code = run_program(ctx, sid, p)
+        if ctx["started"]:
+            say(charged(ctx["started"], "runs"))
+        return code
+
+    return guarded(ctx, "", work)
 
 
 def change(command: str, method: str, suffix: str) -> Callable[[dict[str, Any], list[str]], int | str]:
@@ -690,7 +735,7 @@ def main(argv: list[str]) -> int:
             mine = json.dumps({"error": {"type": "cli", "message": e.message}}, ensure_ascii=False, separators=(",", ":"))
             sys.stdout.write(with_newline(e.body if e.body is not None else mine))
         else:
-            sys.stderr.write(f"{e.message}{left_running(ctx) if ctx['started'] else ''}\n")
+            sys.stderr.write(f"{e.message}\n{left_running(ctx) if ctx['started'] else ''}")
         return e.code
     except KeyboardInterrupt:
         return 130
