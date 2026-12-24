@@ -67,8 +67,8 @@ sh install.sh
 
 Each coding agent above has a recorded test run ([what that covers](GUIDES.md#what-verified-means)); for Cline and
 Kilo Code the record does not say whether the extension or the CLI ran. VS Code has its own setup:
-`npx @tensorfactory/vscode`. Guides for 12 more coding agents (Zed and Codex CLI among them, which `install.sh` can set
-up), 10 SDKs and 6 chat apps are in [GUIDES.md](GUIDES.md); none of those has a test run yet.
+`npx @tensorfactory/vscode`. Guides for more coding agents (Zed and Codex CLI among them, which `install.sh` can set
+up), SDKs and chat apps are in [GUIDES.md](GUIDES.md).
 
 ## Your API key
 
@@ -89,10 +89,12 @@ nothing at the end for a menu that also shows each model's status, times a model
 
 ## Sandboxes
 
-A sandbox is an isolated microVM with its own kernel and OpenCode inside, set up to use TensorFactory models.
-Outbound traffic is blocked except TensorFactory's API and the hosts you allow, and the sandbox never holds your API
-key. In our tests a sandbox was ready in under 2 seconds (size M). You pay for the time it runs, and a stopped sandbox
-is not charged. Sandboxes are not open to every account yet.
+A sandbox is a microVM with its own kernel and OpenCode inside, kept apart from other customers' sandboxes and set up to
+use the chat models in TensorFactory's API. By default it reaches only that API and the hosts you allow: for now GitHub,
+PyPI and npm. We never put your API key in it. You pay for the time it runs, and a stopped sandbox is not charged.
+
+Sandboxes are for professional use only. Before your first one, accept
+[section 9 of the Terms](https://tensorfactory.ai/terms#abliterated-models) in the console.
 
 The commands come with the npm package (`npm install -g tensorfactory`), under the short name `tf`:
 

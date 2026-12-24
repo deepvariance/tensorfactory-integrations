@@ -6,7 +6,7 @@
 </p>
 
 <p align="center"><strong>TensorFactory in your terminal.</strong><br>
-Set up open models in your coding tools with one command. Run them in a secure sandbox with another.</p>
+Set up open models in your coding tools with one command. Run them in a sandbox with another.</p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/tensorfactory"><img alt="npm" src="https://img.shields.io/npm/v/tensorfactory"></a>
@@ -65,7 +65,7 @@ The examples below use `tf`. Without a global install, use `npx tensorfactory` i
 ## Set up your coding tools
 
 ```sh
-tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback
+tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback, updates
 tf setup                # asks which tools to set up
 tf opencode aider       # sets up the tools you name
 tf status               # shows where TensorFactory is set up
@@ -82,20 +82,24 @@ In every model list you can type part of a name to narrow it down.
 tf models               # is the API up, and each model's price, context and recent record
 tf speedtest            # times 3 short replies: first token and tokens per second, and what they cost
 tf feedback             # prepares a draft for you to send
+tf update               # looks for a new version and installs it
 ```
 
 `tf models` needs no key. `tf speedtest --model <id>` skips the list, so it works in scripts.
 
 Works with OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Interpreter, Codex CLI, Qwen Code, Crush, oh-my-pi,
-Hermes Agent, OpenClaw and Factory Droid. Nine of them have a recorded test run, listed in the
+Hermes Agent, OpenClaw, Factory Droid and Claude Code. Ten of them have a recorded test run, listed in the
 [guides](https://github.com/deepvariance/tensorfactory-integrations/blob/main/GUIDES.md). Add `--model <id>` to start
 with a model you choose, or `--yes` to set up every tool it finds without asking.
 
 ## Sandboxes
 
-A sandbox is an isolated microVM with its own kernel and OpenCode inside, set up to use TensorFactory models. Outbound
-traffic is blocked except TensorFactory's API and the hosts you allow, and the sandbox never holds your API key. In our
-tests a size M sandbox was ready in under 2 seconds. You pay for the time it runs, and a stopped sandbox is not charged.
+A sandbox is a microVM with its own kernel and OpenCode inside, kept apart from other customers' sandboxes and set up to
+use the chat models in TensorFactory's API. By default it reaches only that API and the hosts you allow: for now GitHub,
+PyPI and npm. We never put your API key in it. You pay for the time it runs, and a stopped sandbox is not charged.
+
+Sandboxes are for professional use only. Before your first one, accept
+[section 9 of the Terms](https://tensorfactory.ai/terms#abliterated-models) in the console.
 
 ```sh
 tf sandbox create --size m --allow pypi.org        # prints its id, price an hour and start time
@@ -107,15 +111,14 @@ tf sandbox rm sbx_...
 
 | Command | What it does |
 |---|---|
-| `create [--size <size>] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | Starts a sandbox. Sizes are `s`, `m`, `l` and `xl`. `--tools trivy,gitleaks` installs security tools as it starts |
+| `create [--size <size>] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | Starts a sandbox. Sizes are `s`, `m` and `l`, and later `xl`. `--tools trivy,gitleaks` installs security tools as it starts |
 | `list`, `get <id>` | Your sandboxes, newest first, or one of them |
 | `exec <id> [--cwd <path>] [--timeout <s>] -- <command>` | Runs a command and exits with its exit code |
 | `run <id> <prompt>` | Asks OpenCode inside the sandbox |
 | `stop <id>`, `resume <id>`, `rm <id>` | Stops it, starts it again, deletes it |
 
 Every command takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
-[sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open to every account yet, and
-their sizes and prices may change.
+[sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/).
 
 ## Your API key
 

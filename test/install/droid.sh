@@ -8,12 +8,13 @@ ours() { jq -c '[.customModels[] | select(.provider == "generic-chat-completion-
 
 new_home; paths; mkdir -p "$D"; cp "$FIX/droid/settings.json" "$F"
 tf droid
-check "one entry of ours" [ "$(ours | jq length)" = 1 ]
+check "one entry a model" [ "$(ours | jq -r 'map(.model) | join(",")')" = deepseek/deepseek-v4.1-flash,qwen/qwen4-35b-a3b ]
 check "chat completions" [ "$(ours | jq -r '.[0].provider')" = generic-chat-completion-api ]
 # shellcheck disable=SC2016
 check "key from the environment" [ "$(ours | jq -r '.[0].apiKey')" = '${TENSORFACTORY_API_KEY}' ]
 check "window leaves room for the answer" [ "$(ours | jq -r '.[0] | "\(.maxContextLimit) \(.maxOutputTokens)"')" = "24576 8192" ]
-check "compaction below the window" jq_is "$F" .compactionTokenLimit 19660
+check "compaction below each window" jq_is "$F" '.compactionTokenLimitPerModel | map(tostring) | join(",")' 19660,19660
+check "the limit for their own models kept" jq_is "$F" 'has("compactionTokenLimit")' false
 check "user's model kept" jq_is "$F" '.customModels[0].model' llama3
 check "user's default kept" jq_is "$F" .model claude-sonnet-5
 check "says where to pick it" grep -q 'Custom Models' "$HOME/out"
@@ -32,12 +33,12 @@ jq '.customModels += [{model: "later", provider: "anthropic"}]' "$F" > "$HOME/x"
 tf droid --uninstall
 check "edited: ours gone" [ "$(ours | jq length)" = 0 ]
 check "edited: theirs kept" jq_is "$F" '[.customModels[].model] | join(",")' llama3,later
-check "edited: compaction limit back to unset" jq_is "$F" 'has("compactionTokenLimit")' false
+check "edited: compaction limits back to unset" jq_is "$F" 'has("compactionTokenLimitPerModel")' false
 
 # a compaction limit of their own is left alone
 new_home; paths; mkdir -p "$D"; printf '{"compactionTokenLimit": 12000}\n' > "$F"
 tf droid
-check "own compaction limit kept" jq_is "$F" .compactionTokenLimit 12000
+check "own compaction limit kept" jq_is "$F" '[.compactionTokenLimit, has("compactionTokenLimitPerModel")] | map(tostring) | join(" ")' "12000 false"
 
 new_home; paths
 tf droid

@@ -40,4 +40,4 @@ if [ "$hosted_sha" = "$release_sha" ]; then
 fi
 
 commit=$(gh api "repos/$REPO/commits/$tag" --jq .sha 2>/dev/null) || commit="the commit of $tag"
-warn "$HOSTED (sha256 $hosted_sha) differs from install.sh in release $tag (sha256 $release_sha). To fix it, set INSTALL_SH_REF in deepvariance/tensorfactory's wrangler.jsonc to $commit and deploy."
+warn "$HOSTED (sha256 $hosted_sha) differs from install.sh in release $tag (sha256 $release_sha). To fix it, deploy install.sh from $commit."

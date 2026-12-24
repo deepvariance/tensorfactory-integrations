@@ -2,12 +2,15 @@
 # No param block: powershell.exe and pwsh -File must forward the CLI's literal argv.
 $argv = @($args)
 $ErrorActionPreference = 'Stop'
+$packageDir = $PSScriptRoot   # update compares it with npm's global folder
 $cmd = $env:TF_CMD
 if (!$cmd) { $cmd = '.\install.ps1' }
 $yes = $false
 $tty = $null
 $newLogin = $null
 $committed = $false
+$again = $false        # a setup from before is being set up again; nothing is written until the end
+$restoreFailed = $false
 $exitCode = 0
 
 function Say([string]$Text) { [Console]::Out.WriteLine($Text) }
@@ -31,6 +34,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
   $cmd doctor                   check the setup and offer to repair it
   $cmd login                    sign in with your browser and save a new key
   $cmd feedback                 prepare a feedback draft without sending it
+  $cmd update                   look for a new version and install it
 
 Tools: $($tools.Keys -join ' ')
 Set TENSORFACTORY_API_KEY or sign in. The saved key is private to your account.
@@ -159,7 +163,8 @@ function Show-Status {
     Say '  Tools:'
     foreach ($name in $tools.Keys) {
         $installed = $records[$name]
-        if ($installed) { $status = "set up with $($installed.model) on $($installed.date)" }
+        if ($installed -and $null -ne $installed.models) { $status = "set up with $($installed.models) models on $($installed.date), starts with $($installed.model)" }
+        elseif ($installed) { $status = "set up with $($installed.model) on $($installed.date)" }
         elseif (Test-Tool $name) { $status = 'found, not set up' }
         else { $status = 'not found' }
         Say "    $($tools[$name]): $status"
@@ -194,8 +199,9 @@ function Invoke-Doctor {
         if ($missing) {
             if ($yes -or ((Can-Ask) -and (Ask "Repair $($tools[$name]) with the suggested model? [y/N] ") -in 'y','yes')) {
                 $model = Select-ChatModel $list
-                Remove-Tool $name
-                Install-Tool $name $model $key
+                $script:again = $true
+                Remove-Tool $name -Again
+                Install-Tool $name $model $key @(Get-AllModels $list $model)
                 $id = $model.id
             } else { $problems++; continue }
         }
@@ -220,30 +226,75 @@ function Invoke-Setup([string[]]$Names, [string]$Id, [switch]$Guided) {
             $Names = @(Select-Tools)
         }
     }
-    $pending = @()
-    foreach ($name in $Names) {
-        if ($records.ContainsKey($name)) { Say "TensorFactory is already set up in $name. To change it, uninstall first." }
-        else { $pending += $name }
-    }
+    $pending = @($Names)
     if (!$pending.Count) { Say 'Nothing to change.'; return }
+    # Nothing is written before the end, so a run that fails leaves a setup from before as it was.
+    if (@($pending | Where-Object { $records.ContainsKey($_) }).Count) { $script:again = $true }
     $key = Get-InstallerKey
     $reusedKey = Get-ReusedKeyAccess
+    # Only a tool that holds one model needs the question. The others get them all.
+    $ones = @($pending | Where-Object { $_ -in $oneModel })
+    $list = @()
     if ($Id) {
         # Explicit model ids also work against private catalogs and offline.
         $model = @{ id = $Id; context = 32768 }
         $catalogUri = [Uri]"$baseUrl/models"
         if (!$catalogUri.IsFile -or [IO.File]::Exists($catalogUri.LocalPath)) {
             # Never turn an authentication failure into a successful setup.
-            foreach ($entry in (Get-ModelList $key)) {
+            $list = @(Get-ModelList $key)
+            foreach ($entry in $list) {
                 if ($entry.id -ceq $Id) { $model = $entry; break }
             }
+            # A mistyped id would be written into the settings, and every call would then fail.
+            if ($model -is [hashtable]) { Fail "I don't know the model '$Id'. See the models with: $cmd models" }
         }
-    } else { $model = Select-ChatModel @(Get-ModelList $key) -Interactive:$Guided }
-    if ($Guided -and (Ask "Set up $($pending -join ', ') with $($model.id)? [Y/n] ") -notin '','y','yes') { Say 'Stopped.'; return }
-    foreach ($name in $pending) { Install-Tool $name $model $key }
+    } else {
+        $list = @(Get-ModelList $key)
+        $prompt = (@($ones | ForEach-Object { $tools[$_] }) -join ', ') + ': which model?'
+        $model = Select-ChatModel $list -Interactive:($Guided -and $ones.Count) -Prompt $prompt
+    }
+    $all = @(Get-AllModels $list $model)
+    if ($Guided) {
+        if ($ones.Count -eq $pending.Count -or $all.Count -eq 1) { $with = "with $($model.id)" }
+        elseif ($ones.Count) { $with = "with $($model.id), and every model in the rest" }
+        else { $with = "with all $($all.Count) models" }
+        $names = @($pending | ForEach-Object { $tools[$_] }) -join ', '
+        if ((Ask "Set up $names ${with}? [Y/n] ") -notin '','y','yes') { Say 'Stopped.'; return }
+    }
+    $starts = @{}; $lists = @{}
+    foreach ($name in $pending) {
+        $use = $model; $uses = $all
+        $installed = $records[$name]
+        if ($installed) {
+            # Set up before: ours comes out and goes in again, so the same command brings models added since, or
+            # another --model. Without one it keeps the model picked in the tool, else the one of the last setup,
+            # while that is still listed.
+            if (!$Id) {
+                foreach ($was in @((Get-PickedModel $name $installed), $installed.model)) {
+                    $had = @($list | Where-Object { $_.id -ceq $was -and $_.available -and $_.chat })
+                    if (!$was -or !$had.Count) { continue }
+                    if ($had[0].id -cne $model.id) { $use = $had[0]; $uses = @(Get-AllModels $list $use) }
+                    break
+                }
+            }
+            Remove-Tool $name -Again
+        }
+        Install-Tool $name $use $key $uses
+        $starts[$name] = $use.id; $lists[$name] = Get-ToolModels $name $uses
+    }
     Finish-Changes
-    foreach ($name in $pending) { Say "$($tools[$name]) set up with $($model.id). Undo: $cmd $name --uninstall" }
-    if (@($pending | Where-Object { $_ -notin 'opencode','kilo','cline','aider','hermes' }).Count) {
+    foreach ($name in $pending) {
+        $got = $lists[$name]
+        if ($null -eq $got -or $got.Count -eq 1) { Say "$($tools[$name]) set up with $($starts[$name]). Undo: $cmd $name --uninstall" }
+        else { Say "$($tools[$name]) set up with $($got.Count) models, starts with $($starts[$name]). Undo: $cmd $name --uninstall" }
+    }
+    if ($pending -contains 'claude') {
+        Say 'Claude Code now uses TensorFactory and your credit, not your Claude plan or Anthropic key. Pick a model with /model.'
+        Say "Claude Code reads your key from $keyFile each time."
+    }
+    if ($pending -contains 'droid') { Say 'Pick one in Droid under Custom Models in /model.' }
+    if ($pending -contains 'hermes') { Say "Switch Hermes to any other model with /model custom:<id>. $cmd models lists the ids." }
+    if (@($pending | Where-Object { $_ -notin 'opencode','kilo','cline','aider','hermes','claude' }).Count) {
         Say 'Start these clients with TENSORFACTORY_API_KEY set. In PowerShell, load the saved key before opening them:'
         Say ('  $env:TENSORFACTORY_API_KEY = [IO.File]::ReadAllText(''' + $keyFile.Replace("'", "''") + ''').Trim()')
         if ($pending -contains 'omp') { Say 'Check the variable is nonempty before running omp. An unset key can be treated as literal text.' }
@@ -321,7 +372,7 @@ function Show-Feedback {
 
 function Invoke-Installer {
     $command = ''; $names = @(); $id = ''; $undo = $false
-    $commands = @('setup','status','models','doctor','speedtest','feedback','login','remove','uninstall')
+    $commands = @('setup','status','models','doctor','speedtest','feedback','login','remove','uninstall','update')
     for ($i = 0; $i -lt $argv.Count; $i++) {
         $arg = $argv[$i]
         if ($arg -in '--help','-h') { Show-Help; return }
@@ -352,6 +403,7 @@ function Invoke-Installer {
         Import-Module "$modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -Scope Local -Cmdlet ConvertFrom-Json,ConvertTo-Json,Read-Host,Select-Object,Sort-Object,Start-Sleep
         Import-Module "$modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -Scope Local -Cmdlet Get-Acl,Set-Acl
     }
+    if ($command -eq 'update') { Invoke-Update; return }   # needs no key and no records
     # Login cancellation may need to revoke the key after this function unwinds.
     $script:baseUrl = Get-ServiceUrl
     if ($command -eq 'models') { Show-Models; return }
@@ -367,9 +419,12 @@ function Invoke-Installer {
     $ownerFile = Join-Path $tfDir '.key-made-by-installer'
     $fromMenu = !$command -and !$names.Count -and !$yes
     if ($fromMenu) {
-        $pick = Choose 'TensorFactory: What would you like to do?' @('Set up TensorFactory in my tools','Service and model status','Speed test a model','Check and repair my setup','Take TensorFactory out of some tools','Remove TensorFactory completely','Send feedback')
-        $command = @('setup','models','speedtest','doctor','uninstall','remove','feedback')[$pick-1]
+        $rows = @('Set up TensorFactory in my tools','Service and model status','Speed test a model','Check and repair my setup','Take TensorFactory out of some tools','Remove TensorFactory completely','Send feedback')
+        if ($env:TF_WRAPPER -in 'npm','pypi') { $rows += "Check for updates (you have $env:TF_VERSION)" }
+        $pick = Choose 'TensorFactory: What would you like to do?' $rows
+        $command = @('setup','models','speedtest','doctor','uninstall','remove','feedback','update')[$pick-1]
         if ($command -eq 'models') { Show-Models; return }
+        if ($command -eq 'update') { Invoke-Update; return }
     }
     Read-Records
     switch ($command) {
@@ -406,6 +461,7 @@ try {
         $message = "Could not finish the operation ($where line $($_.InvocationInfo.ScriptLineNumber), $($_.Exception.GetType().Name)). Check the settings and file permissions."
     }
     [Console]::Error.WriteLine("tensorfactory: $message")
+    if ($again -and !$committed -and !$restoreFailed) { [Console]::Error.WriteLine('Your setup from before is unchanged.') }
 } finally {
     if ($tty) { $tty.Dispose() }
     if ($newLogin -and !$committed) { Invoke-Revoke $newLogin }

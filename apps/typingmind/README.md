@@ -34,5 +34,5 @@ Add credit to your account before the first call: without it the API answers 402
 ## Status
 
 Not run yet
-Docs: not linked (TypingMind's custom model page for local AI is out of date: it says custom models take no API key. The fields below follow TypingMind's current form, checked 2026-12-07)
+Docs: not linked (TypingMind's custom model page for local AI is out of date: it says custom models take no API key. The fields below follow TypingMind's current form)
 TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

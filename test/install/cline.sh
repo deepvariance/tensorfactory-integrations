@@ -18,9 +18,11 @@ check "extension plan model set" jq_is "$D/globalState.json" .planModeOpenAiMode
 check "extension key set" jq_is "$D/secrets.json" .openAiApiKey "$KEY"
 check "extension's other state kept" jq_is "$D/globalState.json" .welcomeViewCompleted true
 check "key never printed" no_key_in_output
-before=$(snapshot "$P" "$D/globalState.json" "$D/secrets.json")
-tf cline
-check "second run changes nothing" [ "$before" = "$(snapshot "$P" "$D/globalState.json" "$D/secrets.json")" ]
+# Cline's file says when it was written, to the second
+state() { jq 'del(.providers["openai-compatible"].updatedAt)' "$P"; snapshot "$D/globalState.json" "$D/secrets.json"; }
+before=$(state)
+sleep 1; tf cline
+check "second run changes only the time" [ "$before" = "$(state)" ]
 tf cline --uninstall
 check "uninstall: providers.json byte-identical" same "$P" "$FIX/cline/providers.json"
 check "uninstall: globalState.json byte-identical" same "$D/globalState.json" "$FIX/cline/globalState.json"

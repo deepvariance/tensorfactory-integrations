@@ -20,7 +20,7 @@ new_home() {
   TENSORFACTORY_BASE_URL="file://$HOME/api/v1"
   TENSORFACTORY_API_KEY=$KEY
   export HOME XDG_CONFIG_HOME TENSORFACTORY_BASE_URL TENSORFACTORY_API_KEY
-  unset CLINE_DIR CLINE_DATA_DIR 2>/dev/null || true
+  unset CLINE_DIR CLINE_DATA_DIR CLAUDE_CONFIG_DIR 2>/dev/null || true
 }
 
 # tf <args>: run the installer, keep its output in $HOME/out; fails the case on a non-zero exit

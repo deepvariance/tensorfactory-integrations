@@ -5,8 +5,8 @@ Thanks for helping. Bug reports and questions go in [GitHub issues](https://gith
 ## Add or fix a guide
 
 - A guide lives in `agents/<tool>/`, `sdks/<sdk>/` or `apps/<app>/` as a `README.md`, with any config files beside it.
-- Put the setup first and a `## Status` section last: `Verified on <date>` with the tool's version, the models and what
-  the run showed, or `Not run yet`.
+- Put the setup first and a `## Status` section last: `Verified on TensorFactory` and what the run showed, or
+  `Not run yet`.
 - Use the three placeholders from the [quickstart](quickstart/README.md) (`BASE_URL`, `API_KEY`, `MODEL`), never a real key.
 - Mark a guide **Verified** in [GUIDES.md](GUIDES.md) only after a recorded run. See [what Verified means](GUIDES.md#what-verified-means).
 

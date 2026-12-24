@@ -106,8 +106,12 @@ GitHub issue and `"email"` a message to support@tensorfactory.ai. Nothing is sen
 
 ## Sandboxes
 
-A sandbox is an isolated microVM with its own kernel and OpenCode inside. It can reach TensorFactory's API and the
-hosts you allow, and it never holds your API key. You pay for the time it runs, and a stopped sandbox is not charged.
+A sandbox is a microVM with its own kernel and OpenCode inside, kept apart from other customers' sandboxes. By default it
+reaches only TensorFactory's API and the hosts you allow: for now GitHub, PyPI and npm. We never put your API key in it.
+You pay for the time it runs, and a stopped sandbox is not charged.
+
+Sandboxes are for professional use only. Before your first one, accept
+[section 9 of the Terms](https://tensorfactory.ai/terms#abliterated-models) in the console.
 
 ```python
 box = tf.sandboxes.create(size="m", allow_hosts=["pypi.org"])
@@ -120,8 +124,7 @@ tf.sandboxes.delete(box["id"])
 tool, and `install_tools(id, [...])` adds them to a running sandbox.
 
 `exec` takes a shell command line as a string, or a list of words that each reach the sandbox as one argument. Sizes,
-prices and limits are in the [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/). Sandboxes are not open
-to every account yet, and their sizes and prices may change.
+prices and limits are in the [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/).
 
 ## Set up your coding tools
 
@@ -134,7 +137,7 @@ model. Every file it changes is backed up first. After `pip install tensorfactor
 `tensorfactory`, if `tf` is taken on your computer):
 
 ```sh
-tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback
+tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback, updates
 tf setup                # asks which tools to set up
 tf status               # shows where TensorFactory is set up
 tf models               # is the API up, and each model's price, context and recent record
@@ -143,6 +146,7 @@ tf doctor               # checks every setup, makes one test call and offers to 
 tf uninstall            # takes TensorFactory out of your tools
 tf remove               # also deletes the saved key and setup records
 tf feedback             # prepares a draft for you to send
+tf update               # looks for a new version and installs it
 tf sandbox create --size m --allow pypi.org
 tf sandbox exec sbx_... -- uname -a
 ```

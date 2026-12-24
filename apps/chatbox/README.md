@@ -28,5 +28,5 @@ Add credit to your account before the first call: without it the API answers 402
 ## Status
 
 Not run yet
-Docs: https://docs.chatboxai.app/en/guides/providers (checked 2026-12-07)
+Docs: https://docs.chatboxai.app/en/guides/providers
 TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

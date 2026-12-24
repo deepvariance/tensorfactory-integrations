@@ -15,7 +15,25 @@ function Get-Digest([byte[]]$Bytes) {
 }
 
 function ConvertTo-JsonText($Value) {
-    ConvertTo-Json -InputObject $Value -Depth 40 -Compress
+    ConvertTo-Json -InputObject (ConvertTo-Ordered $Value) -Depth 40 -Compress
+}
+
+# A hashtable's order changes from one process to the next. Sort its keys, so the same setup run twice writes
+# the same bytes. Ordered dictionaries keep their order.
+function ConvertTo-Ordered($Value) {
+    if ($Value -is [Collections.IDictionary]) {
+        $keys = @($Value.Keys)
+        if ($Value -isnot [Collections.Specialized.OrderedDictionary]) { [Array]::Sort($keys, [StringComparer]::Ordinal) }
+        $out = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        foreach ($key in $keys) { $out[$key] = ConvertTo-Ordered $Value[$key] }
+        return $out
+    }
+    if ($Value -is [array]) {
+        $items = [Collections.Generic.List[object]]::new()
+        foreach ($item in $Value) { $items.Add((ConvertTo-Ordered $item)) }
+        return ,$items.ToArray()
+    }
+    return $Value
 }
 
 function Assert-PlainPath([string]$Path) {
@@ -175,7 +193,7 @@ function Complete-Edits {
                 }
             } catch { $rollbackFailed = $true; [Console]::Error.WriteLine("Could not restore $($edit.Path). Keep the backups.") }
         }
-        if ($rollbackFailed) { Fail 'Rollback could not finish. Check the files above before retrying.' }
+        if ($rollbackFailed) { $script:restoreFailed = $true; Fail 'Rollback could not finish. Check the files above before retrying.' }
         throw $failed
     } finally {
         foreach ($dir in ($cleanupDirs.Keys | Sort-Object Length -Descending)) {
@@ -238,7 +256,8 @@ function Set-ToolFile($Doc, [string]$Text) {
 
 function Set-OwnedFile([string]$Path, [string]$Text) {
     $doc = New-ToolFile $Path 'own'
-    if ($doc.text.Length) { Fail "A file already exists at $Path. Back it up and move it before setup." }
+    # Only spaces or line breaks count as empty.
+    if ($doc.text.Trim().Length) { Fail "A file already exists at $Path. Back it up and move it before setup." }
     Set-ToolFile $doc $Text
 }
 
@@ -273,18 +292,25 @@ function Remove-Blocks($File, [string]$Text) {
     return $Text
 }
 
-function Install-Tool([string]$Tool, $Model, [string]$Key) {
+# $All: the models a tool's own list can get (Get-AllModels). The record counts those the tool got.
+function Install-Tool([string]$Tool, $Model, [string]$Key, $All) {
     $stateDir = Join-Path $installDir $Tool
     $record = [ordered]@{ version = 1; tool = $Tool; model = $Model.id; date = [DateTime]::UtcNow.ToString('yyyy-MM-dd'); files = @(); dirs = @() }
     if ($reusedKey) { $record.keyAccess = $reusedKey }
-    Set-ToolConfig $Tool $Model $Key
+    # Set up again (or repaired): the folders the first setup made are still ours to remove when empty.
+    if ($records[$Tool]) { $record.dirs = @($records[$Tool].dirs | Where-Object { $_ }) }
+    $list = Get-ToolModels $Tool $All
+    if ($null -ne $list -and $list.Count -ne 1) { $record.models = $list.Count }
+    Set-ToolConfig $Tool $Model $Key $list
     if (!$record.files) { Fail "No settings written for $Tool." }
     $manifest = ConvertTo-JsonText $record
     Set-Text (Join-Path $stateDir 'manifest.json') $manifest
     Set-Text (Join-Path $stateDir 'manifest.sha256') (Get-Digest ($utf8.GetBytes($manifest)))
 }
 
-function Remove-Tool([string]$Tool) {
+# -Again: the tool is set up again right away (a second run or a repair). That setup backs up the file with the
+# user's edits, so the older copy, which can hold a token, isn't kept in a tensorfactory-backup folder.
+function Remove-Tool([string]$Tool, [switch]$Again) {
     $record = $records[$Tool]
     if (!$record) { return }
     $dir = Join-Path $installDir $Tool
@@ -308,7 +334,7 @@ function Remove-Tool([string]$Tool) {
             $edit.After = $old
             continue
         }
-        if ($null -ne $old) {
+        if ($null -ne $old -and !$Again) {
             $copy = Join-Path $archive "$Tool/$n"
             (Get-Edit $copy).After = $old
             Say "Settings changed since setup. Keeping the original $($file.path) at $copy."

@@ -20,5 +20,5 @@ Add credit to your account before the first call: without it the API answers 402
 ## Status
 
 Not run yet
-Docs: https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/custom_endpoint (checked 2026-12-07)
+Docs: https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/custom_endpoint
 TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/

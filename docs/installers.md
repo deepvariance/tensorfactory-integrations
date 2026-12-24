@@ -8,7 +8,7 @@ needs Node 22 or later, and the Hermes terminal tool needs Git Bash. See [Window
 
 When you tick a tool that isn't on your computer, `install.sh` shows that tool's own install command and runs it only if
 you answer `y` at your terminal (answers from a file or a pipe count as no), and runs it without
-`TENSORFACTORY_API_KEY` in its environment. `--yes` never installs anything. Each command is copied from the tool's official docs, read 2026-12-08:
+`TENSORFACTORY_API_KEY` in its environment. `--yes` never installs anything. Each command is copied from the tool's official docs:
 
 | Tool | Command | Source |
 |---|---|---|
@@ -27,5 +27,6 @@ you answer `y` at your terminal (answers from a file or a pipe count as no), and
 | Hermes Agent | `curl -fsSL https://hermes-agent.nousresearch.com/install.sh \| bash` | [README](https://github.com/NousResearch/hermes-agent) |
 | OpenClaw | `curl -fsSL https://openclaw.ai/install.sh \| bash` | [README](https://github.com/openclaw/openclaw) |
 | Factory Droid | `curl -fsSL https://app.factory.ai/cli \| sh` | [quickstart](https://docs.factory.ai/cli/getting-started/quickstart) |
+| Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | [setup](https://code.claude.com/docs/en/setup) |
 
 The VS Code extensions (Cline, Kilo Code) install from VS Code's Extensions view.

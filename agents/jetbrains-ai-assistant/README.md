@@ -20,7 +20,7 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 ## Status
 
 - Not run yet.
-- Official docs: https://www.jetbrains.com/help/ai-assistant/use-custom-models.html (checked 2026-12-07)
+- Official docs: https://www.jetbrains.com/help/ai-assistant/use-custom-models.html
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

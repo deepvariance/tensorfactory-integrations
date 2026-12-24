@@ -3,6 +3,60 @@ $tools = [ordered]@{
     opencode = 'OpenCode'; cline = 'Cline'; kilo = 'Kilo Code'; zed = 'Zed'; goose = 'Goose'
     aider = 'Aider'; pi = 'Pi'; interpreter = 'Open Interpreter'; codex = 'Codex CLI'; qwen = 'Qwen Code'
     crush = 'Crush'; omp = 'oh-my-pi'; hermes = 'Hermes Agent'; openclaw = 'OpenClaw'; droid = 'Factory Droid'
+    claude = 'Claude Code'
+}
+# These hold one model for a custom provider, so setup asks which. The others get every chat model that calls
+# tools in their own model list (Hermes reads ours live), and the user picks there.
+$oneModel = @('cline','aider','interpreter','codex')
+
+# The models a tool's own list gets (Get-AllModels), less those too small for the tool. A tool that holds one
+# model, and Hermes, get none.
+function Get-ToolModels([string]$Tool, $All) {
+    if ($Tool -in $oneModel -or $Tool -eq 'hermes') { return $null }
+    $least = 0
+    if ($Tool -eq 'droid') { $least = 16385 }
+    if ($Tool -eq 'claude') { $least = 64000 }
+    return ,@($All | Where-Object { $_.context -ge $least })
+}
+
+# The start model the tool's own settings name now, when it is one of ours: a pick with /model is saved there.
+# Read from the setup record's files, before ours comes out. Nothing when the tool keeps no such setting.
+function Get-PickedModel([string]$Tool, $Record) {
+    $files = @($Record.files | Where-Object { $_.kind -eq 'json' })
+    if ($Tool -in 'pi','crush') {
+        $name = 'settings.json'
+        if ($Tool -eq 'crush') { $name = 'crush.json' }
+        $files = @($files | Where-Object { [IO.Path]::GetFileName($_.path) -eq $name })
+    }
+    if ($Tool -notin 'claude','opencode','kilo','openclaw','pi','qwen','crush' -or !$files.Count) { return }
+    $id = $null
+    try {
+        $text = Get-StagedText $files[0].path
+        $root = Get-JsonTree $text $files[0].path
+        if ($Tool -eq 'claude') { $id = Get-JsonString $text $root @('model') }
+        elseif ($Tool -in 'opencode','kilo','openclaw') {
+            $path = @('model')
+            if ($Tool -eq 'openclaw') { $path = @('agents','defaults','model','primary') }
+            $route = Get-JsonString $text $root $path
+            if ($route -and $route.StartsWith('tensorfactory/')) { $id = $route.Substring(14) }
+        } elseif ($Tool -eq 'pi') {
+            if ((Get-JsonString $text $root @('defaultProvider')) -ceq 'tensorfactory') { $id = Get-JsonString $text $root @('defaultModel') }
+        } elseif ($Tool -eq 'qwen') {
+            $name = Get-JsonString $text $root @('model','name')
+            $entry = $null
+            if ($name) { $entry = Find-ArrayItem (Get-JsonChild (Get-JsonChild $root 'modelProviders') 'openai') $text 'id' $name }
+            if ($entry -and (Get-JsonString $text $entry @('envKey')) -ceq 'TENSORFACTORY_API_KEY') { $id = $name }
+        } elseif ((Get-JsonString $text $root @('models','large','provider')) -ceq 'tensorfactory') {
+            $id = Get-JsonString $text $root @('models','large','model')
+        }
+    } catch { return }
+    if ($id) { return $id -creplace '\[1m\]$', '' }
+}
+
+# Claude Code doesn't know these models' windows: [1m] after an id says 1M tokens.
+function Get-ClaudeId($Entry) {
+    if ($Entry.context -ge 1000000) { return "$($Entry.id)[1m]" }
+    return $Entry.id
 }
 
 function Use-Path([string]$Override, [string]$Default) {
@@ -64,6 +118,7 @@ function Get-ToolDir([string]$Tool) {
             Use-Path $env:OPENCLAW_STATE_DIR (Join-Path $root $folder)
         }
         'droid' { Join-Path $userDir '.factory' }
+        'claude' { Use-Path $env:CLAUDE_CONFIG_DIR (Join-Path $userDir '.claude') }
     }
 }
 
@@ -136,7 +191,8 @@ function Add-YamlChild($Doc, [string]$Parent, [string]$Name, [string]$Body) {
     Add-Block $Doc ($Body -replace '(?m)^  ', $indent) $offset ($indent + '#')
 }
 
-function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
+# $List: the models the tool's own list gets (Get-ToolModels), the start model first.
+function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
     $dir = Get-ToolDir $Tool
     $id = $Model.id
     $ctx = $Model.context
@@ -150,7 +206,8 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
             if ($Tool -eq 'kilo') { $path = Use-Path $env:KILO_CONFIG $path }
             $doc = Open-Json $path
             $settings = @{ baseURL = $baseUrl; apiKey = $fileRef }
-            $models = @{ $id = @{ name = $id } }
+            $models = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+            foreach ($entry in $List) { $models[$entry.id] = @{ name = $entry.name } }
             if (Get-JsonChild $doc.root 'providers') {
                 Set-JsonField $doc @('providers','tensorfactory') @{ name = 'TensorFactory'; package = '@opencode/ai/providers/openai-compatible'; settings = $settings; models = $models }
             } else {
@@ -187,16 +244,19 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
         }
         'zed' {
             $doc = Open-Json (Join-Path $dir 'settings.json')
-            $modelEntry = @{ name = $id; display_name = "$id (TensorFactory)"; max_tokens = $ctx
-                capabilities = @{ tools = $true; images = $false; parallel_tool_calls = $false; prompt_cache_key = $false } }
-            Set-JsonField $doc @('language_models','openai_compatible','tensorfactory') @{ api_url = $baseUrl; available_models = @($modelEntry) }
+            $entries = @(foreach ($entry in $List) {
+                [ordered]@{ name = $entry.id; display_name = "$($entry.name) (TensorFactory)"; max_tokens = $entry.context
+                    capabilities = @{ tools = $true; images = $false; parallel_tool_calls = $false; prompt_cache_key = $false } }
+            })
+            Set-JsonField $doc @('language_models','openai_compatible','tensorfactory') @{ api_url = $baseUrl; available_models = $entries }
             if (!(Get-JsonChild (Get-JsonChild $doc.root 'agent') 'default_model')) {
                 Set-JsonField $doc @('agent','default_model') @{ provider = 'tensorfactory'; model = $id }
             }
         }
         'goose' {
             $provider = @{ name = 'tensorfactory'; engine = 'openai'; display_name = 'TensorFactory'; api_key_env = $keyVar
-                base_url = "$baseUrl/chat/completions"; models = @(@{ name = $id; context_limit = $ctx }); supports_streaming = $true; requires_auth = $true }
+                base_url = "$baseUrl/chat/completions"; models = @(foreach ($entry in $List) { [ordered]@{ name = $entry.id; context_limit = $entry.context } })
+                supports_streaming = $true; requires_auth = $true }
             Set-OwnedFile (Join-Path $dir 'custom_providers/tensorfactory.json') (ConvertTo-JsonText $provider)
             $path = Join-Path $dir 'config.yaml'
             if ((Get-StagedText $path) -notmatch '(?m)^(active_provider|GOOSE_PROVIDER|GOOSE_MODEL):') {
@@ -218,7 +278,8 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
         }
         'pi' {
             $doc = Open-Json (Join-Path $dir 'models.json')
-            Set-JsonField $doc @('providers','tensorfactory') @{ baseUrl = $baseUrl; api = 'openai-completions'; apiKey = $keyRef; models = @(@{ id = $id; contextWindow = $ctx }) }
+            $entries = @(foreach ($entry in $List) { [ordered]@{ id = $entry.id; name = $entry.name; contextWindow = $entry.context } })
+            Set-JsonField $doc @('providers','tensorfactory') @{ baseUrl = $baseUrl; api = 'openai-completions'; apiKey = $keyRef; models = $entries }
             $doc = Open-Json (Join-Path $dir 'settings.json')
             Set-JsonField $doc 'defaultProvider' 'tensorfactory'
             Set-JsonField $doc 'defaultModel' $id
@@ -236,9 +297,14 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
         }
         'qwen' {
             $doc = Open-Json (Join-Path $dir 'settings.json')
-            Set-JsonField $doc @('modelProviders','openai') @{
-                id = $id; name = "$id (TensorFactory)"; envKey = $keyVar; baseUrl = $baseUrl; generationConfig = @{ contextWindowSize = $ctx }
-            } 'id' -First
+            # Each goes in first, so the last one in goes first: the start model.
+            for ($i = $List.Count - 1; $i -ge 0; $i--) {
+                $entry = $List[$i]
+                Set-JsonField $doc @('modelProviders','openai') @{
+                    id = $entry.id; name = "$($entry.name) (TensorFactory)"; envKey = $keyVar; baseUrl = $baseUrl
+                    generationConfig = @{ contextWindowSize = $entry.context }
+                } 'id' -First
+            }
             Set-JsonField $doc @('security','auth','selectedType') 'openai'
             Set-JsonField $doc @('model','name') $id
         }
@@ -248,34 +314,27 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key) {
                 $doc = Open-Json $json
                 Set-JsonField $doc @('providers','tensorfactory') @{
                     name = 'TensorFactory'; type = 'openai-compat'; base_url = $baseUrl; api_key = '$TENSORFACTORY_API_KEY'
-                    models = @(@{ id = $id; name = $id; context_window = $ctx; default_max_tokens = 8192 })
+                    models = @(foreach ($entry in $List) { [ordered]@{ id = $entry.id; name = $entry.name; context_window = $entry.context; default_max_tokens = 8192 } })
                 }
                 foreach ($size in 'large','small') { Set-JsonField $doc @('models',$size) @{ provider = 'tensorfactory'; model = $id } }
             } else {
                 $doc = New-ToolFile $rc 'block'
                 if ($doc.text -match 'provider\s+add\s+tensorfactory') { Fail 'Crush already defines a TensorFactory provider.' }
-                Add-Block $doc @"
-provider add tensorfactory --type completions --base-url "$baseUrl" --api-key "`$TENSORFACTORY_API_KEY"
-model add $route --name "$id" --context-window $ctx --default-max-tokens 8192
-model large $route
-model small $route
-"@
+                $lines = @("provider add tensorfactory --type completions --base-url `"$baseUrl`" --api-key `"`$TENSORFACTORY_API_KEY`"")
+                foreach ($entry in $List) {
+                    $lines += "model add tensorfactory/$($entry.id) --name `"$($entry.name)`" --context-window $($entry.context) --default-max-tokens 8192"
+                }
+                Add-Block $doc (($lines + "model large $route", "model small $route") -join "`n")
             }
         }
         'omp' {
             $doc = Open-Yaml (Select-File (Join-Path $dir 'models') 'yml' 'yaml')
-            Add-YamlChild $doc 'providers' 'tensorfactory' @"
-  tensorfactory:
-    baseUrl: $baseUrl
-    api: openai-completions
-    apiKey: $keyVar
-    models:
-      - id: "$id"
-        contextWindow: $ctx
-        maxTokens: 8192
-        compat:
-          maxTokensField: max_tokens
-"@
+            $body = "  tensorfactory:`n    baseUrl: $baseUrl`n    api: openai-completions`n    apiKey: $keyVar`n    models:"
+            foreach ($entry in $List) {
+                $body += "`n      - id: `"$($entry.id)`"`n        name: `"$($entry.name)`"`n        contextWindow: $($entry.context)"
+                $body += "`n        maxTokens: 8192`n        compat:`n          maxTokensField: max_tokens"
+            }
+            Add-YamlChild $doc 'providers' 'tensorfactory' $body
             $path = Select-File (Join-Path $dir 'config') 'yml' 'yaml'
             $before = Get-StagedText $path
             if ($before -match '(?m)^modelRoles:[ \t]*[^\s#]|^\s+default:') { Say "Keeping the current OMP default. Start with: omp --model $route" }
@@ -294,22 +353,57 @@ model small $route
             if ($env:OPENCLAW_CONFIG_READONLY -eq '1' -or $env:OPENCLAW_NIX_MODE -eq '1') { Fail 'OpenClaw settings are read-only.' }
             $doc = Open-Json (Use-Path $env:OPENCLAW_CONFIG_PATH (Join-Path $dir 'openclaw.json'))
             Set-JsonField $doc @('models','providers','tensorfactory') @{
-                baseUrl = $baseUrl; apiKey = $keyRef; api = 'openai-completions'; models = @(@{ id = $id; name = "$id (TensorFactory)"; contextWindow = $ctx; maxTokens = 8192 })
+                baseUrl = $baseUrl; apiKey = $keyRef; api = 'openai-completions'
+                models = @(foreach ($entry in $List) { [ordered]@{ id = $entry.id; name = "$($entry.name) (TensorFactory)"; contextWindow = $entry.context; maxTokens = 8192 } })
             }
             Set-JsonField $doc @('agents','defaults','model','primary') $route
         }
         'droid' {
+            # One entry a model with more than 16,384 tokens. A window leaves room for the answer, and a model whose
+            # window is under Droid's 250,000-token compaction default gets a limit of its own at 80% of it, unless
+            # the user set one.
             if ($ctx -le 16384) { Fail 'Droid needs more than 16,384 tokens of context. Pick another model with --model.' }
             $doc = Open-Json (Join-Path $dir 'settings.json')
-            $limit = $ctx - 8192
-            Set-JsonField $doc 'customModels' @{
-                model = $id; displayName = "$id (TensorFactory)"; baseUrl = $baseUrl; apiKey = $keyRef
-                provider = 'generic-chat-completion-api'; maxOutputTokens = 8192; maxContextLimit = $limit
-            } 'model'
-            if ($limit -lt 250000 -and !(Get-JsonChild $doc.root 'compactionTokenLimit')) {
-                Set-JsonField $doc 'compactionTokenLimit' ([Math]::Floor($limit * 0.8))
+            $ownLimit = Get-JsonChild $doc.root 'compactionTokenLimit'
+            $perModel = Get-JsonChild $doc.root 'compactionTokenLimitPerModel'
+            foreach ($entry in $List) {
+                $limit = $entry.context - 8192
+                Set-JsonField $doc 'customModels' @{
+                    model = $entry.id; displayName = "$($entry.name) (TensorFactory)"; baseUrl = $baseUrl; apiKey = $keyRef
+                    provider = 'generic-chat-completion-api'; maxOutputTokens = 8192; maxContextLimit = $limit
+                } 'model'
+                if ($limit -lt 250000 -and !$ownLimit -and !(Get-JsonChild $perModel $entry.id)) {
+                    Set-JsonField $doc @('compactionTokenLimitPerModel', $entry.id) ([long][Math]::Floor($limit * 4 / 5))
+                }
             }
-            Say 'Choose TensorFactory under Custom Models in Droid /model.'
+        }
+        'claude' {
+            # The user's settings.json sends Claude Code to our Messages API. It reads the key through cmd
+            # (apiKeyHelper), its /model list holds our models instead of Claude's, whose ids answer 404 here, and
+            # each alias it calls by itself (opus, haiku for background work, the auto-mode check) is the start
+            # model. The empty variables beat ones the environment sets or the file had: another key ranks above
+            # the helper and must not be sent to us, nor may a header with a gateway's secret, a cloud provider's
+            # switch would win over the URL, and ANTHROPIC_MODEL over the start model. A gateway
+            # the user had before comes back on uninstall. One number tells it the window of every model without
+            # [1m], so that is the smallest of them. Under 64,000 tokens its own instructions leave no room.
+            if ($ctx -lt 64000) { Fail "Claude Code needs a model with at least 64,000 tokens of context; $id has $ctx. Pick another with --model <id>." }
+            if ($keyFile -match '[%!"\x00-\x1f]') { Fail "Claude Code reads the key with cmd, which would change the path $keyFile. Use a profile path without % ! or quotes." }
+            $doc = Open-Json (Join-Path $dir 'settings.json')
+            $start = Get-ClaudeId $List[0]
+            $window = 1000000
+            foreach ($entry in $List) { if ($entry.context -lt $window) { $window = $entry.context } }
+            # A new key goes in first in its object, so these are written last to first.
+            Set-JsonField $doc 'model' $start
+            Set-JsonField $doc 'modelPicker' ([ordered]@{ replaceBuiltInOptions = $true
+                options = @(foreach ($entry in $List) { [ordered]@{ model = Get-ClaudeId $entry; label = $entry.name; description = $entry.id } }) })
+            Set-JsonField $doc 'apiKeyHelper' ('type "' + $keyFile + '"')
+            $values = [ordered]@{ ANTHROPIC_BASE_URL = ($baseUrl -creplace '/v1/?$', ''); ANTHROPIC_API_KEY = ''; ANTHROPIC_AUTH_TOKEN = ''
+                ANTHROPIC_CUSTOM_HEADERS = ''; ANTHROPIC_MODEL = ''
+                CLAUDE_CODE_USE_BEDROCK = ''; CLAUDE_CODE_USE_VERTEX = ''; CLAUDE_CODE_USE_FOUNDRY = ''
+                CLAUDE_CODE_USE_ANTHROPIC_AWS = ''; CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD = ''; CLAUDE_CODE_USE_MANTLE = ''
+                ANTHROPIC_DEFAULT_OPUS_MODEL = $start; ANTHROPIC_DEFAULT_SONNET_MODEL = $start; ANTHROPIC_DEFAULT_HAIKU_MODEL = $start
+                ANTHROPIC_DEFAULT_FABLE_MODEL = $start; CLAUDE_CODE_AUTO_MODE_MODEL = $start; CLAUDE_CODE_MAX_CONTEXT_TOKENS = [string]$window }
+            foreach ($name in @($values.Keys)[($values.Count - 1)..0]) { Set-JsonField $doc @('env', $name) $values[$name] }
         }
     }
 }

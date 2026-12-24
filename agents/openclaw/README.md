@@ -15,8 +15,8 @@ Add `--uninstall` to undo this setup.
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- openclaw
 ```
 
-The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. Add
-`--model <id>` to choose one yourself. It needs `curl` and `jq`.
+The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and adds every chat model that calls
+tools. Add `--model <id>` to choose the one it starts with. It needs `curl` and `jq`.
 
 ## What it changes
 
@@ -58,8 +58,8 @@ Remove `models.providers.tensorfactory` and point `agents.defaults.model.primary
 
 ## Status
 
-- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/openclaw.sh`, 14 cases); OpenClaw itself has not loaded them.
-- Official docs: https://docs.openclaw.ai/concepts/model-providers/custom-providers (checked 2026-12-07)
+- Not run yet. The installer's file edits are tested with stand-in files only (`test/install/openclaw.sh`); OpenClaw itself has not loaded them.
+- Official docs: https://docs.openclaw.ai/concepts/model-providers/custom-providers
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

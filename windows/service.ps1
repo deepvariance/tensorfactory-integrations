@@ -81,6 +81,108 @@ function Invoke-Service([string]$Path, [string]$Method = 'GET', $Body = $null, [
     }
 }
 
+# The newest version of the package the CLI came from. Its registry gets no key. TF_UPDATE_URL stands in for
+# the registry in tests, and only as plain HTTP on this computer.
+function Get-NewestVersion([string]$Wrapper) {
+    $url = 'https://registry.npmjs.org/tensorfactory/latest'
+    if ($Wrapper -eq 'pypi') { $url = 'https://pypi.org/pypi/tensorfactory/json' }
+    if ($env:TF_UPDATE_URL -match '\Ahttp://(127\.0\.0\.1|localhost)(:\d+)?/[A-Za-z0-9._/-]*\z') { $url = $env:TF_UPDATE_URL }
+    $version = $null; $response = $null; $reader = $null
+    try {
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        }
+        $request = [Net.HttpWebRequest]::Create($url)
+        $request.Timeout = 15000
+        $request.ReadWriteTimeout = 15000
+        $request.UserAgent = 'TensorFactory-installer/2'
+        $response = $request.GetResponse()
+        $reader = [IO.StreamReader]::new($response.GetResponseStream(), $utf8, $true)
+        $data = ConvertFrom-Json -InputObject $reader.ReadToEnd()
+        $version = $data.version
+        if ($Wrapper -eq 'pypi') { $version = $data.info.version }
+    } catch { $version = $null }
+    finally {
+        if ($reader) { $reader.Dispose() }
+        if ($response) { $response.Dispose() }
+    }
+    if ($version -isnot [string] -or $version -cnotmatch '\A\d{1,9}(\.\d{1,9}){0,5}\z') { Fail "Couldn't look for updates. Check your connection." }
+    return $version
+}
+
+function Test-NewerVersion([string]$New, [string]$Have) {
+    $a = @($New.Split('.') | ForEach-Object { [long]$_ })
+    $b = @()
+    $m = [regex]::Match($Have, '\A\d{1,9}(\.\d{1,9}){0,5}')
+    if ($m.Success) { $b = @($m.Value.Split('.') | ForEach-Object { [long]$_ }) }
+    for ($i = 0; $i -lt [Math]::Max($a.Count, $b.Count); $i++) {
+        $x = 0; $y = 0
+        if ($i -lt $a.Count) { $x = $a[$i] }
+        if ($i -lt $b.Count) { $y = $b[$i] }
+        if ($x -ne $y) { return $x -gt $y }
+    }
+    return $false
+}
+
+# npm's global folder, from the first npm on PATH. Nothing when there is no npm or it doesn't answer.
+function Get-NpmRoot {
+    $name = 'npm'
+    if ($onWindows) { $name = 'npm.cmd' }
+    foreach ($entry in ([string]$env:PATH -split [IO.Path]::PathSeparator)) {
+        $dir = $entry.Trim().Trim('"')
+        if (!$dir -or ![IO.File]::Exists("$dir/$name")) { continue }
+        $script:npm = [IO.Path]::GetFullPath("$dir/$name")
+        try { $root = @(& $script:npm root -g) | Where-Object { "$_".Trim() } | Select-Object -Last 1 } catch { return }
+        if ($root) { return "$root".Trim() }
+        return
+    }
+}
+
+# update: say whether a newer version is out, and install it when npm put this script in its global folder.
+# A running tf.exe can't always be replaced, so the other installs only get the command that updates them.
+# Installing is the last thing done: afterwards only package.json is read from the package folder.
+function Invoke-Update {
+    $wrapper = $env:TF_WRAPPER
+    if ($wrapper -notin 'npm','pypi') { Say "This script doesn't update itself. Get the newest from https://tensorfactory.ai/docs/guides/cli/"; return }
+    $have = [string]$env:TF_VERSION
+    $newest = Get-NewestVersion $wrapper
+    if (!(Test-NewerVersion $newest $have)) { Say "You have the newest version, $have."; return }
+    Say "Version $newest is out. You have $have."
+    $here = [IO.Path]::GetFullPath($packageDir).TrimEnd('\', '/')
+    $where = $here.Replace('\', '/') + '/'
+    if ($wrapper -eq 'pypi') {
+        if ($where -match '/uv/tools/') { Say 'Update with: uv tool install tensorfactory@latest' }
+        elseif ($where -match '/pipx/venvs/') { Say 'Update with: pipx upgrade tensorfactory' }
+        elseif ($where -match '/uv/cache/|/archive-v0/') { Say 'Get it with: uvx tensorfactory@latest' }
+        else {
+            $python = $env:TF_PYTHON
+            if (!$python) { $python = 'python' }
+            if ($python.Contains(' ')) { $python = "`"$python`"" }
+            Say "Update with: $python -m pip install --upgrade tensorfactory"
+        }
+        return
+    }
+    if ($where -match '/_npx/') { Say 'Get it with: npx tensorfactory@latest'; return }
+    $root = Get-NpmRoot
+    $global = $false
+    if ($root) {
+        $mode = [StringComparison]::Ordinal
+        if ($onWindows) { $mode = [StringComparison]::OrdinalIgnoreCase }
+        $global = [string]::Equals([IO.Path]::GetFullPath((Join-Path $root 'tensorfactory')).TrimEnd('\', '/'), $here, $mode)
+    }
+    if (!$global) { Say 'Update it with the tool you installed it with.'; return }
+    $by = 'npm install -g tensorfactory@latest'
+    if (!$yes) {
+        if (!(Can-Ask) -or (Ask 'Update now? [Y/n] ') -notin '','y','yes') { Say "Update with: $by"; return }
+    }
+    $manifest = Join-Path $here 'package.json'
+    & $script:npm install -g tensorfactory@latest | ForEach-Object { Say "$_" }
+    $now = $null
+    try { $now = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($manifest))).version } catch { }
+    if ($now -cne $newest) { Fail "Couldn't update. Run: $by" }
+    Say "Updated to $newest."
+}
+
 function Invoke-Revoke([string]$Key) {
     try { Invoke-Service 'keys/self' 'DELETE' -Key $Key; Say 'Turned off the signed-in key on TensorFactory.' }
     catch { Say 'The key may still be active. Revoke it at https://tensorfactory.ai/settings/keys.' }
@@ -152,9 +254,24 @@ function Get-ModelList([string]$Key = '') {
         $order = [array]::IndexOf($popular, $item.id)
         if ($order -lt 0) { $order = $popular.Count + $rank }
         $rank++
-        [pscustomobject]@{ id = $item.id; chat = $chat; available = !$item.status -or $item.status -eq 'available'
+        [pscustomobject]@{ id = $item.id; name = $item.name; chat = $chat; available = !$item.status -or $item.status -eq 'available'
             context = [long]$context; supports = $supports; rank = $order; price = $item.price_per_million_tokens_usd
-            imagePrice = $item.price_per_image_usd; kind = $item.kind; stats = $item.stats }
+            imagePrice = $item.price_per_image_usd; kind = $item.kind; stats = $item.stats; restricted = $item.security_restricted -eq $true }
+    }
+}
+
+# The models a tool's own list gets, as list_all in install.sh: the start model first, then every chat model
+# that is available and calls tools, the most-run first. A name loses any character that could end a string
+# in a settings file.
+function Get-AllModels($List, $Model) {
+    $chat = @($List | Where-Object { $_.available -and $_.chat })
+    if (@($chat | Where-Object { $null -ne $_.supports }).Count) { $chat = @($chat | Where-Object { $_.supports -eq $true }) }
+    # The model isn't on the list, or there is no list (--model offline): that one alone still goes in first.
+    $start = @($List | Where-Object { $_.id -ceq $Model.id }) + @($Model)
+    foreach ($entry in @($start[0]) + @($chat | Where-Object { $_.id -cne $Model.id } | Sort-Object rank)) {
+        $name = [string]$entry.name
+        if (!$name) { $name = $entry.id }
+        [pscustomobject]@{ id = $entry.id; name = ($name -creplace '[^A-Za-z0-9 ._:+()/-]', ''); context = [long]$entry.context }
     }
 }
 
@@ -164,7 +281,11 @@ function Format-Model($Model) {
     if ($null -ne $Model.price.input) { $details += "`$$($Model.price.input) in / `$$($Model.price.output) out per 1M tokens" }
     if ($null -ne $Model.imagePrice) { $details += "`$$($Model.imagePrice) per image" }
     if ($Model.chat) { $details += "$($Model.context) context" }
-    if ($null -ne $Model.stats.p95_s) { $details += "p95 $($Model.stats.p95_s) s, $($Model.stats.success_pct)% of $($Model.stats.runs) runs worked" }
+    if ($null -ne $Model.stats.p95_s) {
+        $stat = "p95 $($Model.stats.p95_s) s"
+        if ($null -ne $Model.stats.success_pct) { $stat += ", $($Model.stats.success_pct)% worked" }
+        $details += $stat
+    }
     return $details -join '  '
 }
 
@@ -180,7 +301,7 @@ function Show-Models {
     foreach ($model in $list) { Say (Format-Model $model) }
 }
 
-function Select-ChatModel($List, [string]$Id, [switch]$Interactive) {
+function Select-ChatModel($List, [string]$Id, [switch]$Interactive, [string]$Prompt = 'Which model?') {
     $available = @($List | Where-Object { $_.available -and $_.chat } | Sort-Object rank)
     if ($Id) {
         foreach ($item in $available) { if ($item.id -ceq $Id) { return $item } }
@@ -190,13 +311,15 @@ function Select-ChatModel($List, [string]$Id, [switch]$Interactive) {
     if (@($available | Where-Object { $null -ne $_.supports }).Count) {
         $candidates = @($available | Where-Object { $_.supports -eq $true })
     }
-    $first = $candidates | Where-Object { $_.context -ge 64000 } | Select-Object -First 1
-    if (!$first) { $first = $candidates | Select-Object -First 1 }
+    # The default is never a security model: those answer what others refuse, so the user picks one on purpose.
+    $safe = @($candidates | Where-Object { !$_.restricted })
+    $first = $safe | Where-Object { $_.context -ge 64000 } | Select-Object -First 1
+    if (!$first) { $first = $safe | Select-Object -First 1 }
     if (!$first) { Fail 'No available chat model supports this setup. Pass --model <id>.' }
     if (!$Interactive) { return $first }
     $choices = @($first) + @($available | Where-Object { $_.id -cne $first.id })
     do {
-        $query = Ask 'Which model? Type to search, or Enter for all: '
+        $query = Ask "$Prompt Type to search, or Enter for all: "
         $matching = @($choices | Where-Object { $_.id.IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
         if (!$matching.Count) { Say 'Nothing matches.' }
     } while (!$matching.Count)

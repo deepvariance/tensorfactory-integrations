@@ -20,7 +20,7 @@ process.env.TF_VERSION = require('../package.json').version;
 
 /** What --help adds under the installer's usage: the commands only this package has */
 const HELP_TAIL = `
-Sandboxes: isolated microVMs with OpenCode inside.
+Sandboxes: microVMs with OpenCode inside.
   ${cmd} sandbox --help         list the sandbox commands
   ${cmd} --version              print the version
 `;

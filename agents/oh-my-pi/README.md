@@ -16,8 +16,8 @@ Add `--uninstall` to undo this setup.
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- omp
 ```
 
-The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. Add
-`--model <id>` to choose one yourself. It needs `curl` and `jq`.
+The script asks for your TensorFactory API key once (or reads `TENSORFACTORY_API_KEY`) and adds every chat model that calls
+tools. Add `--model <id>` to choose the one it starts with. It needs `curl` and `jq`.
 
 ## What it changes
 
@@ -69,8 +69,8 @@ Remove the `tensorfactory` provider from `models.yml`.
 
 ## Status
 
-- Not run yet against the live API. The installer's config ran with oh-my-pi 19.4.7 against a local stand-in API on 2026-12-08: it read the key from the key file, sent the chat model with tools, and picked the default model. The installer's file edits are tested in `test/install/omp.sh` (48 cases).
-- Official docs: https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md (checked 2026-12-07)
+- Not run yet against the live API. The installer's config ran with oh-my-pi 19.4.7 against a local stand-in API: it read the key from the key file, sent the chat model with tools, and picked the default model. The installer's file edits are tested in `test/install/omp.sh`.
+- Official docs: https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

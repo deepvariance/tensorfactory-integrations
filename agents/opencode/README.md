@@ -13,7 +13,7 @@ Add `--uninstall` to undo this setup.
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- opencode
 ```
 
-It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
+It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and adds every chat model that calls tools. `--model <id>` picks the one it starts with.
 
 ## What it changes
 
@@ -31,7 +31,7 @@ This puts each file back exactly as it was. If you changed one of them since set
 
 ## Set it up by hand
 
-[opencode.jsonc](opencode.jsonc) uses the same shape as the installer (`provider`, `npm`, `options`), which OpenCode 1.19.6 loads; a chat through this hand-made file has not run yet. OpenCode's docs now show a `providers` / `package` / `settings` shape, but OpenCode 1.19.6 (the latest on npm, 2026-12-07) fails with that one ("Unexpected server error"). Merge it into `~/.config/opencode/opencode.json`, replace the placeholders, and export your key as `TENSORFACTORY_API_KEY`.
+[opencode.jsonc](opencode.jsonc) uses the same shape as the installer (`provider`, `npm`, `options`), which OpenCode 1.19.6 loads; a chat through this hand-made file has not run yet. OpenCode's docs now show a `providers` / `package` / `settings` shape, but OpenCode 1.19.6 fails with that one ("Unexpected server error"). Merge it into `~/.config/opencode/opencode.json`, replace the placeholders, and export your key as `TENSORFACTORY_API_KEY`.
 
 - `BASE_URL`: `https://api.tensorfactory.ai/v1`
 - `MODEL`: a chat model `id` from https://api.tensorfactory.ai/v1/models
@@ -42,8 +42,8 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 
 ## Status
 
-- Verified on 2026-12-07 with OpenCode (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through OpenCode's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/opencode.sh` (31 cases).
-- Official docs: https://opencode.ai/docs/providers/ (checked 2026-12-07)
+- Verified on TensorFactory: the installer's config made a file through OpenCode's file tool. The installer's file edits are tested in `test/install/opencode.sh`.
+- Official docs: https://opencode.ai/docs/providers/
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

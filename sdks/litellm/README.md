@@ -41,5 +41,5 @@ LiteLLM's `image_generation` and `image_edit` go through a small provider module
 ## Status
 
 Not run yet
-Docs: https://docs.litellm.ai/docs/providers/openai_compatible (checked 2026-12-07)
+Docs: https://docs.litellm.ai/docs/providers/openai_compatible
 Full guide: https://tensorfactory.ai/docs/guides/serverless/

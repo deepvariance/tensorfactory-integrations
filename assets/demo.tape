@@ -1,8 +1,7 @@
 # Usage: TF_DEMO_KEY=<demo key> vhs assets/demo.tape (charmbracelet VHS). Records the README's hero, assets/demo.gif.
 # Needs a demo account's key and at least one supported tool installed. The key is set off camera and never shown, and
 # HOME is a temporary folder, so no real tool config changes. Unset TENSORFACTORY_BASE_URL first.
-# Recorded 2026-12-14 against the live API (Zed, Codex CLI and oh-my-pi found), the key revoked afterwards. Check the
-# GIF for secrets before committing.
+# Revoke the demo key after recording. Check the GIF for secrets before committing.
 
 Output assets/demo.gif
 Set Shell "bash"

@@ -1,5 +1,4 @@
-Not run yet
-Docs: https://tensorfactory.ai/docs/ (checked 2026-12-07)
+Docs: https://tensorfactory.ai/docs/
 Full guide: https://tensorfactory.ai/docs/guides/serverless/
 
 # Quickstart: the TensorFactory API
@@ -23,8 +22,7 @@ curl https://api.tensorfactory.ai/v1/models
 
 The list needs no key and has OpenAI's `data` array. Chat models are the entries with `context_length` and
 `capabilities` (tools, json_schema, context, inputs). Type the `id` into your tool, and use its `context_length` as
-`CONTEXT_TOKENS` where a tool asks for one. On 2026-12-07 it listed 22 models, 12 of them chat models, all with
-tools, and contexts from 32,768 to 1,048,576 tokens. Prices are on https://tensorfactory.ai/docs/account/pricing/.
+`CONTEXT_TOKENS` where a tool asks for one. Prices are on https://tensorfactory.ai/docs/account/pricing/.
 
 ## Test it
 
@@ -55,7 +53,7 @@ OpenAI's SDKs work with `base_url="https://api.tensorfactory.ai/v1"`.
   `previous_response_id`, `conversation`, `background` and `item_reference` items get 400. Nothing is stored, so
   send the whole conversation each time. In Codex CLI, set `web_search = "disabled"` in `config.toml`.
   (https://tensorfactory.ai/docs/reference/api/operations/createresponse/)
-- **Anthropic Messages:** no `/v1/messages` operation is in the API reference on 2026-12-07
+- **Anthropic Messages:** the API reference has no `/v1/messages` operation
   (https://tensorfactory.ai/docs/reference/api/).
 - **Limits:** without `max_tokens` (or `max_output_tokens` on Responses) a call may write up to 4,096 tokens. `n` is
   1. A chat body is up to 1 MiB. A call waits up to 15 minutes for its model to start, then answers

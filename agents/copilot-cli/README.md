@@ -23,7 +23,7 @@ copilot --model tensorfactory/MODEL
   up to 4,096 tokens when a call sends none.
 
 Copilot CLI needs tool calling and streaming. Check that the model's `capabilities.tools` is
-`true` in the list (it was for every chat model on 2026-12-07).
+`true` in the list.
 
 Every TensorFactory model id contains a slash, so the name you start with has two (`tensorfactory/qwen/...`). That
 has not been tried. If Copilot does not find the model, give the entry an `id` without a slash and put the real id
@@ -38,7 +38,7 @@ Remove the `tensorfactory` entries from `providers` and `models`, then restart t
 ## Status
 
 - Not run yet. This config has not run with Copilot CLI.
-- Official docs: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models (checked 2026-12-07; the old `use-byok-models` address redirects there)
+- Official docs: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models (the old `use-byok-models` address redirects there)
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

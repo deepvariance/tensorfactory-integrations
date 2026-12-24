@@ -40,14 +40,14 @@ mkdir -p ~/.config/tensorfactory && (umask 077 && printf '%s' 'API_KEY' > ~/.con
 - `KEY_FILE`: the full path of that key file, such as `/Users/you/.config/tensorfactory/api_key`
 - `API_KEY`: your TensorFactory API key (`tf_...`)
 
-`harness = ""` keeps Open Interpreter's own harness. Without it, Open Interpreter guesses a harness from the model id, and the production check on 2026-12-07 found those guesses fail over Chat Completions (a DeepSeek id gets `claude-code-bare`).
+`harness = ""` keeps Open Interpreter's own harness. Without it, Open Interpreter guesses a harness from the model id, and those guesses fail over Chat Completions (a DeepSeek id gets `claude-code-bare`).
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
 
 ## Status
 
-- Verified on 2026-12-07 with Open Interpreter 0.0.71, path: direct. Record: the C9 production run, where the installer's config made a file through Open Interpreter's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/interpreter.sh` (22 cases).
-- Official docs: https://www.openinterpreter.com/docs/terminal/providers and https://www.openinterpreter.com/docs/terminal/config (checked 2026-12-08)
+- Verified on TensorFactory with Open Interpreter 0.0.71: the installer's config made a file through its file tool. The installer's file edits are tested in `test/install/interpreter.sh`.
+- Official docs: https://www.openinterpreter.com/docs/terminal/providers and https://www.openinterpreter.com/docs/terminal/config
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

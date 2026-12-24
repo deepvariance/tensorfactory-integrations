@@ -25,7 +25,7 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 ## Status
 
 - Not run yet.
-- Official docs: https://code.visualstudio.com/docs/agent-customization/model-providers (checked 2026-12-07)
+- Official docs: https://code.visualstudio.com/docs/agent-customization/model-providers
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/assistants/vscode/
 
 [All tools](../../README.md)

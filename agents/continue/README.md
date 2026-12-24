@@ -26,7 +26,7 @@ Delete the TensorFactory entry from `models` in Continue's `config.yaml`.
 ## Status
 
 - Not run yet. This config was assembled from the keys Continue's docs name and has not been run by Continue.
-- Official docs: https://docs.continue.dev/customize/model-providers/top-level/openai and https://docs.continue.dev/reference (checked 2026-12-07)
+- Official docs: https://docs.continue.dev/customize/model-providers/top-level/openai and https://docs.continue.dev/reference
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

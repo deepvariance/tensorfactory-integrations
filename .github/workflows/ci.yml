@@ -247,11 +247,7 @@ jobs:
             echo "publishing $name@$version"
           fi
 
-      # TF_NPM_TRUSTED_PUBLISHING, not the old package's NPM_TRUSTED_PUBLISHING: the gate stays shut
-      # for @tensorfactory/vscode until its own trusted publisher is registered.
-      # A trusted publisher cannot be configured for a package that does not exist yet, so the
-      # first release has to be bootstrapped by hand. Until that is done and the publisher is
-      # registered on npmjs.com, publishing would 404: so stay green and say what is missing.
+      # Until the package's trusted publisher is registered, publishing would 404: stay green and say what is missing.
       - name: Trusted publishing not configured
         if: steps.check.outputs.published == 'false' && vars.TF_NPM_TRUSTED_PUBLISHING != 'true'
         run: |
@@ -302,8 +298,7 @@ jobs:
             echo "publishing $name@$version"
           fi
 
-      # Its own gate, TF_CLI_NPM_TRUSTED_PUBLISHING: this package's trusted publisher is registered separately, and
-      # only after its first release, which is done by hand (SPEC.md 7.3).
+      # Its own gate: this package's trusted publisher is registered separately.
       - name: Trusted publishing not configured
         if: steps.check.outputs.published == 'false' && vars.TF_CLI_NPM_TRUSTED_PUBLISHING != 'true'
         run: |
@@ -318,7 +313,7 @@ jobs:
 
       # Only after a publish in this run, so the tag marks the commit that shipped. Notes come from the version's
       # section of packages/npm/CHANGELOG.md. The release is never "latest": that belongs to the installer's v* releases,
-      # which carry install.sh. A failed step here leaves the package published: make the release by hand (SPEC.md 7.4).
+      # which carry install.sh. A failed step here leaves the package published: make the release by hand.
       - name: Tag cli-v<version> and make its GitHub release
         if: steps.publish.outcome == 'success'
         env:
@@ -334,8 +329,8 @@ jobs:
           gh release create "$tag" --target "$GITHUB_SHA" --title "tensorfactory $VERSION (npm)" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
 
   pypi-check:
-    # Whether publish-pypi has a version to publish, decided outside the `pypi` environment: a reviewer on that
-    # environment is asked before its job starts, so a push to main that bumps nothing must not reach publish-pypi.
+    # Whether publish-pypi has a version to publish, decided outside the `pypi` environment, so a push to main that
+    # bumps nothing never reaches publish-pypi.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     outputs:
@@ -355,7 +350,7 @@ jobs:
             *) echo "::error::PyPI answered $code for tensorfactory $version, so it is unclear whether it is published"; exit 1 ;;
           esac
 
-      # Its own gate, TF_PYPI_TRUSTED_PUBLISHING: set once the trusted publisher is registered on pypi.org (SPEC.md 7.3).
+      # Its own gate: set once the trusted publisher is registered on pypi.org.
       - name: Trusted publishing not configured
         if: steps.check.outputs.published == 'false' && vars.TF_PYPI_TRUSTED_PUBLISHING != 'true'
         run: |

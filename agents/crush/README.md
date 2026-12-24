@@ -13,7 +13,7 @@ Add `--uninstall` to undo this setup.
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- crush
 ```
 
-It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and picks a chat model. `--model <id>` picks one yourself.
+It asks for your API key once (or reads `TENSORFACTORY_API_KEY`) and adds every chat model that calls tools. `--model <id>` picks the one it starts with.
 
 ## What it changes
 
@@ -45,8 +45,8 @@ Chat is paid per call: add credit in the console first (https://tensorfactory.ai
 
 ## Status
 
-- Verified on 2026-12-07 with Crush (version not recorded), path: direct. Record: the C9 production run, where the installer's config made a file through Crush's file tool on `deepseek/deepseek-v4.1-flash` and `qwen/qwen4-35b-a3b`. The installer's file edits are tested in `test/install/crush.sh` (17 cases).
-- Official docs: https://crush.charm.land/providers/custom (checked 2026-12-07)
+- Verified on TensorFactory: the installer's config made a file through Crush's file tool. The installer's file edits are tested in `test/install/crush.sh`.
+- Official docs: https://crush.charm.land/providers/custom
 - TensorFactory guide: https://tensorfactory.ai/docs/guides/serverless/
 
 [All tools](../../README.md)

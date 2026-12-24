@@ -227,9 +227,8 @@ class TensorFactory:
 
     api_key: defaults to TENSORFACTORY_API_KEY, then the key the setup (`tensorfactory login`) saved.
     base_url: defaults to TENSORFACTORY_BASE_URL, then https://api.tensorfactory.ai/v1.
-    timeout: seconds to wait for each answer to start or continue. While a model starts, the API holds a call open
-        without a byte for up to about 30 minutes (a cold transcription took 188 s on 2026-12-16), so the default
-        waits that long. Lower it to fail fast.
+    timeout: seconds to wait for each answer to start or continue. While a model starts, the API can hold a call
+        open without a byte for many minutes, so the default waits up to 30 minutes. Lower it to fail fast.
     """
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = 1800):
@@ -575,15 +574,15 @@ class TensorFactory:
 
 
 class Sandboxes:
-    """Sandboxes: isolated microVMs with OpenCode inside, reachable as `TensorFactory().sandboxes`."""
+    """Sandboxes: microVMs with OpenCode inside, reachable as `TensorFactory().sandboxes`."""
 
     def __init__(self, client: TensorFactory):
         self._c = client
 
     def create(self, **fields: Any) -> dict[str, Any]:
         """POST /sandboxes, answered once it runs (normally a second or two) and has installed its `tools` (up to
-        10 minutes each). Fields are the API's: size (s, m, l, xl), model, name, allow_hosts, idle_timeout_s,
-        tools."""
+        10 minutes each). Fields are the API's: size (s, m, l, and later xl), model, name, allow_hosts,
+        idle_timeout_s, tools."""
         return self._c.request("POST", "/sandboxes", fields, timeout=_tools_wait(fields.get("tools")))
 
     def list(self) -> list[dict[str, Any]]:

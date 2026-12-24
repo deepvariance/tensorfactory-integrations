@@ -34,7 +34,7 @@ Setup keeps the key and backups under `%USERPROFILE%\.config\tensorfactory` by d
 `XDG_CONFIG_HOME`, it replaces `%USERPROFILE%\.config`. Don't share this directory, paste keys into commands
 or commit a tool's settings. Cline, Aider and Hermes can also store a key in private files.
 
-OpenCode and Kilo read the saved key file. For Zed, Goose, Pi, Open Interpreter, Codex, Qwen Code, Crush,
+OpenCode, Kilo and Claude Code read the saved key file. For Zed, Goose, Pi, Open Interpreter, Codex, Qwen Code, Crush,
 oh-my-pi, OpenClaw and Droid, make the variable available to the process that runs the tool. To use the
 saved key for this PowerShell session without displaying it:
 
@@ -74,9 +74,10 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 |---|---|
 | nothing | opens a menu of everything below (needs a terminal) |
 | `setup` | asks which tools to set up |
-| `opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`, `omp`, `hermes`, `openclaw`, `droid` |
+| `opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`, `omp`, `hermes`, `openclaw`, `droid`, `claude` |
+| the same command again | brings in models we added since. Add `--model <id>` to change the model a tool starts with |
 | `--yes` | sets up every tool it finds, without asking (for scripts and CI) |
-| `--model <id>` | starts with this model instead of the default |
+| `--model <id>` | starts with this model instead of the default. Every tool with a model list still gets all the others |
 | `<tool> --uninstall` | takes TensorFactory out of that tool |
 | `uninstall` | does that for every tool |
 | `remove` | takes TensorFactory out of every tool and deletes the saved key and its records. It asks first, or add `--yes` |
@@ -86,6 +87,7 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 | `doctor` | checks every setup, makes one 1-token test call and offers to repair it |
 | `login` | signs in with your browser and saves a new key |
 | `feedback` | prepares a draft for you to send. On Windows, copy the text from the terminal |
+| `update` | looks for a new version and installs it after a yes |
 
 In every model list you can type part of a name to narrow it down. `speedtest` leaves interrupted replies out of the
 results. If none finish, it exits with an error.

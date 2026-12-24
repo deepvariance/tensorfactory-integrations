@@ -1,5 +1,4 @@
-Not run yet
-Docs: https://antseed.com/docs/commands/ and https://antseed.com/docs/flags/ (checked 2026-12-07)
+Docs: https://antseed.com/docs/commands/ and https://antseed.com/docs/flags/
 Full guide: https://tensorfactory.ai/docs/guides/serverless/
 
 # Use TensorFactory through AntSeed
@@ -27,8 +26,8 @@ TensorFactory seller.
    wants. The proxy listens on localhost only and needs no real key, so put any dummy value in `API_KEY`.
 
 4. Type the model id. The proxy's model list shows the whole network, not our peer, so do not pick from it. AntSeed
-   ids are the seller's own and differ from the ids in `GET https://api.tensorfactory.ai/v1/models`. The free model, from our notes
-   dated 2026-12-07, is `gemma-4-26b-a4b-it`.
+   ids are the seller's own and differ from the ids in `GET https://api.tensorfactory.ai/v1/models`. The free model is
+   `gemma-4-26b-a4b-it`.
 
 5. For paid models, deposit USDC:
 
@@ -36,9 +35,8 @@ TensorFactory seller.
    antseed buyer deposit
    ```
 
-   It shows a funding address and QR code. Check your balance with `antseed buyer balance`. No paid model has been
-   run end to end through AntSeed yet.
+   It shows a funding address and QR code. Check your balance with `antseed buyer balance`.
 
-The free model has a limit set by the seller on AntSeed: 100 requests per buyer address per 24 hours, from our
-notes dated 2026-12-07 (a 429 `free_tier_exhausted` reply). This is an AntSeed limit, not a TensorFactory API limit.
-One small agent task used 3 requests, so it covers a quick check, not daily agent use.
+The free model has a limit set by the seller on AntSeed: 100 requests per buyer address per 24 hours (past it, a 429
+`free_tier_exhausted` reply). This is an AntSeed limit, not a TensorFactory API limit. It covers a quick check, not
+daily agent use.
