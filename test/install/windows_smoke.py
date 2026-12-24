@@ -330,7 +330,6 @@ def check_setup(profile):
     assert ('/v1/models', 401) in FixtureApi.calls
     models = profile.run('models', key='')
     assert MODEL in models and 'p95 6.5 s, 98.9% worked' in models and 'p95 2.25 s, 100% worked' in models, ascii(models)
-    assert '1234' not in models and ' runs ' not in models, 'models printed a number of runs'
     menu = profile.terminal('2\nqwen\n')
     assert 'Check for updates' not in menu, 'The source script offers to update itself'
     assert 'Set up TensorFactory' in menu and MODEL in menu
@@ -542,7 +541,7 @@ def check_model_picks(profile):
         assert 'reads the key with cmd' in profile.expect_refusal('claude', '--yes')
     finally:
         profile.env['XDG_CONFIG_HOME'] = str(profile.xdg)
-    # No --model: the default skips the security model the list runs most.
+    # No --model: the default skips the security model, the most popular one on the list.
     output = profile.run('claude', 'qwen', '--yes')
     assert f'Claude Code set up with 3 models, starts with {MODEL}.' in output, ascii(output)
     # The user picks another of our models in each. Undo still puts their old model back.

@@ -37,8 +37,8 @@ a single spot to update. The appendices are **append-only logs**: add to them, d
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.4.0**, 0.4.1 on this branch (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.4.0**, 0.4.1 on this branch |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.4.1**, 0.5.0 on this branch (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.4.1**, 0.5.0 on this branch |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -122,7 +122,7 @@ TensorFactory is an OpenAI-compatible API at `https://api.tensorfactory.ai/v1`. 
 
 | Endpoint | Auth | Behaviour |
 |---|---|---|
-| `GET /models` | Bearer | `{items:[…], data:[…], most_run:[…]}` (§4.3) |
+| `GET /models` | Bearer | `{items:[…], data:[…]}`, popular models first (§4.3) |
 | `POST /chat/completions` | Bearer | OpenAI-compatible, streaming supported |
 
 There is no health route. `--health` asks for `/models` with no key: any status below 500 (a `401`
@@ -145,9 +145,9 @@ read the same way, as the TensorFactory curl installer `install.sh` does). Per e
 | Context | `context_length`, else `capabilities.context` | `32768` |
 | Image input | `capabilities.inputs` includes `"image"` | `false` |
 
-**Default model:** among chat models whose `status` is `available` (or absent), tool-capable once any
-entry carries a tools flag: the first id in `most_run` that lists at least 64,000 tokens of context,
-else the first such model; when none lists that much, the first such id in `most_run`, else the first
+**Default model:** the list comes with the popular models first, so the default follows its order. Among
+chat models whose `status` is `available` (or absent), tool-capable once any entry carries a tools flag,
+and not `security_restricted`: the first that lists at least 64,000 tokens of context, else the first
 such model; otherwise the first chat model. Coming-soon chat models are not listed at all. The rules live
 in `src/models.js` and match `install.sh`, so every installer
 picks the same default. Never hardcode a model list.
@@ -189,7 +189,8 @@ standard library only, tests `packages/python/tests/test_cli.py`): a change to o
 a network failure differs: npm prints `Couldn't reach <base>: <code or "no answer in N s">.`, Python the client's own
 `Couldn't reach <origin>: <reason>.` or `No answer from <origin>: <reason>.`, and a refused redirect is npm's network
 error but Python's `TensorFactory answered HTTP 302.`. The exit code is 1 in both. `create` waits 120 s plus 600 s for
-each tool in `--tools` (the API answers once each one is installed), and when no answer comes in that time both add
+each tool in `--tools`, well past what the API takes (it answers once each one is installed, up to 120 s each), and when
+no answer comes in that time both add
 `The sandbox may still be starting. Check it with: tf sandbox list`. The Python client's `sandboxes.create` and
 `sandboxes.install_tools` wait the same, and its timeout errors have `type` `"timeout"`.
 The curl door has no `sandbox` command.
@@ -200,11 +201,12 @@ is 404 `not_found`.
 
 | Route | Request | Success |
 |---|---|---|
-| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (for now only `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`), idle_timeout_s?: integer 60-3600 (default 300), tools?: string[] (≤8 catalogue names such as trivy or gitleaks, each installed before the answer, up to 600 s each)}` | 201 sandbox |
-| `GET /v1/sandboxes` | | 200 `{sandboxes: [sandbox]}`: the caller's, not deleted, newest first, at most 100 |
+| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (for now only `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`), idle_timeout_s?: integer 60-3600 (default 300), tools?: string[] (≤8 catalogue names such as trivy or gitleaks, each installed before the answer, up to 120 s each)}` | 201 sandbox |
+| `GET /v1/sandboxes` | | 200 `{sandboxes: [sandbox]}`: the caller's, not deleted, those running or starting first, then the newest, at most 100 |
 | `GET /v1/sandboxes/{id}` | | 200 sandbox |
 | `POST /v1/sandboxes/{id}/exec` | `{command: string (1-8000 chars), cwd?: string (absolute path, default "/workspace"), timeout_s?: integer 1-600 (default 120)}` | 200 `{exit_code, stdout, stderr, duration_ms, truncated}`, stdout and stderr each cut at 1,048,576 bytes |
-| `POST /v1/sandboxes/{id}/tools` | `{tools: string[] (1-6 catalogue names, installed one after another, up to 600 s each)}` | 200 `{sandbox: id, results: [{tool, installed, exit_code, stderr}]}`, 502 with the same body when one failed; 409 while another install runs, or when the tools' download hosts could not be opened (try again, or create it with `tools`) |
+| `GET /v1/sandboxes/{id}/attach` | WebSocket upgrade, frames below | 101; before the upgrade the checks and messages of exec (404, 409 with "resume it" for a stopped one), 426 `upgrade_required` without `Upgrade: websocket` |
+| `POST /v1/sandboxes/{id}/tools` | `{tools: string[] (1-6 catalogue names, installed one after another, up to 120 s each)}` | 200 `{sandbox: id, results: [{tool, installed, exit_code, stderr}]}`, 502 with the same body when one failed; 409 while another install runs, or when the tools' download hosts could not be opened (try again, or create it with `tools`) |
 | `POST /v1/sandboxes/{id}/stop` | | 200 sandbox (`stopped`) |
 | `POST /v1/sandboxes/{id}/resume` | | 200 sandbox (`running`) |
 | `DELETE /v1/sandboxes/{id}` | | 200 sandbox (`deleted`) |
@@ -213,21 +215,92 @@ Sandbox object: `{id: "sbx_" + 32 hex, name, status: "creating"|"running"|"stopp
 size, model, allow_hosts, idle_timeout_s, price_per_hour_usd, created_at, started_at, stopped_at,
 ready_ms, error}` (`error` null unless failed: `"start_failed"`, `"lost"`, `"no_credit"`).
 
+**Attach frames** (one connection runs one program; every frame is JSON text, `data` is base64). Client: first, within
+10 s, `{type: "start", command, args?: [], tty?: false, rows?: 24, cols?: 80, term?, cwd?: "/workspace"}` (no other
+field; `command` is an executable, not a shell line), then `{type: "stdin", data}` (at most 8 KiB of bytes),
+`{type: "resize", rows, cols}`, `{type: "close_stdin"}`, `{type: "ping"}`. Server: `{type: "ready"}` once the program
+runs, `{type: "stdout" | "stderr", data}` (with a tty all output is stdout), `{type: "taken", bytes}`,
+`{type: "exit", exit_code}` then close 1000, or `{type: "error", message}` then close 1008 (a bad client frame) or 1011
+(the sandbox or the connection failed).
+
+Output needs no answer. The server stops reading from the sandbox while the client does not read, so the client only
+has to stop reading while its own output is full: Node pauses the socket from a `write` that returned false until that
+stream's `drain`; Python writes and flushes each frame before it reads the next.
+
+Input has a window. `taken` says the program took `bytes` more decoded stdin bytes. The client keeps at most 1 MiB of
+stdin bytes sent and not yet taken: piped input, a `run <file>` upload and the keys typed in a live terminal all wait
+for room. The server closes with 1008 at 2 MiB untaken, which the client never reaches. It also ends a session that
+sends more than 5,000 frames in 10 seconds (1008), so without a tty input under 1 KiB waits up to 10 ms for more and
+goes together, in frames of at most 8 KiB (the end of the input sends what waits at once); with a tty every key goes at
+once.
+
+Silence: the server ends a connection once nothing was sent or received for the sandbox's idle time, with an `error`
+frame, so a frozen client (a laptop gone to sleep) does not hold it open. Without a tty the client sends
+`{type: "ping"}` every 30 s from `start` until the exit frame, also while its output is blocked or its input has ended,
+so a program that prints nothing keeps running. With a tty it sends none: the typing is the sign. After that `error` in
+a live terminal the CLI puts the terminal back, prints the message and the line it prints on leaving (how long the
+sandbox runs and how to open it again), and exits 1. The WebSocket pings every 20 s, with their missed-pong check, are
+separate and run in both cases.
+
 Errors: 400 `invalid_request` (with `field`; also for `xl`, which comes later), 402 `insufficient_credit`, 404 `not_found` (unknown id,
 another owner's id, or deleted), 409 `conflict` (exec on a sandbox that is not `running`, and the message
 says to resume it, resume on one not `stopped`, stop on one not `running`), 429 `sandbox_limit` (too many
 live sandboxes or CPU cores), 429 `rate_limited` with `retry_after_s` (too many creates in a minute),
 503 `sandbox_unavailable` with `retry_after_s` (nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 
-**Commands.** Each takes `--json`, which prints the API's answer unchanged.
+**Commands.** Each but `ssh` and `run` takes `--json`, which prints the API's answer unchanged.
 
 | Command | Request |
 |---|---|
 | `create [--size s\|m\|l\|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | `POST /sandboxes` with exactly the flags given (`--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every default |
 | `list`, `get <id>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
 | `exec <id> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
-| `run <id> <prompt>` | exec of `opencode run '<prompt>'` in `/workspace`, `timeout_s` 600 |
+| `ssh <id> [-- <program> [args]...]` | `GET /sandboxes/{id}` (and `POST .../resume` with the line `Sandbox <id> is stopped. Resuming it.` when it is stopped), then attach with `tty: true`, our terminal's size and `TERM` (`xterm-256color` when unset or not a valid name). `bash -l` by default. Needs a terminal on stdin and stdout, else exit 2 |
+| `run <id> <file or program> [args]...` | As ssh's first two steps, then attach with `tty: false`: the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal (else `close_stdin` at once), exit with the remote exit code. The sandbox is left running |
+| `create ... [--open opencode\|omp\|pi\|shell\|none] [-- <file or program> [args]...]` | In a terminal (stdin and stdout), no command and no `--json`: prints `id` and `price`, then opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). `none`, no terminal or `--json`: prints the sandbox as before. With a command: prints `Created sandbox <id>.` on stderr, runs it as `run` does, then `POST .../stop` whatever happened, and says on stderr that it is stopped with the `ssh` and `rm` commands for it. `--json` with a command is exit 2 |
 | `stop <id>`, `resume <id>`, `rm <id>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
+
+The words after `run`'s id belong to the program: `run` reads no options of its own and never takes `--json`. The first
+word, or the second when the first is `python`, `python3`, `node`, `bash` or `sh`, is a local file when it names a
+regular file on this computer. It is uploaded to `/workspace/<its name>` (at most 50 MB) through attach with
+`sh -c 'cat > "$0"' <path>`, 8 KiB stdin frames each sent once the last has drained, `close_stdin`, and exit code 0
+checked (else `Couldn't upload <file> to <path> (exit N).`, exit 1). Then it runs with the interpreter named, or by its
+extension (`.py` python3, `.js` `.mjs` `.cjs` node, `.sh` bash), or else as
+`sh -c 'chmod +x "$0" && exec "$0" "$@"' <path> [args]`. A first word with a space in it that is not a file is the
+old prompt form: exit 2 with `run takes a file or a program. To talk to OpenCode: tf sandbox ssh <id> -- opencode`,
+before any request.
+
+After ssh or create's harness ends: `The sandbox runs until it is idle for N s. Stop it now: tf sandbox stop <id>. Open
+it again: tf sandbox ssh <id>` on stderr, and the exit code is the program's. An `error` frame prints its message (in a
+live terminal followed by that line, which then begins `A sandbox stops when it is idle for N s.`, as the sandbox itself
+may have ended) and exits 1. A connection that ends without `exit` or `error` prints
+`Connection lost. The sandbox may still be running: tf sandbox ssh <id>` and exits 1.
+
+SIGINT, SIGTERM and SIGHUP in `run` and in create's command form close the connection, which ends the program, and exit
+with 128 plus the signal's number. Create's command form catches them from before the create call until the stop is
+answered: it prints `Stopping the sandbox. This can take a moment.` and stops the sandbox first, also when the terminal has
+gone, and a second signal does not end that. In Node a closed output (`| head`) does the same and exits 1. Python leaves
+a signal ignored that it was started with ignored (nohup).
+
+When `create`, `ssh` or `run` fails after it created or resumed a sandbox that it would leave running, it asks
+`GET /sandboxes/{id}` and, unless that says it does not run, adds `Sandbox <id> runs and is charged until it is idle for
+N s. Stop it now: tf sandbox stop <id>` (`may still run` when there is no answer).
+
+The live terminal puts our terminal in raw mode, so every key, Ctrl-C too, goes to the program in the sandbox. It sends
+a `resize` on each window change (Node: stdout `resize`; Python: SIGWINCH), and restores the terminal on a normal end,
+an error, SIGINT, SIGTERM and SIGHUP (after a signal it exits with 128 plus its number). Unless the program exited by
+itself it first writes `ESC[?1049l ESC[?25h ESC[?1000l ESC[?1002l ESC[?1003l ESC[?1006l ESC[?2004l`, which undoes the
+alternate screen, a hidden cursor, mouse reports and bracketed paste. Node's raw mode works on Windows. Python on Windows has no `termios`: ssh exits 1 with one line that names
+`npx tensorfactory sandbox ssh <id>`, and create in a terminal prints the sandbox with that line. Everything without a
+terminal works there.
+
+The WebSocket client is our own in both packages, so neither needs a dependency (Node 18 has no global WebSocket):
+`packages/npm/lib/attach.js` (RFC 6455 over node:https, node:http only for loopback) and
+`packages/python/src/tensorfactory/attach.py` (socket and ssl). Client frames are masked, fragmented and large
+server frames are read, a ping gets its pong, a close is answered. An answer other than 101 (a redirect too, which is
+not followed) is shown as any API error. Tests: `packages/npm/test/attach.test.js` and
+`packages/python/tests/test_attach.py` against a stand-in that speaks these frames, including one run of ssh through a
+real pty in each language.
 
 `tf --version` (or `-V`) prints `tensorfactory <version>` from `packages/npm/package.json` and makes no request. It is
 answered in `packages/npm/bin/tensorfactory.js`, before the installer. `tf --help` prints the
@@ -270,7 +343,7 @@ not idempotent.
   (refused when it is not a plain file, as `install.sh` does). Neither: `Not signed in. Run: <name> login`, exit 1,
   where `<name>` is the command the user ran (`tf`, `tensorfactory` or `npx tensorfactory`) on every platform.
 - The key leaves the process only as the `Authorization` header to `TENSORFACTORY_BASE_URL` (default
-  `https://api.tensorfactory.ai/v1`). It is never printed and never put in argv. A key with characters
+  `https://api.tensorfactory.ai/v1`), the attach upgrade included. It is never printed and never put in argv. A key with characters
   outside printable ASCII is refused before `fetch`, because `fetch` quotes an invalid header value in its
   error text. An error body (a proxy may echo the header) is shown with the key replaced by `[your key]`.
   Success bodies and `exec` output are printed unchanged: the API never returns the key and the sandbox never
@@ -282,11 +355,11 @@ not idempotent.
   another route.
 - `exec` shell-quotes each word after `--` (single quotes, `'` → `'\''`, plain words left bare), so each
   local argument is one argument in the sandbox and a word cannot start a second command. Shell syntax is
-  explicit: `-- sh -c '<script>'`. `run` always single-quotes the prompt the same way.
+  explicit: `-- sh -c '<script>'`. ssh and run send `command` and `args` as separate words, so no shell reads them.
 - Text from the API shown in human output (names, models, messages) has control characters removed, so it
-  cannot drive the terminal. `exec` output is passed through as it came: it is the user's own program.
+  cannot drive the terminal. `exec`, `ssh` and `run` output is passed through as it came: it is the user's own program.
 
-Not in this version: interactive shells and file copy.
+Not in this version: copying files out of a sandbox.
 
 ### 4.7 The Python client
 
@@ -362,8 +435,8 @@ needs the menu:
   Every entry must be an object with a nonblank string `id`. The shell shows how long `GET /models` took and
   how many models are available and how many `soon`. A row: id, then kind (`language` shows as chat), price
   (`price_per_million_tokens_usd`, or `price_per_image_usd`), context, and `stats` when the API has them (`p95_s`,
-  `success_pct`, `runs`, `window_days`; some models only). Available first, `most_run` order, then by id; `soon`
-  last. On a terminal Enter shows a model's page and `t` times it; to a file or a pipe it prints every row.
+  `success_pct`; some models only). Available first, in the list's order (popular first); `soon` last. On a terminal
+  Enter shows a model's page and `t` times it; to a file or a pipe it prints every row.
 - **`speedtest`**: each run streams `Count from 1 to 200, separated by spaces.` with `max_tokens` 128 and
   `stream_options.include_usage`. The time to the first token runs from the request's body being sent to the first
   chunk with `content`, `reasoning` or `reasoning_content`; tokens per second is (completion tokens - 1) over the time

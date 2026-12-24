@@ -2,6 +2,21 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.5.0 (2026-12-23)
+
+- `tf sandbox ssh <id>` opens a live terminal in a sandbox: `bash -l`, or the program you name after `--`. A stopped
+  sandbox is resumed first. When you leave, it says how long the sandbox keeps running and how to stop it.
+- `tf sandbox run <id> <file or program> [args]...` runs a program in the sandbox, or a file from this computer that it
+  uploads to `/workspace` first (up to 50 MB). A `.py` file runs with python3, `.js` with node, `.sh` with bash. You get
+  the program's output and exit code, and it reads your stdin when that is not a terminal.
+- `run` no longer takes a prompt. To talk to OpenCode: `tf sandbox ssh <id> -- opencode`.
+- `tf sandbox create` in a terminal opens OpenCode in the new sandbox. `--open omp`, `pi`, `shell` or `none` picks
+  something else. Without a terminal it prints the sandbox as before, so scripts keep working.
+- `tf sandbox create -- <file or program>` runs it in a new sandbox, then stops the sandbox, also when the program fails
+  or you press Ctrl-C. Its files stay, and a stopped sandbox is not charged.
+- Setup, its model pickers and `tf models` follow the model list's own order, popular models first. The default model
+  is the first one there that calls tools, holds 64,000 tokens and is not a security model.
+
 ## 0.4.1 (2026-12-23)
 
 - Set up Claude Code with `tf claude`. Pick any TensorFactory chat model that calls tools with `/model`. `tf claude --uninstall` puts your Claude settings back.

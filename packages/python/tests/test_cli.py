@@ -94,12 +94,6 @@ class SandboxTest(unittest.TestCase):
         self.assertIn("cut at 1 MiB", err)
         self.assertEqual(body_json(self.api.seen[0]), {"command": "echo 'a b' --json-is-a-word", "cwd": "/w"})
 
-    def test_run_single_quotes_the_prompt(self):
-        self.api.routes[("POST", "/v1/sandboxes/sbx_1/exec")] = ok({"exit_code": 0, "stdout": "", "stderr": ""})
-        self.assertEqual(self.run_cli("run", "sbx_1", "fix", "it's")[0], 0)
-        self.assertEqual(body_json(self.api.seen[0]),
-                         {"command": "opencode run 'fix it'\\''s'", "cwd": "/workspace", "timeout_s": 600})
-
     def test_404_tells_a_closed_feature_from_an_unknown_id(self):
         self.api.routes[("GET", "/v1/sandboxes/sbx_9")] = ok(NOT_FOUND, 404)
         code, _, err = self.run_cli("get", "sbx_9")

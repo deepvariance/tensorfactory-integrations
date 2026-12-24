@@ -7,7 +7,7 @@
 new_home; F=$CONF/opencode/opencode.json
 mkdir -p "$CONF/opencode"; cp "$FIX/opencode/opencode.json" "$CONF/opencode/"
 tf opencode
-check "default model is the most-run chat model" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
+check "default model is the first popular chat model" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
 check "provider points at the endpoint" jq_is "$F" .provider.tensorfactory.options.baseURL "file://$HOME/api/v1"
 check "key is a file reference, not the key" jq_is "$F" .provider.tensorfactory.options.apiKey "{file:$CONF/tensorfactory/api_key}"
 check "user's own provider kept" jq_is "$F" .provider.ollama.options.baseURL http://localhost:11434/v1
@@ -61,25 +61,25 @@ cp "$CONF/opencode/opencode.jsonc" "$HOME/orig"
 if sh "$SCRIPT" opencode > "$HOME/out" 2>&1; then fail "jsonc refused" "it ran"; else ok "jsonc refused"; fi
 check "jsonc left untouched" same "$CONF/opencode/opencode.jsonc" "$HOME/orig"
 
-# the list marks which models call tools: a most-run model without tools is passed over
+# the list marks which models call tools: a popular model without tools is passed over
 new_home; F=$CONF/opencode/opencode.json
 jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .capabilities = {tools: false} elif .id == "qwen/qwen4-35b-a3b" then .capabilities = {tools: true} else . end)' \
   "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf opencode
 check "tool-capable model preferred" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
-# once contexts are listed, the default holds at least 64,000 tokens: the most-run model with 32,768 is passed over
+# once contexts are listed, the default holds at least 64,000 tokens: a popular model with 32,768 is passed over
 new_home; F=$CONF/opencode/opencode.json
 jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .context_length = 32768 elif .id == "qwen/qwen4-35b-a3b" then .context_length = 262144 else . end)' \
   "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf opencode
 check "roomy context preferred" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
-# with only small contexts listed, the most-run one is still the default
+# with only small contexts listed, the first popular one is still the default
 new_home; F=$CONF/opencode/opencode.json
 jq '.items |= map(if .kind == "language" then .context_length = 32768 else . end)' "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf opencode
-check "small contexts only: most-run" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
+check "small contexts only: the first popular one" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
 
 # a chat model that is coming soon is never the default
 new_home; F=$CONF/opencode/opencode.json
@@ -94,11 +94,11 @@ jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .capabilities = 
 tf opencode
 check "capabilities.tools wins" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
-# an OpenAI-shaped list ({data: [...]}) works too
+# an OpenAI-shaped list ({data: [...]}) works too: with no tools flag, the first chat model on it
 new_home; F=$CONF/opencode/opencode.json
 jq '{data: [.items[] | select(.kind == "language")]}' "$FIX/api/models.json" > "$HOME/api/v1/models"
 tf opencode
-check "OpenAI-shaped list" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
+check "OpenAI-shaped list" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
 
 # a list with no chat model is refused, nothing written
 new_home; F=$CONF/opencode/opencode.json

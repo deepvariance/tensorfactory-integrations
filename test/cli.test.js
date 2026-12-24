@@ -15,7 +15,7 @@ const BAD_KEY = 'tf-bad-key-not-real';
 // A stub TensorFactory API: /v1/models answers 401 to any key but GOOD_KEY. No test talks to production.
 let server;
 let baseUrl;
-let modelList = { items: [], data: [], most_run: [] };
+let modelList = { items: [], data: [] };
 const seen = [];
 
 before(async () => {
@@ -100,7 +100,7 @@ test('TENSORFACTORY_BASE_URL works like --base-url', async () => {
 });
 
 test('a list with no chat model stops setup before anything is written', async () => {
-  modelList = { items: [{ id: 'image/a', kind: 'image' }], data: [], most_run: ['image/a'] };
+  modelList = { items: [{ id: 'image/a', kind: 'image' }], data: [] };
   const { code, out, home } = await runCli(['--yes', '--base-url', baseUrl], { TENSORFACTORY_API_KEY: GOOD_KEY });
   assert.notEqual(code, 'TIMEOUT');
   assert.notEqual(code, 0);

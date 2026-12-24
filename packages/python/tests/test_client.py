@@ -161,7 +161,7 @@ class ClientTest(unittest.TestCase):
     def test_status_lists_each_model_and_says_when_the_api_is_down(self):
         items = [{"id": "m1", "name": "M1", "kind": "language", "context_length": 8192, "task": "hidden",
                   "price_per_million_tokens_usd": {"input": 0.1, "output": 0.2},
-                  "stats": {"p95_s": 3.1, "success_pct": 99.6, "runs": 300, "window_days": 7}},
+                  "stats": {"p95_s": 3.1, "success_pct": 99.6}},
                  {"id": "m2", "kind": "language", "status": "soon"}]
         self.api.routes[("GET", "/v1/models")] = ok({"data": [], "items": items})
         s = self.tf.status()

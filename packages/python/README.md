@@ -120,7 +120,7 @@ print(result["exit_code"], result["stdout"])
 tf.sandboxes.delete(box["id"])
 ```
 
-`create(tools=["trivy", "gitleaks"])` installs security tools before it answers, which can take up to 10 minutes a
+`create(tools=["trivy", "gitleaks"])` installs security tools before it answers, which can take up to 2 minutes a
 tool, and `install_tools(id, [...])` adds them to a running sandbox.
 
 `exec` takes a shell command line as a string, or a list of words that each reach the sandbox as one argument. Sizes,
@@ -147,7 +147,9 @@ tf uninstall            # takes TensorFactory out of your tools
 tf remove               # also deletes the saved key and setup records
 tf feedback             # prepares a draft for you to send
 tf update               # looks for a new version and installs it
-tf sandbox create --size m --allow pypi.org
+tf sandbox create --size m --allow pypi.org     # in a terminal: opens OpenCode in it
+tf sandbox ssh sbx_...                           # a live terminal in it
+tf sandbox run sbx_... job.py                    # uploads job.py and runs it with python3
 tf sandbox exec sbx_... -- uname -a
 ```
 
@@ -167,6 +169,8 @@ tensorfactory.exe opencode --uninstall
 Windows setup needs Windows PowerShell 5.1 and permission to run local scripts. If your policy blocks them,
 ask your administrator. Install the coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
 for the source command, key access and tool-specific steps. The Python client and `tf sandbox` need only Python.
+On Windows, `tf sandbox ssh` and the terminal that `create` opens need the npm package
+(`npx tensorfactory sandbox ssh <id>`). Every other sandbox command works from Python there too.
 
 `tf login` saves a key in `~/.config/tensorfactory/api_key`, readable only by you. In scripts and CI, set
 `TENSORFACTORY_API_KEY` instead. The OpenAI SDKs work as well, with `base_url="https://api.tensorfactory.ai/v1"`.

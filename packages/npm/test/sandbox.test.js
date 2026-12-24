@@ -153,24 +153,6 @@ test('exec keeps each word one argument, so a word cannot start a second command
   assert.equal(seen[0].body.command, "echo 'a; rm -rf /' '$(id)'");
 });
 
-test('run quotes the prompt so the remote shell hands it to opencode literally', async () => {
-  reply = () => [200, { exit_code: 0, stdout: 'ready\n', stderr: '', duration_ms: 5, truncated: false }];
-  const prompt = `it's $(touch /tmp/tf-pwned) and \`id\` "too"`;
-  const r = await cli(['sandbox', 'run', ID, prompt]);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, 'ready\n');
-  const { command, cwd, timeout_s } = seen[0].body;
-  assert.equal(cwd, '/workspace');
-  assert.equal(timeout_s, 600);
-  assert.equal(command, `opencode run 'it'\\''s $(touch /tmp/tf-pwned) and \`id\` "too"'`);
-  if (process.platform === 'win32') return;
-  // Run what the sandbox would run, against a stand-in opencode that prints its arguments.
-  const dir = emptyHome();
-  fs.writeFileSync(path.join(dir, 'opencode'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
-  const sh = spawnSync('sh', ['-c', command], { encoding: 'utf8', env: { PATH: `${dir}:/usr/bin:/bin` } });
-  assert.equal(sh.stdout, `run\n${prompt}\n`);
-});
-
 test('no key: says how to sign in, exits 1, calls nothing', async () => {
   const r = await cli(['sandbox', 'list'], { TENSORFACTORY_API_KEY: '' });
   assert.equal(r.status, 1);

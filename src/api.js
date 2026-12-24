@@ -47,7 +47,7 @@ export async function checkHealth({ baseUrl, fetchImpl = fetch, timeoutMs = 10_0
 /**
  * GET /models with the user's key. Doubles as the key check: setup calls it before it installs or
  * writes anything. Error messages never include the key.
- * @returns {Promise<object>} the parsed list, `{items, data, most_run}`
+ * @returns {Promise<object>} the parsed list, `{items, data}`, popular models first
  */
 export async function listModels({ baseUrl, apiKey, fetchImpl = fetch, timeoutMs = 15_000 }) {
   const url = `${normalizeBaseUrl(baseUrl)}/models`;

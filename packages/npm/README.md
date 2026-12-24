@@ -102,22 +102,29 @@ Sandboxes are for professional use only. Before your first one, accept
 [section 9 of the Terms](https://tensorfactory.ai/terms#abliterated-models) in the console.
 
 ```sh
-tf sandbox create --size m --allow pypi.org        # prints its id, price an hour and start time
+tf sandbox create --size m --allow pypi.org        # in a terminal: opens OpenCode in it
+tf sandbox create -- job.py                         # runs job.py in a new sandbox, then stops it
+tf sandbox ssh sbx_...                              # a live terminal in it, bash -l by default
+tf sandbox run sbx_... job.py --fast                # uploads job.py, runs it with python3
 tf sandbox exec sbx_... -- uname -a                 # exits with the command's exit code
-tf sandbox run sbx_... "Review the code in /workspace"
 tf sandbox stop sbx_...                             # start it again with: tf sandbox resume sbx_...
 tf sandbox rm sbx_...
 ```
 
 | Command | What it does |
 |---|---|
-| `create [--size <size>] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | Starts a sandbox. Sizes are `s`, `m` and `l`, and later `xl`. `--tools trivy,gitleaks` installs security tools as it starts |
-| `list`, `get <id>` | Your sandboxes, newest first, or one of them |
+| `create [--size <size>] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>] [--open <what>] [-- <file or program> [args]...]` | Starts a sandbox. Sizes are `s`, `m` and `l`, and later `xl`. `--tools trivy,gitleaks` installs security tools as it starts. In a terminal it then opens OpenCode, or what `--open` names: `omp`, `pi`, `shell` or `none`. With a file or program after `--` it runs that, then stops the sandbox. Without a terminal it prints the sandbox |
+| `list`, `get <id>` | Your sandboxes, running ones first, or one of them |
+| `ssh <id> [-- <program> [args]...]` | Opens a live terminal in the sandbox, `bash -l` unless you name a program. Resumes a stopped sandbox first |
+| `run <id> <file or program> [args]...` | Runs a program in the sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). You get its output and exit code, and it reads your stdin when that is not a terminal |
 | `exec <id> [--cwd <path>] [--timeout <s>] -- <command>` | Runs a command and exits with its exit code |
-| `run <id> <prompt>` | Asks OpenCode inside the sandbox |
 | `stop <id>`, `resume <id>`, `rm <id>` | Stops it, starts it again, deletes it |
 
-Every command takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
+A local file runs with `python3` (`.py`), `node` (`.js`, `.mjs`, `.cjs`) or `bash` (`.sh`), or is made executable and
+run. Name the interpreter yourself to choose another: `tf sandbox run sbx_... python job.py`. To talk to OpenCode:
+`tf sandbox ssh sbx_... -- opencode`.
+
+Every command but `ssh` and `run` takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
 [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/).
 
 ## Your API key

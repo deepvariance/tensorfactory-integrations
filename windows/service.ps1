@@ -241,8 +241,8 @@ function Get-ModelList([string]$Key = '') {
     $items = $catalog.items
     if ($null -eq $items) { $items = $catalog.data }
     if ($items -isnot [array]) { Fail 'The service returned an invalid model list.' }
+    # The list comes with the popular models first: its own order is the rank.
     $rank = 0
-    $popular = @($catalog.most_run)
     foreach ($item in $items) {
         if (!$item.id -or $item.id -cnotmatch '\A[A-Za-z0-9._:/@%+=~-]+\z') { Fail 'The service returned an invalid model id.' }
         $context = $item.context_length
@@ -251,8 +251,7 @@ function Get-ModelList([string]$Key = '') {
         if ($context -le 0) { $context = 32768 }
         $supports = $item.capabilities.tools
         if ($supports -isnot [bool]) { $supports = $item.tools }
-        $order = [array]::IndexOf($popular, $item.id)
-        if ($order -lt 0) { $order = $popular.Count + $rank }
+        $order = $rank
         $rank++
         [pscustomobject]@{ id = $item.id; name = $item.name; chat = $chat; available = !$item.status -or $item.status -eq 'available'
             context = [long]$context; supports = $supports; rank = $order; price = $item.price_per_million_tokens_usd
@@ -261,7 +260,7 @@ function Get-ModelList([string]$Key = '') {
 }
 
 # The models a tool's own list gets, as list_all in install.sh: the start model first, then every chat model
-# that is available and calls tools, the most-run first. A name loses any character that could end a string
+# that is available and calls tools, in the list's order (popular first). A name loses any character that could end a string
 # in a settings file.
 function Get-AllModels($List, $Model) {
     $chat = @($List | Where-Object { $_.available -and $_.chat })

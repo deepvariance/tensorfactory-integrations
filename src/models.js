@@ -76,9 +76,9 @@ export function supportsImages(entry) {
 }
 
 /**
- * The model a new chat starts on: among available chat models (tool-capable once the list flags
- * tools), the first `most_run` one listing at least AGENT_CONTEXT tokens, else the first such model;
- * when none lists that much, the first `most_run` one, else the first; else the first chat model.
+ * The model a new chat starts on. The list comes with the popular models first, so among available
+ * chat models (tool-capable once the list flags tools) that are not security_restricted, it is the
+ * first listing at least AGENT_CONTEXT tokens, else the first; else the first chat model.
  * @returns {string | null} a model id, or null when the list has no chat model
  */
 export function pickDefaultModel(body) {
@@ -86,19 +86,16 @@ export function pickDefaultModel(body) {
   if (chat.length === 0) return null;
 
   const withTools = chat.filter((entry) => supportsTools(entry, chat));
-  const pool = withTools.length ? withTools : chat;
-  const mostRun = Array.isArray(body?.most_run) ? body.most_run : [];
-  const firstOf = (models) => {
-    const ids = new Set(models.map((entry) => entry.id));
-    return mostRun.find((id) => ids.has(id)) ?? models[0]?.id;
-  };
+  const tooled = withTools.length ? withTools : chat;
+  const open = tooled.filter((entry) => entry.security_restricted !== true);
+  const pool = open.length ? open : tooled;
   // Only a listed size counts: contextLength's fallback for an entry without one is not a claim.
-  const roomy = pool.filter((entry) => {
+  const roomy = pool.find((entry) => {
     const listed = entry.context_length ?? entry.capabilities?.context;
     return listed != null && contextLength(entry) >= AGENT_CONTEXT;
   });
 
-  return firstOf(roomy) ?? firstOf(pool);
+  return (roomy ?? pool[0]).id;
 }
 
 /**
