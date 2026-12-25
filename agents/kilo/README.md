@@ -36,7 +36,7 @@ pick `MAX_OUTPUT_TOKENS` yourself (a call that sends none may write up to 4,096 
   in your environment. Kilo resolves `{env:...}` only in trusted config (your global config, `KILO_CONFIG`, or a
   managed config), not in a project's `kilo.json`. This file follows Kilo's custom models docs
   (https://kilo.ai/docs/code-with-ai/agents/custom-models) and is not run yet. The verified config is the installer's,
-  which reads the key with `{file:...}` and sets no `tool_call` or `limit`.
+  which reads the key with `{file:...}`, sets each model's `limit` and no `tool_call`.
 
 Chat is paid per call: add credit in the console first (https://tensorfactory.ai/docs/account/billing/).
 

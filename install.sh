@@ -646,7 +646,8 @@ read_models() {
 }
 # list_all: the models a tool's own list gets, in $TMP/all.json (one object a line) and $TMP/all.tsv (id, name, context):
 # the start model first, then every chat model that is available and calls tools, in the list's order (popular first). A
-# name loses any character that could end a string in a settings file.
+# name loses any character that could end a string in a settings file. A size the list doesn't give counts as 32,768, and
+# "sized" is then not true.
 list_all() {
   if have jq; then
     jq -c --arg m "$MODEL" '
@@ -659,8 +660,8 @@ list_all() {
       | [$rows[] | select(chat and ready)] as $chat
       | (if any($chat[]; flagged) then [$chat[] | select(tools)] else $chat end) as $ok
       | ([$rows[] | select(.id == $m)][:1] + [$ok[] | select(.id != $m)])[]
-      | {id, name: ((.name // .id) | tostring | gsub("[^A-Za-z0-9 ._:+()/-]"; "")),
-         context: ([.context_length, (try .capabilities.context catch null) | numbers | floor | select(. > 0)][0] // 32768)}
+      | ([.context_length, (try .capabilities.context catch null) | numbers | floor | select(. > 0)][0]) as $size
+      | {id, name: ((.name // .id) | tostring | gsub("[^A-Za-z0-9 ._:+()/-]"; "")), context: ($size // 32768), sized: ($size != null)}
     ' "$TMP/models.json" > "$TMP/all.json" 2>/dev/null || : > "$TMP/all.json"
     # the model isn't on the list, or there is no list (--model offline): that one alone still goes in first
     if [ "$(sed -n 1p "$TMP/all.json" | jq -r .id 2>/dev/null)" != "$MODEL" ]; then
@@ -786,8 +787,12 @@ mark_insert() {
 }
 
 # ---------- one function per tool ----------
+# limit: without it OpenCode takes any model for 200,000 tokens in and 32,000 out, and shortens a chat only near that. The
+# answer's share fits in the 15% (16,000 at least) that it keeps free of the context. A size we don't know is left out: a
+# guess of 32,768 would shorten a big model's chat far too early
 oc_filter='
-  ($all | map({(.id): {name: .name}}) | add) as $models
+  ($all | map({(.id): ({name: .name} + if .sized then
+      {limit: {context: .context, output: ([32000, ([8192, (.context * 0.15 | floor)] | max)] | min)}} else {} end)}) | add) as $models
   | if has("providers") then
     .providers.tensorfactory = {name: "TensorFactory", package: "@opencode/ai/providers/openai-compatible",
       settings: {baseURL: $base, apiKey: ("{file:" + $keyfile + "}")}, models: $models}

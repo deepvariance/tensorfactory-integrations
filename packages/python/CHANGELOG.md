@@ -2,6 +2,12 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## Unreleased
+
+- Setup writes each model's size for OpenCode and Kilo Code. Before, OpenCode took every model for 200,000 tokens, so a
+  long chat could fail on a smaller model and was shortened far too early on a 1M one. To get it, run `tf opencode` or
+  `tf kilo` again.
+
 ## 0.5.0 (2026-12-25)
 
 - `tf sandbox run` makes a sandbox and opens OpenCode in your terminal. `--open omp`, `pi` or `shell` opens that instead.

@@ -75,6 +75,24 @@ jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .context_length 
 tf opencode
 check "roomy context preferred" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
+# each model's size, and none for a model the list gives no size for. The same in the config shape with "providers"
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$CONF/opencode"; printf '{"providers":{}}\n' > "$F"
+jq '.items += [{id: "acme/small", kind: "language", context_length: 32768}, {id: "acme/mid", kind: "language", context_length: 131072},
+    {id: "acme/long", kind: "language", context_length: 1048576}]' "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "sizes: context and answer" jq_is "$F" \
+  '.providers.tensorfactory.models | [."acme/small", ."acme/mid", ."acme/long"] | map(.limit | "\(.context) \(.output)") | join(", ")' \
+  '32768 8192, 131072 19660, 1048576 32000'
+check "sizes: name kept" jq_is "$F" '.providers.tensorfactory.models."acme/mid".name' acme/mid
+check "sizes: the list gives none, so no limit" jq_is "$F" '.providers.tensorfactory.models."qwen/qwen4-35b-a3b" | tojson' '{"name":"qwen/qwen4-35b-a3b"}'
+
+# the list can't be read: --model still sets up that one model, with no guessed size
+new_home; F=$CONF/opencode/opencode.json
+rm "$HOME/api/v1/models"
+tf opencode --model acme/long
+check "no list: that one model, no size" jq_is "$F" '.provider.tensorfactory.models | tojson' '{"acme/long":{"name":"acme/long"}}'
+
 # with only small contexts listed, the first popular one is still the default
 new_home; F=$CONF/opencode/opencode.json
 jq '.items |= map(if .kind == "language" then .context_length = 32768 else . end)' "$FIX/api/models.json" > "$HOME/api/v1/models"
