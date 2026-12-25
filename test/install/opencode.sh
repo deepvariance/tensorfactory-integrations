@@ -75,6 +75,17 @@ jq '.items |= map(if .id == "deepseek/deepseek-v4.1-flash" then .context_length 
 tf opencode
 check "roomy context preferred" jq_is "$F" .model tensorfactory/qwen/qwen4-35b-a3b
 
+# each model's size: a list without one counts as 32,768 tokens. The same in the config shape with "providers"
+new_home; F=$CONF/opencode/opencode.json
+mkdir -p "$CONF/opencode"; printf '{"providers":{}}\n' > "$F"
+jq '.items += [{id: "acme/mid", kind: "language", context_length: 131072}, {id: "acme/long", kind: "language", context_length: 1048576}]' \
+  "$FIX/api/models.json" > "$HOME/api/v1/models"
+tf opencode
+check "sizes: context and answer" jq_is "$F" \
+  '.providers.tensorfactory.models | [."qwen/qwen4-35b-a3b", ."acme/mid", ."acme/long"] | map(.limit | "\(.context) \(.output)") | join(", ")' \
+  '32768 8192, 131072 19660, 1048576 32000'
+check "sizes: name kept" jq_is "$F" '.providers.tensorfactory.models."acme/mid".name' acme/mid
+
 # with only small contexts listed, the first popular one is still the default
 new_home; F=$CONF/opencode/opencode.json
 jq '.items |= map(if .kind == "language" then .context_length = 32768 else . end)' "$FIX/api/models.json" > "$HOME/api/v1/models"

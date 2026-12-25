@@ -92,7 +92,8 @@ def check_editors(profile, files):
         assert config['model'] == ROUTE
         entry = config['provider']['tensorfactory']
         assert entry['npm'] == '@ai-sdk/openai-compatible' and list(entry['models']) == MODELS
-        assert entry['models'][LONG]['name'] == NAMES[LONG]
+        assert entry['models'][LONG] == {'name': NAMES[LONG], 'limit': {'context': 1048576, 'output': 32000}}
+        assert entry['models'][SMALL]['limit'] == {'context': 16000, 'output': 8192}
         assert entry['options']['baseURL'] == profile.base
         assert entry['options']['apiKey'] == '{file:' + (profile.state / 'api_key').as_posix() + '}'
     assert read_json(files['kilo'])['autoupdate'] is True

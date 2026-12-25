@@ -10,6 +10,8 @@ tf kilo
 check "model set" jq_is "$F" .model tensorfactory/deepseek/deepseek-v4.1-flash
 check "provider uses the openai-compatible package" jq_is "$F" .provider.tensorfactory.npm @ai-sdk/openai-compatible
 check "key is a file reference" jq_is "$F" .provider.tensorfactory.options.apiKey "{file:$CONF/tensorfactory/api_key}"
+check "each model's size" jq_is "$F" '.provider.tensorfactory.models[] | .limit | "\(.context) \(.output)"' "32768 8192
+32768 8192"
 check "user's setting kept" jq_is "$F" .autoupdate true
 check "key never printed" no_key_in_output
 before=$(snapshot "$F")

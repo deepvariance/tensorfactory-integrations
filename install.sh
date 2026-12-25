@@ -786,8 +786,11 @@ mark_insert() {
 }
 
 # ---------- one function per tool ----------
+# limit: without it OpenCode takes any model for 200,000 tokens in and 32,000 out, and shortens a chat only near that. The
+# answer's share fits in the 15% (16,000 at least) that it keeps free of the context
 oc_filter='
-  ($all | map({(.id): {name: .name}}) | add) as $models
+  ($all | map({(.id): {name: .name, limit: {context: .context, output: ([32000, ([8192, (.context * 0.15 | floor)] | max)] | min)}}})
+    | add) as $models
   | if has("providers") then
     .providers.tensorfactory = {name: "TensorFactory", package: "@opencode/ai/providers/openai-compatible",
       settings: {baseURL: $base, apiKey: ("{file:" + $keyfile + "}")}, models: $models}
