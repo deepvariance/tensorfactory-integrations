@@ -156,7 +156,7 @@ tf sandbox ssh sleepy-otter      # another terminal in the same sandbox
 
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
 stops and its files stay. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead.
-Choose your own defaults at https://tensorfactory.ai/settings/sandboxes. With `run job.py` the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
+Choose your own defaults at https://tensorfactory.ai/settings/sandbox-defaults. With `run job.py` the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
 program is killed, and with `--keep`, it is stopped instead, so its files stay.
 `tf sandbox --help` lists the rest.
 

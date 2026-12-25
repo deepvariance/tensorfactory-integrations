@@ -99,7 +99,7 @@ A microVM with OpenCode inside. By default it reaches only TensorFactory's API a
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
   ${n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox.
-                                 Choose your own defaults at https://tensorfactory.ai/settings/sandboxes
+                                 Choose your own defaults at https://tensorfactory.ai/settings/sandbox-defaults
   ${n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
   ${n} sandbox run --bg opencode   Start a program in the background and leave it running
   ${n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running

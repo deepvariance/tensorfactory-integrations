@@ -4,7 +4,7 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
 
 ## 0.6.0 (2026-12-25)
 
-- New: your own defaults for sandboxes, at https://tensorfactory.ai/settings/sandboxes. You choose what `tf sandbox run`
+- New: your own defaults for sandboxes, at https://tensorfactory.ai/settings/sandbox-defaults. You choose what `tf sandbox run`
   opens, the size and idle time of a new sandbox, and whether it is stopped or deleted when you leave it. An option you
   type counts for that one run.
 - New: `tf sandbox run --rm` deletes the new sandbox and its files when you leave it. `--keep` stops it. A lost connection
