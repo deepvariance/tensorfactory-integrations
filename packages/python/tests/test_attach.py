@@ -1,0 +1,894 @@
+"""ssh, run and create's command form against a local stand-in that speaks the attach contract's frames."""
+
+import base64
+import hashlib
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from stub import Api, body_json, ok, read_stdin
+
+from tensorfactory import attach
+
+SRC = str(Path(__file__).resolve().parents[1] / "src")
+KEY = "tf_test_key_not_real_0123456789"
+SID = "sbx_0123456789abcdef0123456789abcdef"
+BOX = {"id": SID, "name": None, "status": "running", "size": "m", "model": "qwen-test", "allow_hosts": [],
+       "idle_timeout_s": 300, "price_per_hour_usd": 0.135, "created_at": "2026-12-23T00:00:00Z", "ready_ms": 900,
+       "error": None}
+ATTACH = f"/v1/sandboxes/{SID}/attach"
+OTTER = {**BOX, "name": "sleepy-otter"}
+CREATED = f"Created sandbox {SID}. It is deleted when the program ends. To keep it: --keep\n"
+DELETED = f"Deleted sandbox {SID} and its files.\n"
+STOPPED = (f"Stopped sandbox {SID}. It is not charged while stopped, and its files stay. Open it: "
+           f"tensorfactory sandbox ssh {SID}. Delete it: tensorfactory sandbox rm {SID}\n")
+LEFT = (f"Sandbox {SID} runs and is charged until it is idle for 300 s. "
+        f"Stop it now: tensorfactory sandbox stop {SID}\n")
+RESET = "\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
+
+
+def exits(code):
+    def program(conn, start):
+        conn.send({"type": "ready"})
+        conn.exit(code)
+    return program
+
+
+class AttachTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.api = Api()
+        cls.tmp = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.api.close()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.api.routes.clear()
+        self.api.seen.clear()
+        self.api.sockets.clear()
+        self.api.conns.clear()
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok(BOX)
+        self.api.sockets[ATTACH] = exits(0)
+
+    def env(self):
+        home = tempfile.mkdtemp(dir=self.tmp.name)
+        env = {**os.environ, "PYTHONPATH": SRC, "HOME": home, "USERPROFILE": home,
+               "XDG_CONFIG_HOME": str(Path(home, ".config")), "TENSORFACTORY_API_KEY": KEY,
+               "TENSORFACTORY_BASE_URL": self.api.url}
+        env.pop("TF_CMD", None)
+        return env
+
+    def signalled(self, *argv, cwd=None, close_at_output=False):
+        """Starts the command into self.child, for a route or program to signal. Answers (code, stderr text), and with
+        `close_at_output` closes its stdout once something came."""
+        self.child = subprocess.Popen([sys.executable, "-m", "tensorfactory", "sandbox", *argv], cwd=cwd, env=self.env(),
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        with self.child as child:
+            if close_at_output:
+                child.stdout.read(1)
+                child.stdout.close()
+            err = child.stderr.read().decode()
+        return child.returncode, err.split("is sent there.\n")[-1]
+
+    def cli(self, *argv, stdin=b"", cwd=None):
+        """Runs the command with `stdin` on a pipe. Answers (code, stdout bytes, stderr text, its lines ended by \\n on
+        Windows too)."""
+        r = subprocess.run([sys.executable, "-m", "tensorfactory", "sandbox", *argv], input=stdin,
+                           capture_output=True, env=self.env(), cwd=cwd, timeout=30, check=False)
+        self.assertNotIn(KEY.encode(), r.stdout + r.stderr, "the key never reaches the output")
+        note = f"tensorfactory: note: TENSORFACTORY_BASE_URL is {self.api.url}, so your API key is sent there.\n"
+        return r.returncode, r.stdout, r.stderr.decode().replace("\r\n", "\n").replace(note, "")
+
+    def calls(self):
+        return [f"{q['method']} {q['path']}" for q in self.api.seen]
+
+    def starts(self):
+        return [c.frames[0] for c in self.api.conns]
+
+    def test_run_passes_output_exit_code_and_piped_stdin(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+
+            def done(data):
+                conn.out(f"got {len(data)} bytes: ".encode() + data, "stdout", 3)
+                conn.out("a warning\n", "stderr")
+                conn.exit(7)
+            read_stdin(conn, done)
+        self.api.sockets[ATTACH] = program
+        code, out, err = self.cli("run", "--in", SID, "grep", "-n", "--json", "x", stdin=b"line one\nline two\n")
+        self.assertEqual((code, out, err), (7, b"got 18 bytes: line one\nline two\n", "a warning\n"))
+        self.assertEqual(self.calls(), [f"GET /v1/sandboxes/{SID}", f"GET {ATTACH}"])
+        self.assertEqual(self.api.seen[1]["headers"]["Authorization"], f"Bearer {KEY}")
+        self.assertEqual(self.starts(), [{"type": "start", "command": "grep", "args": ["-n", "--json", "x"],
+                                          "tty": False}])
+        self.assertEqual(self.api.conns[0].pongs, ["are you there"])
+        self.assertTrue(self.api.conns[0].masked, "every client frame is masked")
+
+    def test_a_local_file_is_uploaded_byte_for_byte_then_run_with_python3(self):
+        data = os.urandom(1024 * 1024)
+        job = Path(tempfile.mkdtemp(dir=self.tmp.name), "job.py")
+        job.write_bytes(data)
+        got = {}
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            if start["command"] == "sh":
+                conn.on(lambda m: m["type"] == "stdin" and got.setdefault("sizes", []).append(
+                    len(base64.b64decode(m["data"]))))
+
+                def done(b):
+                    got["bytes"] = b
+                    conn.exit(0)
+                read_stdin(conn, done)
+            else:
+                conn.out(got["bytes"])  # one large frame back
+                conn.exit(0)
+        self.api.sockets[ATTACH] = program
+        code, out, err = self.cli("run", "--in", SID, str(job), "--fast")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(got["bytes"], data)
+        self.assertEqual(max(got["sizes"]), 8192)
+        self.assertEqual(out, data)
+        self.assertEqual(self.starts(), [
+            {"type": "start", "command": "sh", "args": ["-c", 'cat > "$0"', "/workspace/job.py"], "tty": False},
+            {"type": "start", "command": "python3", "args": ["/workspace/job.py", "--fast"], "tty": False},
+        ])
+
+    def test_each_kind_of_file_runs_with_its_interpreter(self):
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        for f in ("a.sh", "b.mjs", "tool", "c.txt"):
+            Path(d, f).write_text("x")
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            if start["args"][1:2] == ['cat > "$0"']:
+                read_stdin(conn, lambda b: conn.exit(0))
+            else:
+                conn.exit(0)
+        self.api.sockets[ATTACH] = program
+        cases = [(["a.sh", "1"], "bash", ["/workspace/a.sh", "1"]),
+                 (["b.mjs"], "node", ["/workspace/b.mjs"]),
+                 (["tool", "-v"], "sh", ["-c", 'chmod +x "$0" && exec "$0" "$@"', "/workspace/tool", "-v"]),
+                 (["python", "c.txt"], "python", ["/workspace/c.txt"])]
+        for words, command, args in cases:
+            self.api.conns.clear()
+            code, _, err = self.cli("run", "--in", SID, *words, cwd=d)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(len(self.starts()), 2, words)
+            self.assertEqual(self.starts()[1], {"type": "start", "command": command, "args": args, "tty": False})
+
+    def test_a_failed_upload_stops_before_the_run(self):
+        job = Path(tempfile.mkdtemp(dir=self.tmp.name), "job.py")
+        job.write_text("print(1)\n")
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+
+            def done(b):
+                conn.out("sh: Read-only file system\n", "stderr")
+                conn.exit(2)
+            read_stdin(conn, done)
+        self.api.sockets[ATTACH] = program
+        code, _, err = self.cli("run", "--in", SID, str(job))
+        self.assertEqual(code, 1)
+        self.assertRegex(err, r"Read-only file system\nCouldn't upload .*job\.py to /workspace/job\.py \(exit 2\)\.\n$")
+        self.assertEqual(len(self.api.conns), 1)
+
+    def test_a_missing_id_says_so_and_opens_nothing(self):
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok(
+            {"error": {"type": "not_found", "message": "No such sandbox.", "field": None, "retry_after_s": None}}, 404)
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": []})
+        self.assertEqual(self.cli("run", "--in", SID, "uname"), (1, b"", "No such sandbox.\n"))
+        self.assertEqual(self.api.conns, [])
+
+    def test_a_stopped_sandbox_is_resumed_first(self):
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(BOX)
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (0, b"", f"Sandbox {SID} is stopped. Resuming it.\n{LEFT}"))
+        self.assertEqual(self.calls(), [f"GET /v1/sandboxes/{SID}", f"POST /v1/sandboxes/{SID}/resume", f"GET {ATTACH}"])
+
+    def test_an_http_error_on_the_upgrade_shows_the_message_and_a_redirect_is_not_followed(self):
+        del self.api.sockets[ATTACH]
+        self.api.routes[("GET", ATTACH)] = lambda req: (409, {}, {"error": {
+            "type": "conflict", "message": f"Not running for {req['headers']['Authorization']}. Resume it first.",
+            "field": None, "retry_after_s": None}})
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (1, b"", "Not running for Bearer [your key]. Resume it first.\n"))
+        self.api.seen.clear()
+        self.api.routes[("GET", ATTACH)] = ok(b"", 302, {"Location": "https://example.com/elsewhere"})
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (1, b"", "TensorFactory answered HTTP 302.\n"))
+        self.assertEqual(len(self.api.seen), 2)
+
+    def test_the_prompt_form_is_refused_before_any_call(self):
+        self.assertEqual(self.cli("run", "--in", SID, "Review the code in /workspace"), (2, b"", (
+            "run takes a file or a program. To give OpenCode a task: tensorfactory sandbox run --keep opencode run '<task>'\n")))
+        self.assertEqual(self.api.seen, [])
+
+    def test_run_refuses_before_any_call_what_it_cannot_do(self):
+        for args, message in (
+                ([], "Without a terminal, run needs a file or a program: tensorfactory sandbox run job.py\n"),
+                (["--bg"], "--bg needs a file or a program to start."),
+                (["--open", "omp", "job.py"], "run takes --open or a program, not both."),
+                (["--open", "none"], "--open takes opencode, omp, pi or shell"),
+                (["--in", "sleepy-otter", "--keep", "true"], "--in uses a sandbox you have, so it takes no --keep."),
+                (["--in", "sleepy-otter", "--size", "s", "true"], "--in uses a sandbox you have, so it takes no --size."),
+                (["--sise", "s", "true"], "Unknown option '--sise'."),
+                ([SID, "job.py"], f"To use a sandbox you have: tensorfactory sandbox run --in {SID} <file or program>\n")):
+            code, _, err = self.cli("run", *args)
+            self.assertEqual(code, 2, args)
+            self.assertTrue(err.startswith(message), err)
+        code, _, err = self.cli("create", "--", "job.py")
+        self.assertEqual((code, err.split("\n")[0]), (2, "create takes options only (got 'job.py'). To run something: "
+                                                         "tensorfactory sandbox run <file or program>"))
+        self.assertEqual(self.api.seen, [])
+
+    def test_a_command_takes_a_name_and_only_the_id_reaches_a_url(self):
+        other = {**BOX, "id": "sbx_" + "1" * 32, "name": "../keys"}
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [other, OTTER]})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
+        self.api.routes[("DELETE", f"/v1/sandboxes/{other['id']}")] = ok(other)
+        code, out, _ = self.cli("stop", "sleepy-otter")
+        self.assertEqual((code, out.split()), (0, [b"sleepy-otter", b"stopped"]))
+        self.assertEqual(self.cli("run", "--in", "sleepy-otter", "true"), (0, b"", ""))
+        self.assertEqual(self.cli("rm", "../keys")[0], 0)
+        self.assertEqual(self.calls(), ["GET /v1/sandboxes", f"POST /v1/sandboxes/{SID}/stop", "GET /v1/sandboxes",
+                                        f"GET {ATTACH}", "GET /v1/sandboxes", f"DELETE /v1/sandboxes/{other['id']}"])
+        self.assertEqual(self.cli("get", "sleepy-ottre"), (
+            1, b"", "You have no sandbox named sleepy-ottre. See them: tensorfactory sandbox list\n"))
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [OTTER, {**other, "name": "sleepy-otter"}]})
+        self.assertEqual(self.cli("rm", "sleepy-otter"), (
+            1, b"", f"2 sandboxes are named sleepy-otter. Use an id: {SID} or {other['id']}\n"))
+        # one that failed to start does not count while another has the name
+        failed = {**other, "name": "sleepy-otter", "status": "failed"}
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [failed, OTTER]})
+        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok(OTTER)
+        self.assertEqual(self.cli("rm", "sleepy-otter")[0], 0)
+        self.assertEqual(self.calls()[-1], f"DELETE /v1/sandboxes/{SID}")
+
+    def test_run_bg_starts_the_program_and_says_how_to_go_into_it(self):
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        Path(d, "job.py").write_text("print(1)\n")
+        self.api.routes[("POST", "/v1/sandboxes")] = ok({**OTTER, "idle_timeout_s": 3600}, 201)
+        answer = {"exit_code": 0, "stdout": "", "stderr": "", "duration_ms": 1000, "truncated": False}
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = ok(answer)
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            read_stdin(conn, lambda _: conn.exit(0))
+        self.api.sockets[ATTACH] = program
+        code, out, err = self.cli("run", "--bg", "--size", "s", "job.py", "--size", "9", cwd=d)
+        self.assertEqual((code, out.split()), (0, [b"sleepy-otter"]), err)
+        self.assertIn("job.py runs in the background in sandbox sleepy-otter.\n", err)
+        self.assertIn("tensorfactory sandbox attach sleepy-otter   (Ctrl-B, then D, leaves it running)\n", err)
+        self.assertIn("It costs $0.135 an hour until it stops: when you stop it, or after 3600 s with nobody", err)
+        self.assertEqual(self.calls(), ["POST /v1/sandboxes", f"GET {ATTACH}", f"POST /v1/sandboxes/{SID}/exec"])
+        self.assertEqual(body_json(self.api.seen[0]), {"size": "s", "idle_timeout_s": 3600})
+        self.assertTrue(body_json(self.api.seen[2])["command"].endswith(" sh python3 /workspace/job.py --size 9"))
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = ok({**answer, "stdout": "ended 5\nlast words\n"})
+        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok(OTTER)
+        code, out, err = self.cli("run", "--bg", "--idle", "60", "true", "a;", ";", "b;c")
+        self.assertEqual((code, out), (5, b""))
+        self.assertTrue(err.startswith("last words\ntrue has already ended, with exit code 5.\nDeleted sandbox sleepy-otter"), err)
+        self.assertTrue(body_json(self.api.seen[4])["command"].endswith(r" sh true 'a\;' '\;' 'b;c'"))
+        self.assertEqual(self.calls()[-1], f"DELETE /v1/sandboxes/{SID}")
+
+    def test_run_bg_in_a_new_sandbox_deletes_it_only_when_the_program_failed_or_never_started(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok(BOX)
+
+        def exits(code, stdout=""):
+            return ok({"exit_code": code, "stdout": stdout, "stderr": "no space", "duration_ms": 1, "truncated": False})
+        unsure = ok({"error": {"type": "sandbox_unavailable", "message": "It may have run."}}, 503)
+        for answer, status, message, end in (
+                (exits(0, "ended 0\n"), 0, "nginx has already ended, with exit code 0.\n", STOPPED),
+                (exits(0, "ended 4\n"), 4, "nginx has already ended, with exit code 4.\n", DELETED),
+                (exits(0, "ended 137\n"), 137, "nginx was killed.\n", STOPPED),
+                (exits(0, "ended \n"), 1, "nginx was killed.\n", STOPPED),
+                (exits(126), 1, "Couldn't start nginx in the background: no space\n", DELETED),
+                (exits(137), 1, "The start of nginx was cut off. It may run in the background.\n", STOPPED),
+                (unsure, 1, "It may have run.\n", STOPPED)):
+            self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = answer
+            self.assertEqual(self.cli("run", "--bg", "nginx"), (status, b"", message + end))
+
+    def test_run_deletes_only_for_the_exit_code_of_a_program_that_ended_by_itself_and_says_when_somebody_deleted_it(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        stop, delete = ("POST", f"/v1/sandboxes/{SID}/stop"), ("DELETE", f"/v1/sandboxes/{SID}")
+        self.api.routes[stop] = self.api.routes[delete] = ok(BOX)
+        for raw, status, end in ((0, 0, DELETED), (128, 128, DELETED), (129, 129, STOPPED), (137, 137, STOPPED),
+                                 (143, 143, STOPPED), (-1, 1, STOPPED), (None, 1, STOPPED)):
+            def program(conn, start, raw=raw):
+                conn.send({"type": "ready"})
+                conn.exit(raw)
+            self.api.sockets[ATTACH] = program
+            self.assertEqual(self.cli("run", "job"), (status, b"", CREATED + end), raw)
+
+        def ended(conn, start):
+            conn.send({"type": "ready"})
+            conn.send({"type": "error", "message": "The connection to the sandbox ended."})
+        self.api.sockets[ATTACH] = ended
+        self.api.routes[stop] = ok({"error": {"type": "not_found", "message": "No such sandbox."}}, 404)
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": []})
+        self.assertEqual(self.cli("run", "job"), (
+            1, b"", f"{CREATED}The connection to the sandbox ended.\nSandbox {SID} was deleted meanwhile.\n"))
+
+    def test_a_sandbox_somebody_stopped_during_the_run_is_not_deleted_and_an_unreadable_file_makes_none(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok(
+            {"error": {"type": "conflict", "message": "The sandbox is not running."}}, 409)
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.send({"type": "error", "message": "The connection to the sandbox ended."})
+        self.api.sockets[ATTACH] = program
+        self.assertEqual(self.cli("run", "sleep", "600"),
+                         (1, b"", f"{CREATED}The connection to the sandbox ended.\n{STOPPED}"))
+        if os.name == "nt" or os.getuid() == 0:
+            return
+        job = Path(tempfile.mkdtemp(dir=self.tmp.name), "job.py")
+        job.write_text("print(1)\n")
+        job.chmod(0)
+        self.api.seen.clear()
+        self.assertEqual(self.cli("run", str(job)), (1, b"", f"Couldn't read {job}.\n"))
+        self.assertEqual(self.api.seen, [])
+
+    def test_run_bg_in_a_sandbox_without_tmux_says_so(self):
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok(OTTER)
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = ok({"exit_code": 127, "stdout": "", "stderr": ""})
+        message = "This sandbox was made before programs could run in the background. Make a new one.\n"
+        code, out, err = self.cli("run", "--bg", "sleep", "60")
+        self.assertEqual((code, out), (1, b""))
+        self.assertTrue(err.startswith(f"{message}Deleted sandbox sleepy-otter"), err)
+        self.assertEqual(self.cli("run", "--in", SID, "--bg", "sleep", "60"), (1, b"", message))
+
+    @unittest.skipIf(os.name == "nt", "signals are POSIX only")
+    def test_ctrl_c_in_run_bg_says_that_the_sandbox_it_resumed_runs_on(self):
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(BOX)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = self.interrupt
+        self.assertEqual(self.signalled("run", "--in", SID, "--bg", "sleep", "60"),
+                         (130, f"Sandbox {SID} is stopped. Resuming it.\n{LEFT}"))
+
+    def test_the_npm_package_sends_the_same_scripts(self):
+        from tensorfactory import sandbox
+        js = Path(__file__).parents[2].joinpath("npm", "lib", "sandbox.js").read_text(encoding="utf-8")
+        self.assertIn("`" + sandbox.BACKGROUND.replace("\\", "\\\\") + "`", js)
+        self.assertIn(f"'{sandbox.NO_TMUX}'", js)
+        self.assertIn("`" + sandbox.ATTACH[2].replace(sandbox.NO_TMUX, "${NO_TMUX}") + "`", js)
+
+    def test_a_lost_connection_says_the_sandbox_may_still_run(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out("half")
+            time.sleep(0.05)
+            conn.drop()
+        self.api.sockets[ATTACH] = program
+        self.assertEqual(self.cli("run", "--in", SID, "sleep", "100"), (1, b"half", (
+            f"Connection lost. The sandbox may still be running: tensorfactory sandbox ssh {SID}\n")))
+
+    def test_pings_keep_a_quiet_program_alive_and_a_silent_server_is_a_lost_connection(self):
+        def quiet(deaf):
+            def program(conn, start):
+                conn.deaf = deaf
+                conn.send({"type": "ready"})
+                threading.Timer(0.6, conn.exit, (5,)).start()
+            self.api.sockets[ATTACH] = program
+            ws = attach.open_socket(f"{self.api.url}/sandboxes/{SID}/attach", {"Authorization": f"Bearer {KEY}"}, 5)
+            return attach.run(ws, {"type": "start", "command": "sleep"}, None, sys.stdout, sys.stderr)
+        with mock.patch.object(attach, "PING_S", 0.05):
+            self.assertEqual(quiet(False), ("exit", 5))
+            self.assertIsNone(quiet(True))
+        self.assertGreaterEqual(self.api.conns[0].pings, 5)
+        self.assertEqual(self.api.conns[1].pings, 3)
+
+    def test_without_a_tty_a_silent_program_gets_ping_frames_and_a_tty_session_none(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            threading.Timer(0.5, conn.exit, (7,)).start()
+        self.api.sockets[ATTACH] = program
+
+        def silent(tty):
+            ws = attach.open_socket(f"{self.api.url}/sandboxes/{SID}/attach", {"Authorization": f"Bearer {KEY}"}, 5)
+            frame = {"type": "start", "command": "sleep", "tty": tty}
+            if not tty:
+                return attach.run(ws, frame, None, sys.stdout, sys.stderr)
+            s = attach.Session(ws, sys.stdout, sys.stderr)
+            s.start(frame)
+            s.wait()
+            return s.result
+
+        def pings(n):
+            return sum(m["type"] == "ping" for m in self.api.conns[n].frames)
+        with mock.patch.object(attach, "HERE_S", 0.05):
+            self.assertEqual(silent(False), ("exit", 7))
+            self.assertEqual(silent(True), ("exit", 7))
+        self.assertGreaterEqual(pings(0), 5)
+        self.assertEqual(pings(1), 0, "a tty session sends no ping frame")
+
+    def test_ten_megabytes_arrive_whole_through_a_stdout_nobody_reads_for_a_while(self):
+        total = 10 * 1024 * 1024
+        data = os.urandom(total)
+
+        # The output goes out on its own thread, so the stand-in keeps reading frames while its writes wait.
+        def send_all(conn):
+            for i in range(0, total, 64 * 1024):
+                conn.out(data[i:i + 64 * 1024])
+            conn.exit(0)
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            threading.Thread(target=send_all, args=(conn,), daemon=True).start()
+        self.api.sockets[ATTACH] = program
+        child = subprocess.Popen([sys.executable, "-m", "tensorfactory", "sandbox", "run", "--in", SID, "cat", "big"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 env=self.env())
+        try:
+            time.sleep(1)
+            self.assertIsNone(child.poll(), "it waits while nothing is read")
+            out, _ = child.communicate(timeout=60)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        self.assertEqual(child.returncode, 0)
+        self.assertTrue(out == data, "the output arrives whole once it is read")
+        self.assertEqual({m["type"] for m in self.api.conns[0].frames}, {"start", "close_stdin"},
+                         "nothing answers the output")
+
+    class FrameRecorder:
+        """A stand-in socket for pump: records each stdin frame and when it was sent."""
+
+        def __init__(self):
+            self.frames, self.closed = [], False
+
+        def stdin(self, data):
+            self.frames.append((time.monotonic(), bytes(data)))
+
+        def send(self, m):
+            self.closed = self.closed or m["type"] == "close_stdin"
+
+        def close(self):
+            pass
+
+    def test_without_a_tty_twenty_thousand_lines_arrive_whole_in_order_in_far_fewer_frames(self):
+        lines = [f"line {i}\n".encode() for i in range(20_000)]
+        left = list(reversed(lines))
+
+        # One line a read, as a program that flushes after every line gives them to us, and more always on its way.
+        def read(n):
+            return left.pop() if left else b""
+        ws = self.FrameRecorder()
+        attach.pump(ws, read, lambda seconds: True)
+        self.assertEqual(b"".join(data for _, data in ws.frames), b"".join(lines))
+        self.assertTrue(ws.closed, "close_stdin after the last line")
+        self.assertLess(len(ws.frames), 1000)
+        self.assertTrue(all(len(data) <= 8192 for _, data in ws.frames), "no frame over 8 KiB")
+
+    @unittest.skipIf(os.name == "nt", "select watches no pipe on Windows")
+    def test_without_a_tty_one_lone_line_still_goes_within_about_50_ms(self):
+        r, w = os.pipe()
+        ws = self.FrameRecorder()
+        pump = threading.Thread(target=attach.pump, args=(ws, lambda n: os.read(r, n), attach.arriving(r)))
+        pump.start()
+        start = time.monotonic()
+        os.write(w, b"only line\n")
+        while not ws.frames and time.monotonic() - start < 1:
+            time.sleep(0.002)
+        os.close(w)
+        pump.join(5)
+        os.close(r)
+        self.assertEqual([data for _, data in ws.frames], [b"only line\n"])
+        self.assertLess(ws.frames[0][0] - start, 0.05)
+        self.assertTrue(ws.closed)
+
+    def test_five_megabytes_of_input_reach_a_slow_program_with_never_more_than_one_mib_untaken(self):
+        total = 5 * 1024 * 1024
+        data = os.urandom(total)
+        state = {"got": 0, "taken": 0, "most": 0, "done": False}
+        parts = []
+
+        # Takes 64 KiB every 10 ms.
+        def take(conn):
+            while not state["done"]:
+                time.sleep(0.01)
+                n = min(64 * 1024, state["got"] - state["taken"])
+                if n > 0:
+                    state["taken"] += n
+                    conn.send({"type": "taken", "bytes": n})
+
+        def program(conn, start):
+            def on(m):
+                if m["type"] == "stdin":
+                    parts.append(base64.b64decode(m["data"]))
+                    state["got"] += len(parts[-1])
+                    state["most"] = max(state["most"], state["got"] - state["taken"])
+                if m["type"] == "close_stdin":
+                    state["done"] = True
+                    conn.out(hashlib.sha256(b"".join(parts)).hexdigest())
+                    conn.exit(0)
+            conn.on(on)
+            conn.send({"type": "ready"})
+            threading.Thread(target=take, args=(conn,), daemon=True).start()
+        self.api.sockets[ATTACH] = program
+        code, out, err = self.cli("run", "--in", SID, "sha256sum", stdin=data)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.decode(), hashlib.sha256(data).hexdigest())
+        self.assertLessEqual(state["most"], 1024 * 1024)
+        self.assertGreater(state["most"], 512 * 1024, "the window was used")
+
+    def test_an_error_frame_shows_its_message(self):
+        def program(conn, start):
+            conn.send({"type": "error", "message": "The sandbox failed.\x1b[31m"})
+            conn.frame(0x8, (1011).to_bytes(2, "big"))
+        self.api.sockets[ATTACH] = program
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (1, b"", "The sandbox failed.[31m\n"))
+
+    def test_create_without_a_terminal_prints_as_before_and_open_omp_adds_the_tool(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        code, out, err = self.cli("create", "--open", "omp")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"id         {SID}".encode(), out.splitlines())
+        self.assertEqual(self.calls(), ["POST /v1/sandboxes"])
+        self.assertEqual(body_json(self.api.seen[0]), {"tools": ["omp"]})
+        code, _, err = self.cli("create", "--open", "vim")
+        self.assertEqual(code, 2)
+        self.assertIn("--open takes opencode, omp, pi, shell or none", err)
+
+    def test_run_in_a_new_sandbox_deletes_it_also_when_the_program_fails_and_keep_stops_it(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "deleted"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+
+            def done(b):
+                conn.out(b.upper())
+                conn.exit(3)
+            read_stdin(conn, done)
+        self.api.sockets[ATTACH] = program
+        code, out, err = self.cli("run", "--size", "s", "tr", "a-z", "A-Z", stdin=b"quiet\n")
+        self.assertEqual((code, out), (3, b"QUIET\n"))
+        self.assertEqual(self.calls(), ["POST /v1/sandboxes", f"GET {ATTACH}", f"DELETE /v1/sandboxes/{SID}"])
+        self.assertEqual(body_json(self.api.seen[0]), {"size": "s"})
+        self.assertEqual(err, f"{CREATED}{DELETED}")
+        code, _, err = self.cli("run", "--keep", "omp", "-p", "hi")
+        self.assertEqual((code, err), (3, f"Created sandbox {SID}.\n{STOPPED}"))
+        self.assertEqual(body_json(self.api.seen[3]), {"tools": ["omp"]})
+
+    @unittest.skipIf(os.name == "nt", "signals are POSIX only")
+    def test_a_signal_during_the_create_the_upload_or_the_run_stops_the_sandbox_first(self):
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        Path(d, "job.py").write_text("print(1)\n")
+        for when, sig in (("create", signal.SIGINT), ("opening", signal.SIGINT), ("upload", signal.SIGINT),
+                          ("upload", signal.SIGHUP), ("run", signal.SIGTERM), ("run", signal.SIGINT)):
+            with self.subTest(when=when, sig=sig):
+                self.api.seen.clear()
+
+                def create(req, when=when, sig=sig):
+                    if when == "create":
+                        self.child.send_signal(sig)
+                        time.sleep(0.2)  # the signal is there before the answer
+                    return 201, {}, BOX
+
+                def stop(req):
+                    self.child.send_signal(signal.SIGTERM)  # a second signal does not end the stop
+                    time.sleep(0.2)
+                    return 200, {}, {**BOX, "status": "stopped"}
+
+                def program(conn, start, when=when, sig=sig):
+                    conn.send({"type": "ready"})
+                    if start["command"] == "sh" and when == "run":
+                        read_stdin(conn, lambda b: conn.exit(0))
+                    else:
+                        self.child.send_signal(sig)
+                self.api.routes[("POST", "/v1/sandboxes")] = create
+                self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = stop
+                self.api.sockets[ATTACH] = program
+                if when == "opening":
+                    del self.api.sockets[ATTACH]
+                    self.api.routes[("GET", ATTACH)] = self.interrupt
+                code, text = self.signalled("run", "job.py", cwd=d)
+                self.assertEqual(code, 128 + sig, text)
+                attaches = {"create": 0, "opening": 1, "upload": 1, "run": 2}[when]
+                self.assertEqual(self.calls(), ["POST /v1/sandboxes", *[f"GET {ATTACH}"] * attaches,
+                                                f"POST /v1/sandboxes/{SID}/stop"])
+                lines = [CREATED, "Stopping the sandbox. This can take a moment.\n"]
+                self.assertEqual(text, "".join(lines[::-1] if when == "create" else lines) + STOPPED)
+
+    def interrupt(self, req, answer=(503, {}, {})):
+        """A route that sends the command SIGINT, and answers later"""
+        self.child.send_signal(signal.SIGINT)
+        time.sleep(0.4)
+        return answer
+
+    @unittest.skipIf(os.name == "nt", "signals are POSIX only")
+    def test_ctrl_c_says_how_to_find_a_created_sandbox_and_that_a_resumed_one_runs_on(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = lambda req: self.interrupt(req, (201, {}, BOX))
+        self.assertEqual(self.signalled("create"), (
+            130, "The sandbox may still be starting. Check it with: tensorfactory sandbox list\n"))
+        resume = ("POST", f"/v1/sandboxes/{SID}/resume")
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        for when in ("resume", "opening", "run"):
+            self.api.routes[resume] = ok(BOX)
+            self.api.sockets.clear()
+            if when == "resume":
+                self.api.routes[resume] = lambda req: self.interrupt(req, (200, {}, BOX))
+            elif when == "opening":
+                self.api.routes[("GET", ATTACH)] = self.interrupt
+            else:
+                self.api.sockets[ATTACH] = lambda conn, start: self.interrupt(conn.send({"type": "ready"}))
+            want = LEFT.replace("runs", "may still run") if when == "resume" else LEFT
+            self.assertEqual(self.signalled("run", "--in", SID, "sleep", "99"),
+                             (130, f"Sandbox {SID} is stopped. Resuming it.\n{want}"), when)
+
+    @unittest.skipIf(os.name == "nt", "a closed pipe reads differently there")
+    def test_an_output_closed_early_still_stops_the_sandbox(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            try:
+                for _ in range(200):
+                    conn.out("line\n")
+                    time.sleep(0.02)
+            except OSError:
+                pass
+        self.api.sockets[ATTACH] = program
+        self.assertEqual(self.signalled("run", "yes", close_at_output=True), (
+            1, f"{CREATED}Stopping the sandbox. This can take a moment.\n{STOPPED}"))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_a_terminal_closed_during_run_with_a_program_stops_the_sandbox_and_exits_129(self):
+        import pty
+        started = threading.Event()
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out("some output\r\n")
+            started.set()
+        self.api.sockets[ATTACH] = program
+        env = self.env()
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe(sys.executable, [sys.executable, "-m", "tensorfactory", "sandbox", "run", "sleep", "99"], env)
+        self.assertTrue(started.wait(20))
+        time.sleep(0.3)
+        os.close(fd)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 129)
+        self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
+
+    def test_a_program_that_cannot_start_in_a_sandbox_this_command_resumed_says_that_it_runs(self):
+        refused = ok({"error": {"type": "sandbox_unavailable", "message": "Sandboxes are not available right now."}}, 503)
+        state = {}
+
+        def get(req):
+            return (500, {}, {}) if state["now"] == "gone" else (200, {}, {**BOX, "status": state["now"]})
+
+        def resume(req):
+            state["now"] = state["after"]
+            return 200, {}, BOX
+        self.api.sockets.clear()
+        self.api.routes[("GET", ATTACH)] = refused
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = get
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = resume
+        resumed, why = f"Sandbox {SID} is stopped. Resuming it.\n", "Sandboxes are not available right now.\n"
+        for before, after, want in (("stopped", "running", resumed + why + LEFT), ("running", None, why),
+                                    ("stopped", "gone", resumed + why + LEFT.replace("runs", "may still run")),
+                                    ("stopped", "failed", resumed + why)):
+            state.update(now=before, after=after)
+            code, _, err = self.cli("run", "--in", SID, "true")
+            self.assertEqual((code, err), (1, want))
+
+    def test_run_in_a_new_sandbox_only_stops_it_after_a_lost_connection(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
+        self.api.sockets[ATTACH] = lambda conn, start: conn.drop()
+        code, _, err = self.cli("run", "true")
+        self.assertEqual(code, 1)
+        self.assertRegex(err, r"^Created sandbox .*\nConnection lost\..*\nStopped sandbox ")
+        self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
+
+    def test_ssh_needs_a_terminal_and_json_goes_with_neither(self):
+        code, _, err = self.cli("ssh", SID)
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith(f"ssh needs a terminal. Without one: tensorfactory sandbox run --in {SID} "), err)
+        self.assertEqual(self.cli("run", "--json", "true")[0], 2)
+        self.assertTrue(self.cli("attach", SID)[2].startswith("attach needs a terminal."))
+        self.assertEqual(self.api.seen, [])
+
+    def test_without_termios_a_live_terminal_names_the_npm_package(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        from tensorfactory import attach, sandbox
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        out, err = io.StringIO(), io.StringIO()
+        env = {"TENSORFACTORY_API_KEY": KEY, "TENSORFACTORY_BASE_URL": self.api.url, "TF_CMD": "tf"}
+        with mock.patch.object(attach, "LIVE", False), mock.patch.object(sandbox, "is_terminal", lambda: True), \
+                mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            ssh = sandbox.main(["ssh", SID])
+            create = sandbox.main(["create"])
+        line = f"A live terminal from Windows needs the npm package: npx tensorfactory sandbox ssh {SID}\n"
+        self.assertEqual((ssh, create), (1, 0))
+        self.assertIn(f"id         {SID}\n", out.getvalue())
+        note = f"tensorfactory: note: TENSORFACTORY_BASE_URL is {self.api.url}, so your API key is sent there.\n"
+        self.assertEqual(err.getvalue().replace(note, ""), line + line)
+        self.assertEqual(self.calls(), ["POST /v1/sandboxes"])
+
+    def ssh_in_pty(self, *args, type_at=b"hello from the sandbox", term="xterm-256color"):
+        """Runs `sandbox ssh` (or `args`) in a real pty, 24x80, from a shell that saves `stty -a` before and after. The
+        driver types Ctrl-C once `type_at` shows, and resizes to 50x132 once "ctrl-c reached" shows.
+        Answers the exit status, all the pty showed, whether raw mode was on, and whether the terminal's modes came back
+        as they were."""
+        import fcntl
+        import pty
+        import select
+        import struct
+        import termios
+
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        before, after = str(Path(d, "before")), str(Path(d, "after"))
+        script = 'trap : INT; stty -a > "$1"; f="$2"; shift 2; "$@"; echo "exit=$?"; stty -a > "$f"'
+        env = {**self.env(), "TERM": term}
+
+        def size(fd, rows, cols):
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+        pid, fd = pty.fork()
+        if pid == 0:
+            size(0, 24, 80)
+            os.execvpe("sh", ["sh", "-c", script, "sh", before, after, sys.executable, "-m", "tensorfactory", "sandbox",
+                              *(args or ("ssh", SID))], env)
+        out, step, end, raw = b"", 0, time.time() + 30, False
+        while time.time() < end:
+            r, _, _ = select.select([fd], [], [], 0.2)
+            if r:
+                try:
+                    data = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                out += data
+            if step == 0 and type_at in out:
+                time.sleep(0.3)
+                raw = not termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO | termios.ISIG)
+                os.write(fd, b"\x03")
+                step = 1
+            if step == 1 and b"ctrl-c reached" in out:
+                size(fd, 50, 132)
+                step = 2
+        _, status = os.waitpid(pid, 0)
+        os.close(fd)
+        # The size line differs by the resize. macOS sets PENDIN for a moment whenever canonical mode comes back.
+        modes = [re.sub(r"-?pendin", "", Path(f).read_text().split("\n", 1)[1]) for f in (before, after)]
+        return os.WEXITSTATUS(status), out.decode("utf-8", "replace"), raw, modes[0] == modes[1]
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_ssh_in_a_real_terminal(self):
+        seen_stdin = []
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out("hello from the sandbox\r\n")
+
+            def on(m):
+                if m["type"] == "stdin":
+                    b = base64.b64decode(m["data"])
+                    seen_stdin.append(b)
+                    if b"\x03" in b:
+                        conn.out("ctrl-c reached\r\n")
+                if m["type"] == "resize":
+                    conn.exit(0)
+            conn.on(on)
+        self.api.sockets[ATTACH] = program
+        status, text, raw, restored = self.ssh_in_pty()
+        self.assertEqual(status, 0, text)
+        self.assertNotIn(KEY, text)
+        self.assertTrue(raw, "raw mode while the program runs")
+        self.assertIn("ctrl-c reached", text)
+        self.assertIn("exit=0", text)
+        self.assertIn(f"Sandbox {SID} runs until it is idle for 300 s. Stop it now: tensorfactory sandbox stop {SID}. "
+                      f"Open it again: tensorfactory sandbox ssh {SID}", text)
+        frames = self.api.conns[0].frames
+        self.assertEqual(frames[0], {"type": "start", "command": "bash", "args": ["-l"], "tty": True,
+                                     "term": "xterm-256color", "rows": 24, "cols": 80})
+        self.assertIn(b"\x03", seen_stdin, "the Ctrl-C key went at once, in a frame of its own")
+        self.assertIn({"type": "resize", "rows": 50, "cols": 132}, frames)
+        self.assertTrue(restored, "the terminal is put back as it was")
+        self.assertNotIn(RESET, text, "a program that exits by itself cleans up its own screen")
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_create_in_a_terminal_that_cannot_open_it_says_that_the_sandbox_runs(self):
+        self.api.sockets.clear()
+        self.api.routes[("GET", ATTACH)] = ok({"error": {"type": "not_found", "message": "No such endpoint."}}, 404)
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [BOX]})
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        _, text, _, _ = self.ssh_in_pty("create")
+        self.assertIn(f"No such endpoint.\n{LEFT}exit=1", text.replace("\r", ""))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_run_opens_opencode_and_attach_goes_into_the_background_program(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.exit(0)
+        self.api.sockets[ATTACH] = program
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
+        self.assertIn("name     sleepy-otter\nprice    $0.135 an hour\nstop it  tensorfactory sandbox stop sleepy-otter\n"
+                      "Opening OpenCode.\n", text.replace("\r", ""))
+        self.assertEqual(self.api.conns[0].frames[0]["command"], "opencode")
+        self.assertEqual(body_json(self.api.seen[0]), {})
+        self.ssh_in_pty("run", "pi", type_at=b"nobody types", term="xterm-ghostty")
+        frame = self.api.conns.pop().frames[0]
+        self.assertEqual((frame["command"], frame["tty"], frame["term"]), ("pi", True, "xterm-256color"))
+        self.assertEqual(body_json(self.api.seen[2]), {"tools": ["pi"]})
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**OTTER, "status": "stopped"}]})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(OTTER)
+        _, text, _, _ = self.ssh_in_pty("attach", "sleepy-otter", type_at=b"nobody types")
+        self.assertIn("Sandbox sleepy-otter is stopped. Resuming it.\n", text.replace("\r", ""))
+        self.assertIn("Open it again: tensorfactory sandbox attach sleepy-otter\nexit=0", text.replace("\r", ""))
+        self.assertTrue(self.api.conns[1].frames[0]["args"][1].endswith("exec tmux -u attach -t =bg"))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_ctrl_c_while_create_opens_the_terminal_says_that_the_sandbox_runs(self):
+        def hang(req):
+            time.sleep(2)
+            return 503, {}, {}
+        self.api.sockets.clear()
+        self.api.routes[("GET", ATTACH)] = hang
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        _, text, _, _ = self.ssh_in_pty("create", type_at=b"Opening OpenCode.")
+        self.assertTrue(text.replace("\r", "").endswith(f"{LEFT}exit=130\n"), text)
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_a_cut_connection_undoes_what_the_program_did_to_the_screen(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out("\x1b[?1049h\x1b[?25lhello from the sandbox")
+            time.sleep(0.3)
+            conn.drop()
+        self.api.sockets[ATTACH] = program
+        _, text, _, restored = self.ssh_in_pty(type_at=b"nobody types")
+        self.assertRegex(text, r"Connection lost\..*\r?\nexit=1")
+        self.assertTrue(0 < text.find(RESET) < text.find("Connection lost"), "before the message")
+        self.assertTrue(restored)
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_a_live_terminal_ended_for_idleness_says_how_to_open_it_again(self):
+        message = "Nothing was sent or received for 60 seconds, so the connection was closed."
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out("hello from the sandbox\r\n")
+            time.sleep(0.3)
+            conn.send({"type": "error", "message": message})
+            conn.frame(0x8, (1011).to_bytes(2, "big"))
+        self.api.sockets[ATTACH] = program
+        status, text, _, restored = self.ssh_in_pty(type_at=b"nobody types")
+        self.assertEqual(status, 0, text)
+        self.assertRegex(text, re.escape(message) + r"\r?\n" + re.escape(
+            f"A sandbox stops when it is idle for 300 s. Stop it now: tensorfactory sandbox stop {SID}. "
+            f"Open it again: tensorfactory sandbox ssh {SID}") + r"\r?\nexit=1")
+        self.assertTrue(restored, "the terminal is put back first")
+        self.assertTrue(0 < text.find(RESET) < text.find(message), "and so is the screen")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,7 +19,7 @@ check "calls go to us, without /v1" jq_is "$S" .env.ANTHROPIC_BASE_URL "file://$
 check "key read by a command, not stored" sh -c "! grep -q '$KEY' '$S'"
 check "the command gives the key" [ "$(sh -c "$(jq -r .apiKeyHelper "$S")")" = "$KEY" ]
 check "a key the shell exports is not used" jq_is "$S" '.env | [.ANTHROPIC_API_KEY, .ANTHROPIC_AUTH_TOKEN] | tojson' '["",""]'
-check "starts with the most-run model, 1M window marked" jq_is "$S" .model 'deepseek/deepseek-v4.1-flash[1m]'
+check "starts with the popular model, 1M window marked" jq_is "$S" .model 'deepseek/deepseek-v4.1-flash[1m]'
 check "/model lists ours only, the too small one left out" jq_is "$S" '.modelPicker | [.replaceBuiltInOptions, (.options | map(.model) | join(","))] | map(tostring) | join(" ")' \
   'true deepseek/deepseek-v4.1-flash[1m],qwen/qwen4-35b-a3b'
 check "Claude's own names run on the start model" jq_is "$S" \

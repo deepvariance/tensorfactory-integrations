@@ -208,8 +208,8 @@ def _timeout(reason: Any) -> str | None:
 
 
 def _tools_wait(tools: Any) -> int:
-    """Seconds to wait for a create or tool install: the API answers once it has installed each tool (up to 600 s
-    each, one after another), on top of the up to 60 s a sandbox takes to start."""
+    """Seconds to wait for a create or tool install, well past what the API takes: it answers once it has installed each
+    tool (up to 120 s each, one after another), on top of the up to 60 s a sandbox takes to start."""
     return 120 + 600 * (len(tools) if isinstance(tools, (list, tuple)) else 0)
 
 
@@ -408,7 +408,7 @@ class TensorFactory:
 
         Answers {"up": True, "ms": <how long GET /models took>, "models": [...]}, each model with id, name, kind, status
         ("available", or "soon" for one coming soon), price_per_million_tokens_usd, context_length and stats (its
-        recent p95 time in s, success_pct, runs and window_days, when the API has them). A missing or invalid catalog is
+        recent p95 time in s and success_pct, when the API has them). A missing or invalid catalog is
         {"up": False, "ms": ..., "error": "...", "models": []}, not an exception.
         """
         start = _now()
@@ -581,12 +581,12 @@ class Sandboxes:
 
     def create(self, **fields: Any) -> dict[str, Any]:
         """POST /sandboxes, answered once it runs (normally a second or two) and has installed its `tools` (up to
-        10 minutes each). Fields are the API's: size (s, m, l, and later xl), model, name, allow_hosts,
+        2 minutes each). Fields are the API's: size (s, m, l, and later xl), model, name, allow_hosts,
         idle_timeout_s, tools."""
         return self._c.request("POST", "/sandboxes", fields, timeout=_tools_wait(fields.get("tools")))
 
     def list(self) -> list[dict[str, Any]]:
-        """Your sandboxes, newest first."""
+        """Your sandboxes, running ones first."""
         return self._c.request("GET", "/sandboxes")["sandboxes"]
 
     def get(self, id: str) -> dict[str, Any]:

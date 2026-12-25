@@ -1,6 +1,6 @@
 {
   "name": "tensorfactory",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "TensorFactory in your terminal: set up open models in your coding tools and run sandboxes",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/deepvariance/tensorfactory-integrations.git", "directory": "packages/npm" },

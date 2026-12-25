@@ -6,6 +6,7 @@
  * Authorization header of a request to the base URL: never printed, never in argv, never in an error message
  * (fetch puts an invalid header value in its error text, so the key is checked before it reaches fetch).
  * Redirects are refused so the header cannot follow one to another host. No retries: a create is not idempotent.
+ * ssh, run and create's command form talk to one program in the sandbox over a WebSocket (lib/attach.js).
  */
 'use strict';
 const fs = require('node:fs');
@@ -13,14 +14,56 @@ const os = require('node:os');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { commandName } = require('./name.js');
+const attach = require('./attach.js');
 
 const DEFAULT_BASE_URL = 'https://api.tensorfactory.ai/v1';
 const VERSION = require('../package.json').version;
 const USER_AGENT = `tensorfactory-cli/${VERSION}`;
 // An id goes into the URL path: plain characters only, so `..` or `/` cannot reach another route.
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// What a command takes as an id. Any other word is a sandbox's name (find): the API refuses names that start with sbx_.
+const SANDBOX_ID = /^sbx_[A-Za-z0-9_-]{1,124}$/;
 const KEY_RE = /^[\x21-\x7e]+$/;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+// What run and create open in a terminal (--open). omp and pi are tools the create call installs first.
+const HARNESSES = { opencode: ['opencode'], omp: ['omp'], pi: ['pi'], shell: ['bash', '-l'], none: null };
+const NAMES = { opencode: 'OpenCode', omp: 'omp', pi: 'pi', shell: 'a shell' };
+// run <one of these> in a terminal opens it, as --open does.
+const AGENTS = ['opencode', 'omp', 'pi'];
+// A first word that names one of these takes the local file as its second word.
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'bash', 'sh']);
+const RUNNERS = { '.py': 'python3', '.js': 'node', '.mjs': 'node', '.cjs': 'node', '.sh': 'bash' };
+const MAX_UPLOAD = 50 * 1024 * 1024;
+// The terminals a sandbox knows. Another one (Ghostty, Kitty, Alacritty) goes as xterm-256color, which they all follow:
+// tmux, less and others refuse a name they do not know.
+const TERMS = /^((xterm|screen|tmux)(-256color)?|xterm-color|linux|vt100|vt220|dumb)$/;
+// The options that make a sandbox, for run and create.
+const MAKE = {
+  size: { type: 'string' },
+  model: { type: 'string' },
+  name: { type: 'string' },
+  allow: { type: 'string', multiple: true },
+  idle: { type: 'string' },
+  tools: { type: 'string' },
+  open: { type: 'string' },
+};
+// The longest idle time the API takes: a program in the background does not keep its sandbox awake.
+const BACKGROUND_IDLE_S = 3600;
+// Starts "$@" in tmux's session bg, each program in a window of its own that stays when the program ends, so attach shows
+// its last output. One that ends within a second is reported: `ended <exit code>`, then what it printed. env, because
+// tmux gives a single word to a shell. 127: a sandbox made before the image had tmux. 126: tmux did not start it.
+const BACKGROUND = `command -v tmux >/dev/null || exit 127
+set -- env "$@"
+if tmux has-session -t =bg 2>/dev/null; then tmux new-window -t =bg: -c /workspace "$@"
+else tmux start-server \\; set -g remain-on-exit on \\; set -g status off \\; set -g mouse on \\; set -g window-size latest \\; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
+fi || exit 126
+sleep 1
+[ "$(tmux display -p -t =bg: '#{pane_dead}')" = 1 ] || exit 0
+tmux display -p -t =bg: 'ended #{pane_dead_status}'
+tmux capture-pane -p -S - -t =bg: | sed '/^$/d;/^Pane is dead/d' | tail -n 20`;
+const NO_TMUX = 'This sandbox was made before programs could run in the background. Make a new one.';
+// -u: the image sets no UTF-8 locale, and tmux would draw underscores for a program's lines and symbols.
+const ATTACH = ['sh', '-c', `command -v tmux >/dev/null || { echo '${NO_TMUX}'; exit 1; }; tmux has-session -t =bg || { echo 'Nothing was started in the background here.'; exit 1; }; exec tmux -u attach -t =bg`];
 
 /** A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json). */
 class Exit extends Error {
@@ -52,22 +95,38 @@ function help() {
 A microVM with OpenCode inside. By default it reaches only TensorFactory's API and the hosts you allow.
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
-Commands:
-  create [--size s|m|l|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]
-                                   Start a sandbox. By default size m, stopped after 300 s idle.
-                                   Size xl comes later.
-                                   --tools installs security tools at create (trivy, gitleaks, ...)
-  list                             Your sandboxes, newest first
-  get <id>                         One sandbox
-  exec <id> [--cwd <path>] [--timeout <s>] -- <command>...
-                                   Run a command and exit with its exit code. Each word reaches the
-                                   sandbox as one argument. For pipes or redirects: -- sh -c '<script>'
-  run <id> <prompt>                Ask OpenCode in the sandbox (opencode run, up to 600 s)
-  stop <id>                        Stop it. A stopped sandbox is not charged
-  resume <id>                      Start a stopped sandbox again
-  rm <id>                          Delete it
+  ${n} sandbox run                 A new sandbox, with OpenCode open in your terminal
+  ${n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
+  ${n} sandbox run --bg opencode   Start a program in the background and leave it running
+  ${n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
+  ${n} sandbox ssh sleepy-otter    A terminal in a sandbox you have
 
-Every command takes --json to print the API's answer unchanged.
+Commands:
+  run [options] [<file or program> [args]...]
+                         A local file is uploaded to /workspace first. Output, exit code and piped input are yours
+      --open omp|pi|shell    Open this in place of OpenCode
+      --bg                   Start the program in the background. attach shows it
+      --in <name>            Use a sandbox you have, and leave it running
+      --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
+      --name <name>          Your own name. Without it a new sandbox gets a random one
+      --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
+      --allow <host>         A host it may reach. Repeat it for more
+      --idle <seconds>       It stops after this long with nothing going on (default 300, with --bg 3600)
+      --tools <a,b>          Security tools to install (trivy, gitleaks, ...)
+      --model <id>           The model OpenCode starts on
+  attach <name>          Go into the program run --bg started. Ctrl-B, then D, leaves it running
+  ssh <name> [-- <program> [args]...]
+                         A new terminal, bash unless you name a program
+  exec <name> [--cwd <path>] [--timeout <s>] -- <command>...
+                         Run one command, for scripts. For pipes or redirects: -- sh -c '<script>'
+  create [options]       Make a sandbox and open it, as run does. In a script, or with --open none or --json,
+                         it only prints it
+  list, get <name>       Your sandboxes, or one of them
+  stop, resume <name>    A stopped sandbox is not charged. Its files stay, and a program in the background goes on
+                         after a resume. attach, ssh and run --in resume it first
+  rm <name>              Delete it
+
+<name> is a sandbox's name or its id. Every command but run, attach and ssh takes --json to print the API's answer unchanged.
 
 Sign in with: ${n} login (or set TENSORFACTORY_API_KEY)
 API address: TENSORFACTORY_BASE_URL (default ${DEFAULT_BASE_URL})
@@ -162,6 +221,11 @@ async function call(ctx, method, route, body, timeoutMs = 60_000, onTimeout = ''
   const ok = r.status >= 200 && r.status < 300;
   if (ok && r.json) return r;
   if (ok) throw new Exit(1, `TensorFactory sent an unexpected reply (not JSON) with HTTP ${r.status}.`);
+  return fail(ctx, route, r);
+}
+
+/** Throws the Exit for an answer that is not a success: the API's message when it sent one. */
+async function fail(ctx, route, r) {
   // A proxy that rejects a request may echo its Authorization header: an error body never shows the key.
   const hide = (s) => s.split(ctx.key).join('[your key]');
   const answer = r.json ? hide(r.text) : undefined;
@@ -171,7 +235,7 @@ async function call(ctx, method, route, body, timeoutMs = 60_000, onTimeout = ''
   const e = r.json && r.json.error;
   if (e && typeof e.message === 'string') {
     const wait = Number.isInteger(e.retry_after_s) ? ` Try again in ${e.retry_after_s} s.` : '';
-    throw new Exit(1, `${clean(hide(e.message))}${wait}`, answer);
+    throw Object.assign(new Exit(1, `${clean(hide(e.message))}${wait}`, answer), { gone: r.status === 404 });
   }
   throw new Exit(1, `TensorFactory answered HTTP ${r.status}.`, answer);
 }
@@ -208,7 +272,7 @@ function describe(s) {
     ['price', price(s.price_per_hour_usd)],
     ['ready in', seconds(s.ready_ms)],
   ];
-  if (s.name) pairs.splice(1, 0, ['name', clean(s.name)]);
+  if (s.name) pairs.unshift(['name', clean(s.name)]);
   if (Array.isArray(s.allow_hosts) && s.allow_hosts.length) pairs.push(['allows', s.allow_hosts.map(clean).join(', ')]);
   if (Number.isFinite(s.idle_timeout_s)) pairs.push(['idle stop', `${s.idle_timeout_s} s`]);
   pairs.push(['created', clean(s.created_at)]);
@@ -218,8 +282,8 @@ function describe(s) {
 
 function table(list) {
   if (!list.length) return 'No sandboxes.\n';
-  const head = ['ID', 'STATUS', 'SIZE', 'MODEL', 'NAME', 'CREATED'];
-  const body = list.map((s) => [s.id, s.status, s.size, s.model, s.name, s.created_at].map(clean));
+  const head = ['NAME', 'STATUS', 'SIZE', 'MODEL', 'CREATED', 'ID'];
+  const body = list.map((s) => [s.name, s.status, s.size, s.model, s.created_at, s.id].map(clean));
   const w = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i].length)));
   return [head, ...body].map((r) => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(w[i]))).join('  ')).join('\n') + '\n';
 }
@@ -230,11 +294,33 @@ function wholeNumber(flag, value) {
   return Number(value);
 }
 
-function oneId(positionals, command) {
-  if (positionals.length !== 1) throw usageError(`${command} needs exactly one sandbox id.`);
-  const id = positionals[0];
-  if (!ID_RE.test(id)) throw usageError(`'${clean(id)}' is not a sandbox id.`);
-  return id;
+function oneName(positionals, command) {
+  if (positionals.length !== 1 || !positionals[0]) throw usageError(`${command} needs exactly one sandbox name.`);
+  return positionals[0];
+}
+
+/** How messages name a sandbox: its name when it has one, else its id, ready to paste into a shell. */
+function label(s) {
+  return shellQuote(clean(s.name || s.id));
+}
+
+/** A sandbox from the API, its id fit for a URL path. */
+function checked(s) {
+  if (!s || !ID_RE.test(String(s.id))) throw new Exit(1, 'TensorFactory sent a sandbox id this command cannot use.');
+  return s;
+}
+
+/** The sandbox a command names: {id} for an id, else the one of the account's list with that name. */
+async function find(ctx, word) {
+  if (SANDBOX_ID.test(word)) return { id: word };
+  const { sandboxes } = (await call(ctx, 'GET', '/sandboxes')).json;
+  const named = (Array.isArray(sandboxes) ? sandboxes : []).filter((s) => s && s.name === word);
+  // one that failed to start keeps its name in the list, and only counts when no other has it
+  const live = named.filter((s) => s.status !== 'failed');
+  const hits = live.length ? live : named;
+  if (hits.length > 1) throw new Exit(1, `${hits.length} sandboxes are named ${clean(word)}. Use an id: ${hits.map((s) => clean(s.id)).join(' or ')}`);
+  if (!hits.length) throw new Exit(1, `You have no sandbox named ${clean(word)}. See them: ${me()} sandbox list`);
+  return checked(hits[0]);
 }
 
 function parse(args, options) {
@@ -264,35 +350,377 @@ async function exec(ctx, id, command, cwd, timeoutS) {
     if (typeof out.stderr === 'string') process.stderr.write(out.stderr);
     if (out.truncated) process.stderr.write('tensorfactory: the output was cut at 1 MiB per stream.\n');
   }
-  const code = out.exit_code;
+  return exitCode(out.exit_code);
+}
+
+function exitCode(code) {
   return Number.isInteger(code) && code >= 0 && code <= 255 ? code : 1;
 }
 
-const COMMANDS = {
-  async create(ctx, args) {
-    const { values, positionals } = parse(args, {
-      size: { type: 'string' },
-      model: { type: 'string' },
-      name: { type: 'string' },
-      allow: { type: 'string', multiple: true },
-      idle: { type: 'string' },
-      tools: { type: 'string' },
+/** Whether a program ended by itself: past 128 a signal killed it, and -1 stands for no exit code at all. */
+const byItself = (code) => code >= 0 && code <= 128;
+
+/** Both ends are a terminal: what ssh and run's OpenCode need, and what makes create open a harness. */
+function terminal() {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
+}
+
+/**
+ * What run runs: {command, args}, plus {file, remote} when a local file is uploaded first.
+ * null for anything that is neither a local file nor a program name (a prompt).
+ */
+function plan(words) {
+  const [first, ...rest] = words;
+  const at = INTERPRETERS.has(first) && rest.length ? 1 : 0;
+  const local = words[at];
+  let st = null;
+  try {
+    st = fs.statSync(local);
+  } catch {
+    st = null;
+  }
+  if (st && st.isFile()) {
+    if (st.size > MAX_UPLOAD) throw new Exit(1, `${clean(local)} is larger than 50 MB, the most run uploads.`);
+    try {
+      fs.accessSync(local, fs.constants.R_OK);
+    } catch {
+      throw new Exit(1, `Couldn't read ${clean(local)}.`);
+    }
+    const remote = `/workspace/${path.basename(local)}`;
+    const after = words.slice(at + 1);
+    if (at === 1) return { file: local, remote, command: first, args: [remote, ...after] };
+    const runner = RUNNERS[path.extname(local).toLowerCase()];
+    if (runner) return { file: local, remote, command: runner, args: [remote, ...after] };
+    return { file: local, remote, command: 'sh', args: ['-c', 'chmod +x "$0" && exec "$0" "$@"', remote, ...after] };
+  }
+  if (!first || /\s/.test(first)) return null;
+  return { file: null, command: first, args: rest };
+}
+
+/** Opens GET /sandboxes/{id}/attach, null when a signal came first (guarded). An answer other than 101 is shown as any other API error. */
+async function connectAttach(ctx, id) {
+  if (ctx.halted) return null;
+  const route = `/sandboxes/${id}/attach`;
+  ctx.ws = null;
+  ctx.opening = new AbortController();
+  let r;
+  try {
+    r = await attach.open(ctx.base + route, { authorization: `Bearer ${ctx.key}`, 'user-agent': USER_AGENT }, 60_000, ctx.opening.signal);
+  } catch (err) {
+    if (ctx.halted) return null;
+    throw new Exit(1, `Couldn't reach ${ctx.base}: ${err && typeof err.code === 'string' ? clean(err.code) : 'network error'}.`);
+  }
+  if (r.socket) {
+    ctx.ws = r.socket;
+    return r.socket;
+  }
+  let json = null;
+  try {
+    json = JSON.parse(r.text);
+  } catch {
+    json = null;
+  }
+  return fail(ctx, route, { status: r.status, text: r.text, json });
+}
+
+/** The exit code of a finished session, or the Exit for an error from the API or a lost connection. */
+function outcome(s, r) {
+  if (r.error !== undefined) throw new Exit(1, clean(r.error));
+  if (r.lost) throw new Exit(1, `Connection lost. The sandbox may still be running: ${me()} sandbox ssh ${label(s)}`);
+  return Number.isInteger(r.code) ? r.code : -1;
+}
+
+/** The sandbox `word` names, resumed first when it is stopped, with one line saying so. */
+async function running(ctx, word) {
+  const found = await find(ctx, word);
+  const s = found.status ? found : checked((await call(ctx, 'GET', `/sandboxes/${found.id}`)).json);
+  if (s.status !== 'stopped') return s;
+  process.stderr.write(`Sandbox ${label(s)} is stopped. Resuming it.\n`);
+  ctx.started = checked((await orSay(charged(s, 'may still run'), () => call(ctx, 'POST', `/sandboxes/${s.id}/resume`, undefined, 120_000))).json);
+  return ctx.started;
+}
+
+/** For a sandbox this command started: that it `runs` and is charged, when it stops by itself and how to stop it. */
+function charged(s, runs) {
+  return `Sandbox ${label(s)} ${runs} and is charged until it is idle for ${clean(s.idle_timeout_s)} s. Stop it now: ${me()} sandbox stop ${label(s)}\n`;
+}
+
+/** The sandbox as the API sees it now, null without an answer. */
+async function look(ctx, s) {
+  try {
+    return (await call(ctx, 'GET', `/sandboxes/${s.id}`, undefined, 10_000)).json;
+  } catch (err) {
+    if (!(err instanceof Exit)) throw err;
+    return null;
+  }
+}
+
+/** After a failure: `charged` for the sandbox this command started (ctx.started), '' when the API says it does not run. */
+async function leftRunning(ctx) {
+  const now = await look(ctx, ctx.started);
+  return now && now.status !== 'running' ? '' : charged(ctx.started, now ? 'runs' : 'may still run');
+}
+
+/** Runs `work` with SIGINT, SIGTERM and SIGHUP caught: `on` gets the exit code each stands for, 128 plus its number. */
+async function catching(on, work) {
+  const onSignal = (signal, number) => on(128 + number);
+  for (const s of attach.SIGNALS) process.on(s, onSignal);
+  try {
+    return await work();
+  } finally {
+    for (const s of attach.SIGNALS) process.off(s, onSignal);
+  }
+}
+
+/** Runs `work`. A signal meanwhile prints `text` and ends this command. */
+function orSay(text, work) {
+  return catching((code) => {
+    process.stderr.write(text);
+    process.exit(code);
+  }, work);
+}
+
+/**
+ * Runs `work` with the signals and a closed output caught. The first of them prints `note`, sets ctx.halted to our exit
+ * code and ends the connection, open or opening, and with it the program. More of them change nothing, so `work` can
+ * still stop its sandbox.
+ */
+function guarded(ctx, note, work) {
+  const halt = (code) => {
+    if (ctx.halted) return;
+    ctx.halted = code;
+    process.stderr.write(note);
+    if (ctx.ws) ctx.ws.close(1000);
+    else if (ctx.opening) ctx.opening.abort();
+  };
+  // for good: what is still written to a closed output would end this process
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => halt(1));
+  return catching(halt, work);
+}
+
+/** Uploads a local file to `remote` through attach: sh -c 'cat > "$0"', 8 KiB stdin frames, then close_stdin. */
+async function upload(ctx, s, file, remote) {
+  const ws = await connectAttach(ctx, s.id);
+  if (!ws) return;
+  const r = await attach.session(ws, { type: 'start', command: 'sh', args: ['-c', 'cat > "$0"', remote], tty: false }, {
+    ready: () => attach.pump(ws, fs.createReadStream(file, { highWaterMark: attach.CHUNK })),
+    stdout: process.stdout,
+    stderr: process.stderr,
+  });
+  if (ctx.halted) return;
+  const code = outcome(s, r);
+  if (code !== 0) throw new Exit(1, `Couldn't upload ${clean(file)} to ${remote} (exit ${code}).`);
+}
+
+/**
+ * Runs one program without a tty: its stdout and stderr go to ours, our stdin goes to it when it is not a terminal.
+ * Answers its exit code, or ctx.halted when a signal ended it (guarded).
+ */
+async function runProgram(ctx, s, p) {
+  if (p.file) await upload(ctx, s, p.file, p.remote);
+  const ws = await connectAttach(ctx, s.id);
+  if (!ws) return ctx.halted;
+  const piped = !process.stdin.isTTY;
+  try {
+    const r = await attach.session(ws, { type: 'start', command: p.command, args: p.args, tty: false }, {
+      ready: () => (piped ? attach.pump(ws, process.stdin) : ws.send({ type: 'close_stdin' })),
+      stdout: process.stdout,
+      stderr: process.stderr,
     });
+    return ctx.halted && r.lost ? ctx.halted : outcome(s, r);
+  } finally {
+    if (piped) process.stdin.destroy();
+  }
+}
+
+/**
+ * run --bg: starts the program and answers null, with the sandbox's name on stdout alone, for a script, and what to do
+ * next on stderr. A program that ends at once shows its output, and its exit code is the answer.
+ */
+async function background(ctx, s, p) {
+  if (p.file) await upload(ctx, s, p.file, p.remote);
+  if (ctx.halted) return ctx.halted;
+  const what = path.basename(p.file || p.command);
+  // a word that ends in ; would end tmux's own command there
+  const words = [p.command, ...p.args].map((w) => w.replace(/;$/, '\\;'));
+  const command = ['sh', '-c', BACKGROUND, 'sh', ...words].map(shellQuote).join(' ');
+  const out = (await call(ctx, 'POST', `/sandboxes/${s.id}/exec`, { command, timeout_s: 30 }, 90_000)).json;
+  if (ctx.halted) return ctx.halted;
+  if (out.exit_code === 127 || out.exit_code === 126) {
+    const err = new Exit(1, out.exit_code === 127 ? NO_TMUX : `Couldn't start ${clean(what)} in the background: ${clean(out.stderr)}`);
+    throw Object.assign(err, { unstarted: true });
+  }
+  if (out.exit_code !== 0) throw new Exit(1, `The start of ${clean(what)} was cut off. It may run in the background.`);
+  const ended = /^ended (\d*)\n([^]*)$/.exec(out.stdout);
+  if (ended) {
+    const code = Number(ended[1] || -1); // tmux has none for a program that a signal killed
+    process.stderr.write(`${ended[2]}${clean(what)} ${byItself(code) ? `has already ended, with exit code ${code}` : 'was killed'}.\n`);
+    return code;
+  }
+  const n = me();
+  const it = label(s);
+  process.stdout.write(`${clean(s.name || s.id)}\n`);
+  process.stderr.write(`${clean(what)} runs in the background in sandbox ${it}.
+Go into it:       ${n} sandbox attach ${it}   (Ctrl-B, then D, leaves it running)
+Stop the sandbox: ${n} sandbox stop ${it}
+It costs ${price(s.price_per_hour_usd)} until it stops: when you stop it, or after ${clean(s.idle_timeout_s)} s with nobody connected.
+The program pauses then, and goes on when you attach again.
+`);
+  return null;
+}
+
+/**
+ * Opens `words` with a tty in our terminal. When it ends, says how long the sandbox stays up and how to come back,
+ * also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). The terminal is
+ * already back to normal when anything is printed.
+ */
+async function openTerminal(ctx, s, words, again = 'ssh') {
+  const ws = await orSay(ctx.started ? charged(s, 'runs') : '', () => connectAttach(ctx, s.id));
+  const term = TERMS.test(process.env.TERM || '') ? process.env.TERM : 'xterm-256color';
+  const r = await attach.terminal(ws, { type: 'start', command: words[0], args: words.slice(1), tty: true, term });
+  const n = me();
+  const next = `Stop it now: ${n} sandbox stop ${label(s)}. Open it again: ${n} sandbox ${again} ${label(s)}`;
+  const back = `Sandbox ${label(s)} runs until it is idle for ${clean(s.idle_timeout_s)} s. ${next}`;
+  if (r.error !== undefined) {
+    ctx.started = null; // said here
+    // it may be the sandbox that ended, so this does not say that it runs
+    throw new Exit(1, `${clean(r.error)}\nA sandbox stops when it is idle for ${clean(s.idle_timeout_s)} s. ${next}`);
+  }
+  const code = exitCode(outcome(s, r));
+  process.stderr.write(`${back}\n`);
+  return code;
+}
+
+/**
+ * run in a new sandbox: runs the program, then deletes the sandbox, but only when the program is known to have ended by
+ * itself or never started. After a signal, an error or a lost connection, and with --keep, it stops it: that costs
+ * nothing and loses no work. A program that --bg started and that runs on keeps its sandbox running.
+ */
+async function runInNew(ctx, s, p, { bg, keep }) {
+  if (!bg) process.stderr.write(`Created sandbox ${label(s)}.${keep ? '' : ' It is deleted when the program ends. To keep it: --keep'}\n`);
+  let code;
+  let over;
+  try {
+    const raw = await (bg ? background : runProgram)(ctx, s, p);
+    if (raw === null) return 0;
+    code = exitCode(raw);
+    // one that ended well at once in the background may have left a server running
+    over = byItself(raw) && !(bg && raw === 0);
+  } catch (err) {
+    if (!(err instanceof Exit)) throw err;
+    process.stderr.write(`${err.message}\n`);
+    code = err.code;
+    over = err.unstarted === true;
+  }
+  const n = me();
+  const stop = keep || ctx.halted || !over;
+  try {
+    await (stop ? call(ctx, 'POST', `/sandboxes/${s.id}/stop`, undefined, 120_000) : call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 120_000));
+  } catch (err) {
+    if (!(err instanceof Exit)) throw err;
+    if (err.gone) {
+      process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
+      return code;
+    }
+    // somebody may have stopped it already, which also ends the connection
+    if (!stop || (await look(ctx, s))?.status !== 'stopped') {
+      process.stderr.write(`Couldn't ${stop ? 'stop' : 'delete'} sandbox ${label(s)}: ${err.message} ${stop ? 'Stop' : 'Delete'} it: ${n} sandbox ${stop ? 'stop' : 'rm'} ${label(s)}\n`);
+      return code || 1;
+    }
+  }
+  if (!stop) {
+    process.stderr.write(`Deleted sandbox ${label(s)} and its files.\n`);
+    return code;
+  }
+  process.stderr.write(`Stopped sandbox ${label(s)}. It is not charged while stopped, and its files stay. Open it: ${n} sandbox ssh ${label(s)}. Delete it: ${n} sandbox rm ${label(s)}\n`);
+  return code;
+}
+
+/** The create call's body from the options given, so the API owns every default. `open` is what opens or runs in it. */
+function madeOf(values, open) {
+  const body = {};
+  if (values.size !== undefined) body.size = values.size;
+  if (values.model !== undefined) body.model = values.model;
+  if (values.name !== undefined) body.name = values.name;
+  if (values.allow !== undefined) body.allow_hosts = values.allow;
+  if (values.idle !== undefined) body.idle_timeout_s = wholeNumber('--idle', values.idle);
+  if (values.tools !== undefined) body.tools = values.tools.split(',').map((t) => t.trim()).filter(Boolean);
+  if ((open === 'omp' || open === 'pi') && !(body.tools || []).includes(open)) body.tools = [...(body.tools || []), open];
+  return body;
+}
+
+const starting = () => `The sandbox may still be starting. Check it with: ${me()} sandbox list`;
+
+/** POST /sandboxes. It answers once the sandbox has started (up to 60 s) and has installed each tool (up to 120 s each).
+ *  This waits well past that: 120 s plus 600 s a tool. */
+function make(ctx, body) {
+  return call(ctx, 'POST', '/sandboxes', body, 120_000 + 600_000 * (body.tools ? body.tools.length : 0), starting());
+}
+
+/** Opens `open` in the sandbox just made, after its name and price. */
+function opened(ctx, s, open) {
+  ctx.started = s;
+  process.stdout.write(rows([[s.name ? 'name' : 'id', clean(s.name || s.id)], ['price', price(s.price_per_hour_usd)], ['stop it', `${me()} sandbox stop ${label(s)}`]]));
+  process.stderr.write(`Opening ${NAMES[open]}.\n`);
+  return openTerminal(ctx, s, HARNESSES[open]);
+}
+
+/** Where run's own options end: at '--' or at the first word, both the program's. */
+function ownEnd(args, options) {
+  let i = 0;
+  while (i < args.length && args[i] !== '--' && args[i].startsWith('-')) {
+    const o = options[args[i].slice(2)];
+    i += o && o.type === 'string' ? 2 : 1;
+  }
+  return Math.min(i, args.length);
+}
+
+const COMMANDS = {
+  // Everything from the program's name on belongs to it, so its own options (python3 -c ...) are not read here.
+  async run(ctx, args) {
+    const options = { ...MAKE, in: { type: 'string' }, bg: { type: 'boolean' }, keep: { type: 'boolean' } };
+    const cut = ownEnd(args, options);
+    const { values } = parse(args.slice(0, cut), options);
     if (values.help) return help();
-    if (positionals.length) throw usageError(`create takes no arguments, only options (got '${clean(positionals[0])}').`);
-    const body = {};
-    if (values.size !== undefined) body.size = values.size;
-    if (values.model !== undefined) body.model = values.model;
-    if (values.name !== undefined) body.name = values.name;
-    if (values.allow !== undefined) body.allow_hosts = values.allow;
-    if (values.idle !== undefined) body.idle_timeout_s = wholeNumber('--idle', values.idle);
-    if (values.tools !== undefined) body.tools = values.tools.split(',').map((t) => t.trim()).filter(Boolean);
+    if (values.json) throw usageError('run takes no --json.');
+    let words = args.slice(args[cut] === '--' ? cut + 1 : cut);
+    if (SANDBOX_ID.test(words[0])) throw usageError(`To use a sandbox you have: ${me()} sandbox run --in ${words[0]} <file or program>`);
+    let open = values.open ?? 'opencode';
+    if (words.length === 1 && AGENTS.includes(words[0]) && values.open === undefined && !values.bg && terminal()) [[open], words] = [words, []];
+    if (!Object.hasOwn(NAMES, open)) throw usageError(`--open takes opencode, omp, pi or shell (got '${clean(open)}').`);
+    if (words.length && values.open !== undefined) throw usageError('run takes --open or a program, not both.');
+    if (!words.length && values.bg) throw usageError('--bg needs a file or a program to start.');
+    if (!words.length && !terminal()) throw usageError(`Without a terminal, run needs a file or a program: ${me()} sandbox run job.py`);
+    const extra = values.in !== undefined && [...Object.keys(MAKE), 'keep'].find((k) => k !== 'open' && values[k] !== undefined);
+    if (extra) throw usageError(`--in uses a sandbox you have, so it takes no --${extra}.`);
+    const p = words.length ? plan(words) : null;
+    if (words.length && !p) throw new Exit(2, `run takes a file or a program. To give OpenCode a task: ${me()} sandbox run --keep opencode run '<task>'`);
+    const body = madeOf(values, p ? p.command : open);
     Object.assign(ctx, connect());
-    // The API answers once the sandbox has started (up to 60 s) and has installed each tool (up to 600 s each):
-    // wait 120 s plus 600 s a tool.
-    const tools = body.tools ? body.tools.length : 0;
-    const hint = `The sandbox may still be starting. Check it with: ${me()} sandbox list`;
-    const r = await call(ctx, 'POST', '/sandboxes', body, 120_000 + 600_000 * tools, hint);
+    if (values.in !== undefined) {
+      const s = await running(ctx, values.in);
+      if (!p) return openTerminal(ctx, s, HARNESSES[open]);
+      return guarded(ctx, '', async () => {
+        const code = await (values.bg ? background : runProgram)(ctx, s, p);
+        if (code === null) return 0;
+        if (ctx.started) process.stderr.write(charged(ctx.started, 'runs'));
+        return exitCode(code);
+      });
+    }
+    if (values.bg) body.idle_timeout_s ??= BACKGROUND_IDLE_S;
+    if (p) return guarded(ctx, 'Stopping the sandbox. This can take a moment.\n', async () => runInNew(ctx, checked((await make(ctx, body)).json), p, values));
+    return opened(ctx, checked((await orSay(`${starting()}\n`, () => make(ctx, body))).json), open);
+  },
+  async create(ctx, args) {
+    const { values, positionals } = parse(args, MAKE);
+    if (values.help) return help();
+    if (positionals.length) throw usageError(`create takes options only (got '${clean(positionals[0])}'). To run something: ${me()} sandbox run <file or program>`);
+    const open = values.open ?? 'opencode';
+    if (!Object.hasOwn(HARNESSES, open)) throw usageError(`--open takes opencode, omp, pi, shell or none (got '${clean(open)}').`);
+    const body = madeOf(values, open);
+    Object.assign(ctx, connect());
+    const r = await orSay(`${starting()}\n`, () => make(ctx, body));
+    if (!ctx.json && open !== 'none' && terminal()) return opened(ctx, checked(r.json), open);
     print(ctx, r, describe);
     return 0;
   },
@@ -308,35 +736,46 @@ const COMMANDS = {
   async get(ctx, args) {
     const { values, positionals } = parse(args, {});
     if (values.help) return help();
-    const id = oneId(positionals, 'get');
+    const name = oneName(positionals, 'get');
     Object.assign(ctx, connect());
-    print(ctx, await call(ctx, 'GET', `/sandboxes/${id}`), describe);
+    print(ctx, await call(ctx, 'GET', `/sandboxes/${(await find(ctx, name)).id}`), describe);
     return 0;
   },
   async exec(ctx, args) {
     const cut = args.indexOf('--');
     if (cut < 0) {
       if (parse(args, { cwd: { type: 'string' }, timeout: { type: 'string' } }).values.help) return help();
-      throw usageError("exec needs the command after '--', for example: exec <id> -- uname -a");
+      throw usageError("exec needs the command after '--', for example: exec <name> -- uname -a");
     }
     const { values, positionals } = parse(args.slice(0, cut), { cwd: { type: 'string' }, timeout: { type: 'string' } });
     if (values.help) return help();
-    const id = oneId(positionals, 'exec');
+    const name = oneName(positionals, 'exec');
     const words = args.slice(cut + 1);
     if (!words.length) throw usageError("exec needs a command after '--'.");
     const timeout = wholeNumber('--timeout', values.timeout);
     Object.assign(ctx, connect());
-    return exec(ctx, id, words.map(shellQuote).join(' '), values.cwd, timeout);
+    return exec(ctx, (await find(ctx, name)).id, words.map(shellQuote).join(' '), values.cwd, timeout);
   },
-  async run(ctx, args) {
+  async attach(ctx, args) {
     const { values, positionals } = parse(args, {});
     if (values.help) return help();
-    if (positionals.length < 2) throw usageError('run needs a sandbox id and a prompt.');
-    const id = oneId(positionals.slice(0, 1), 'run');
-    const prompt = positionals.slice(1).join(' ');
+    const name = oneName(positionals, 'attach');
+    if (values.json) throw usageError('attach takes no --json.');
+    if (!terminal()) throw usageError('attach needs a terminal.');
     Object.assign(ctx, connect());
-    // Always single-quoted (not shellQuote's bare form) so the prompt is one literal argument to opencode.
-    return exec(ctx, id, `opencode run '${prompt.replace(/'/g, `'\\''`)}'`, '/workspace', 600);
+    return openTerminal(ctx, await running(ctx, name), ATTACH, 'attach');
+  },
+  async ssh(ctx, args) {
+    const cut = args.indexOf('--');
+    const { values, positionals } = parse(cut < 0 ? args : args.slice(0, cut), {});
+    if (values.help) return help();
+    const name = oneName(positionals, 'ssh');
+    if (values.json) throw usageError('ssh takes no --json.');
+    const words = cut < 0 ? ['bash', '-l'] : args.slice(cut + 1);
+    if (!words.length) throw usageError("ssh needs a program after '--'.");
+    if (!terminal()) throw usageError(`ssh needs a terminal. Without one: ${me()} sandbox run --in ${shellQuote(clean(name))} <file or program>`);
+    Object.assign(ctx, connect());
+    return openTerminal(ctx, await running(ctx, name), words);
   },
   stop: (ctx, args) => change(ctx, args, 'stop', 'POST', '/stop'),
   resume: (ctx, args) => change(ctx, args, 'resume', 'POST', '/resume'),
@@ -346,10 +785,10 @@ const COMMANDS = {
 async function change(ctx, args, command, method, suffix) {
   const { values, positionals } = parse(args, {});
   if (values.help) return help();
-  const id = oneId(positionals, command);
+  const name = oneName(positionals, command);
   Object.assign(ctx, connect());
-  const r = await call(ctx, method, `/sandboxes/${id}${suffix}`, undefined, 120_000);
-  print(ctx, r, (s) => `${clean(s.id)}  ${clean(s.status)}\n`);
+  const r = await call(ctx, method, `/sandboxes/${(await find(ctx, name)).id}${suffix}`, undefined, 120_000);
+  print(ctx, r, (s) => `${clean(s.name || s.id)}  ${clean(s.status)}\n`);
   return 0;
 }
 
@@ -366,7 +805,9 @@ function connect() {
 async function main(argv) {
   const [command, ...args] = argv;
   const cut = args.indexOf('--');
-  const ctx = { json: (cut < 0 ? args : args.slice(0, cut)).includes('--json') };
+  // run takes no --json, and one after the program's name is the program's.
+  const own = command === 'run' ? [] : cut < 0 ? args : args.slice(0, cut);
+  const ctx = { json: own.includes('--json') };
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
       process.stdout.write(help());
@@ -383,7 +824,7 @@ async function main(argv) {
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     if (ctx.json) process.stdout.write(withNewline(err.body ?? JSON.stringify({ error: { type: 'cli', message: err.message } })));
-    else process.stderr.write(`${err.message}\n`);
+    else process.stderr.write(`${err.message}\n${ctx.started ? await leftRunning(ctx) : ''}`);
     return err.code;
   }
 }

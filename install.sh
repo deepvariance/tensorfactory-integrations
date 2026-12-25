@@ -633,9 +633,9 @@ revoke_key() {
   esac
 }
 
-# The default model, read from /v1/models, never a fixed list: the most-run chat model that is available, calls tools and
-# holds at least 64,000 tokens (what Hermes needs; coding agents fill small contexts fast), else the first such model,
-# else the same without the context rule.
+# The default model, read from /v1/models, never a fixed list. The list comes with the popular models first, so it is the
+# first chat model there that is available, calls tools and holds at least 64,000 tokens (what Hermes needs; coding
+# agents fill small contexts fast), else the first such model without the context rule.
 # With --model the list is still read, for that model's context and prices; if it can't be, the defaults stand.
 CONTEXT='' PRICE_IN='' PRICE_OUT=''
 read_models() {
@@ -645,8 +645,8 @@ read_models() {
     && jq -e 'type == "object"' "$TMP/models.json" > /dev/null 2>&1
 }
 # list_all: the models a tool's own list gets, in $TMP/all.json (one object a line) and $TMP/all.tsv (id, name, context):
-# the start model first, then every chat model that is available and calls tools, the most-run first. A name loses any
-# character that could end a string in a settings file.
+# the start model first, then every chat model that is available and calls tools, in the list's order (popular first). A
+# name loses any character that could end a string in a settings file.
 list_all() {
   if have jq; then
     jq -c --arg m "$MODEL" '
@@ -658,8 +658,7 @@ list_all() {
       [(.items // .data // [])[] | objects | select((.id | type) == "string" and (.id | test("^[A-Za-z0-9._:/@%+=~-]+$")))] as $rows
       | [$rows[] | select(chat and ready)] as $chat
       | (if any($chat[]; flagged) then [$chat[] | select(tools)] else $chat end) as $ok
-      | (.most_run // []) as $top
-      | ([$rows[] | select(.id == $m)][:1] + ([$ok[] | select(.id != $m)] | sort_by(.id as $i | ($top | index($i)) // 1e9)))[]
+      | ([$rows[] | select(.id == $m)][:1] + [$ok[] | select(.id != $m)])[]
       | {id, name: ((.name // .id) | tostring | gsub("[^A-Za-z0-9 ._:+()/-]"; "")),
          context: ([.context_length, (try .capabilities.context catch null) | numbers | floor | select(. > 0)][0] // 32768)}
     ' "$TMP/models.json" > "$TMP/all.json" 2>/dev/null || : > "$TMP/all.json"
@@ -695,8 +694,7 @@ pick_model() {
       | (if any($all[]; flagged) then [$all[] | select(tools)] else $all end) as $tooled
       | ([$tooled[] | select(.security_restricted != true)] | map(.id)) as $ok
       | ([$tooled[] | select(roomy and .security_restricted != true)] | map(.id)) as $big
-      | def first_of($ids): [(.most_run // [])[] | select(. as $m | $ids | index($m))] + $ids;
-        (first_of($big) + first_of($ok))[0] // empty' "$TMP/models.json")
+      | ($big + $ok)[0] // empty' "$TMP/models.json")
     [ -n "$MODEL" ] || die "the model list has no chat model I can set up. Pass --model <id>."
   fi
   PRICE_IN=$(jq -r --arg m "$MODEL" '[(.items // .data // [])[] | select(.id == $m) | .price_per_million_tokens_usd.input
@@ -1427,7 +1425,8 @@ run_tool() {
 JQ_USD='def usd: if . == null then null elif . < 0.01 then "$\(.)" else "$" + ((. * 100 | round) / 100 | tostring
   | if test("\\.[0-9]$") then . + "0" elif test("\\.") then . else . + ".00" end) end;
   def size: if . >= 1000000 then "\((. / 1048576 * 10 | round) / 10)M" else "\((. / 1024) | round)K" end;'
-# chat_models: one line per chat model, most-run first: id <tab> "$in / $out per 1M tokens, 256K context"
+# chat_models: one line per chat model, $MODEL first, then in the list's order (popular first):
+# id <tab> "$in / $out per 1M tokens, 256K context"
 # shellcheck disable=SC2031  # run_tool's own MODEL is meant to stay in its subshell
 chat_models() {
   jq -r "$JQ_USD"'
@@ -1441,8 +1440,7 @@ chat_models() {
     def tools: (try .capabilities.tools catch null) as $c | if ($c | type) == "boolean" then $c else .tools == true end;
     ([(.items // .data // [])[] | objects | select(chat and (.status | if . == null then "available" else . end) == "available")]) as $all
     | (any($all[]; flagged)) as $flags
-    | ([$first] + (.most_run // [])) as $top
-    | $all | sort_by(.id as $i | ($top | index($i)) // 1e9)[]
+    | ([$all[] | select(.id == $first)] + [$all[] | select(.id != $first)])[]
     | "\(.id)\t\(note)\(if $flags and (tools | not) then ", no tool calls" else "" end)"' --arg first "$MODEL" "$TMP/models.json"
 }
 # pick_model_from_list <title> <word for the first row>: the chat models in a search list, the one pick_model chose
@@ -1654,10 +1652,10 @@ check_service() {
   fi
   SERVICE_ERR=$(sed 's/^curl: ([0-9]*) //' "$TMP/curl-err" | head -1); return 1
 }
-# list_model_rows: id <tab> a line about it, for every model on the list: the ones you can call first, most-run first
+# list_model_rows: id <tab> a line about it, for every model on the list: the ones you can call first, each group in the
+# list's order (popular first)
 list_model_rows() {
-  jq -r "$JQ_MODEL"'(.most_run // []) as $top
-    | models | sort_by([soon, ((.id as $i | $top | index($i)) // 1e9), .id])[]
+  jq -r "$JQ_MODEL"'models | ([.[] | select(soon | not)] + [.[] | select(soon)])[]
     | "\(.id)\t" + (if soon then "coming soon" else ([kindname, price, ctx, stat] | join(", ")) end)' "$TMP/models.json"
 }
 # show_models: the service's state, then every model. On a terminal the list can be searched, and Enter shows a model

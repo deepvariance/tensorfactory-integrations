@@ -25,7 +25,7 @@ EXTRA = [
     {'id': SMALL, 'name': 'Small Chat', 'kind': 'language', 'context_length': 16000, 'capabilities': {'tools': True}},
     {'id': 'chat/soon', 'kind': 'language', 'status': 'coming_soon', 'context_length': 131072, 'capabilities': {'tools': True}},
 ]
-# The start model first, then the most-run, then the rest in list order. deepseek calls no tools.
+# The start model first, then the rest in list order (popular first). deepseek calls no tools.
 MODELS = [MODEL, SECURITY, LONG, SMALL]
 CONTEXTS = {MODEL: 131072, SECURITY: 524288, LONG: 1048576, SMALL: 16000}
 NAMES = {MODEL: MODEL, SECURITY: 'Open Weights Uncensored', LONG: 'Long Chat 1M', SMALL: 'Small Chat'}
@@ -52,12 +52,13 @@ TARGETS = {
 
 def catalog():
     data = json.loads((FIXTURES / 'api/models-final.json').read_bytes())
-    data['items'][1]['context_length'] = 131072
-    # The API no longer sends stats.runs; an old answer still can. Neither prints a number of runs.
-    data['items'][1]['stats'] = {'p95_s': 6.5, 'success_pct': 98.9, 'runs': 1234}
-    data['items'] += EXTRA
+    qwen = next(item for item in data['items'] if item['id'] == MODEL)
+    qwen['context_length'] = 131072
+    qwen['stats'] = {'p95_s': 6.5, 'success_pct': 98.9}
+    # The security model is the most popular chat model here: right after the image model.
+    data['items'][1:1] = EXTRA[:1]
+    data['items'] += EXTRA[1:]
     data['items'][-3]['stats'] = {'p95_s': 2.25, 'success_pct': 100}
-    data['most_run'].insert(1, SECURITY)
     return data
 
 

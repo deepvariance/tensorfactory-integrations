@@ -13,7 +13,7 @@ VS Code: a TensorFactory model is already selected in Chat.
 
 ## Models
 
-Every chat model TensorFactory lists shows up in Chat's model picker. A new chat starts on the most-run
+Every chat model TensorFactory lists shows up in Chat's model picker. A new chat starts on a popular chat
 model that can call tools. The list comes from the API, so new models appear without an update.
 
 ## Capabilities

@@ -102,22 +102,42 @@ Sandboxes are for professional use only. Before your first one, accept
 [section 9 of the Terms](https://tensorfactory.ai/terms#abliterated-models) in the console.
 
 ```sh
-tf sandbox create --size m --allow pypi.org        # prints its id, price an hour and start time
-tf sandbox exec sbx_... -- uname -a                 # exits with the command's exit code
-tf sandbox run sbx_... "Review the code in /workspace"
-tf sandbox stop sbx_...                             # start it again with: tf sandbox resume sbx_...
-tf sandbox rm sbx_...
+tf sandbox run                       # a new sandbox with OpenCode open in it
+tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then deletes it
+tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
+tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
+tf sandbox ssh sleepy-otter          # another terminal in the same sandbox
+tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
+tf sandbox rm sleepy-otter
 ```
+
+A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. Every command takes the name or the id.
 
 | Command | What it does |
 |---|---|
-| `create [--size <size>] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | Starts a sandbox. Sizes are `s`, `m` and `l`, and later `xl`. `--tools trivy,gitleaks` installs security tools as it starts |
-| `list`, `get <id>` | Your sandboxes, newest first, or one of them |
-| `exec <id> [--cwd <path>] [--timeout <s>] -- <command>` | Runs a command and exits with its exit code |
-| `run <id> <prompt>` | Asks OpenCode inside the sandbox |
-| `stop <id>`, `resume <id>`, `rm <id>` | Stops it, starts it again, deletes it |
+| `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell` |
+| `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). The sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the program is killed, and with `--keep`, it is stopped instead, so its files stay. You get the program's output and exit code, and it reads your stdin when that is not a terminal |
+| `run --bg [options] <file or program> [args]...` | Starts the program in the background, prints the sandbox's name and leaves it running |
+| `run --in <name> ...` | The same in a sandbox you have, which stays running |
+| `attach <name>` | Goes into the program `run --bg` started. Ctrl-B, then D, leaves it running |
+| `ssh <name> [-- <program> [args]...]` | Opens a new terminal in the sandbox, `bash -l` unless you name a program |
+| `exec <name> [--cwd <path>] [--timeout <s>] -- <command>` | Runs one command and exits with its exit code |
+| `create [options]` | Makes a sandbox and opens it, as `run` does. In a script, or with `--open none` or `--json`, it only prints it |
+| `list`, `get <name>` | Your sandboxes, running ones first, or one of them |
+| `stop <name>`, `resume <name>`, `rm <name>` | Stops it, starts it again, deletes it |
 
-Every command takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
+The options for a new sandbox are `--name <name>`, `--size s`, `m` or `l`, `--allow <host>` (repeat it for more),
+`--idle <seconds>`, `--tools trivy,gitleaks` for security tools and `--model <id>` for OpenCode's first model. They go
+before the program: what comes after its name is the program's own.
+
+A local file runs with `python3` (`.py`), `node` (`.js`, `.mjs`, `.cjs`) or `bash` (`.sh`), or is made executable and
+run. Name the interpreter yourself to choose another: `tf sandbox run python job.py`. To give OpenCode one task and keep
+what it makes: `tf sandbox run --keep opencode run "<task>"`.
+
+A sandbox stops by itself when nothing goes on in it for `--idle` seconds: 300, or 3600 with `--bg`. A program in the
+background does not keep it awake. It pauses when the sandbox stops and goes on when you attach again.
+
+Every command but `run`, `attach` and `ssh` takes `--json` and prints the API's own answer. Sizes, prices and limits are in the
 [sandbox guide](https://tensorfactory.ai/docs/guides/sandboxes/).
 
 ## Your API key

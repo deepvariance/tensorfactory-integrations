@@ -562,7 +562,7 @@ check "search: editing keys leave nothing behind" not_in -e 'Search:.*deep[^_ ]'
 models_fixture() {
   jq '.items += [{"id": "acme/later-1", "kind": "language", "status": "soon", "context_length": 8192}]
     | (.items[] | select(.id == "deepseek/deepseek-v4.1-flash")) |= . + {"price_per_million_tokens_usd": {"input": 0.125, "output": 0.75},
-      "context_length": 1048576, "stats": {"p95_s": 3.1, "success_pct": 99.6, "window_days": 7}}' \
+      "context_length": 1048576, "stats": {"p95_s": 3.1, "success_pct": 99.6}}' \
     "$API/models-final.json" > "$HOME/api/v1/models"
 }
 cli_home; models_fixture; unset TENSORFACTORY_API_KEY

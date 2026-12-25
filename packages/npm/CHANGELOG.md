@@ -2,6 +2,28 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.5.0 (2026-12-25)
+
+- `tf sandbox run` makes a sandbox and opens OpenCode in your terminal. `--open omp`, `pi` or `shell` opens that instead.
+  It shows the sandbox's name, its price and how to stop it first.
+- `tf sandbox run job.py` uploads a file from this computer (up to 50 MB) and runs it in a new sandbox. The sandbox is
+  deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the program is
+  killed, and with `--keep`, it is stopped instead, so its files stay. A `.py` file runs with python3, `.js` with node,
+  `.sh` with bash. You get the output and the exit code, and it reads your stdin when that is not a terminal. A program
+  works too: `tf sandbox run python3 --version`.
+- `tf sandbox run --bg <file or program>` starts it in the background and prints the sandbox's name.
+  `tf sandbox attach <name>` goes into it, and Ctrl-B, then D, leaves it running. A program in the background does not
+  keep the sandbox awake: it pauses when the sandbox stops and goes on when you attach again.
+- `tf sandbox ssh <name>` opens another terminal in a sandbox you have.
+- A sandbox gets a random name like `sleepy-otter`, or yours with `--name`. Every command takes the name or the id.
+- `tf sandbox create` in a terminal opens OpenCode too. In a script, or with `--open none` or `--json`, it prints the
+  sandbox as before.
+- Changed: `run` no longer takes an id and a prompt. For a sandbox you have, use `tf sandbox run --in <name> <program>`.
+  To give OpenCode a task, use `tf sandbox run --keep opencode run "<task>"`.
+- Changed: `tf sandbox list` shows the name first and the id last.
+- Setup, its model pickers and `tf models` follow the model list's own order, popular models first. The default model
+  is the first one there that calls tools, holds 64,000 tokens and is not a security model.
+
 ## 0.4.1 (2026-12-23)
 
 - Set up Claude Code with `tf claude`. Pick any TensorFactory chat model that calls tools with `/model`. `tf claude --uninstall` puts your Claude settings back.

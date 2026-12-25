@@ -63,10 +63,10 @@ test('health: a transport failure is down, not a crash', async () => {
 });
 
 test('listModels sends the key as a Bearer token to /models', async () => {
-  const fetchImpl = stubFetch({ body: JSON.stringify({ items: [], data: [], most_run: [] }) });
+  const fetchImpl = stubFetch({ body: JSON.stringify({ items: [], data: [] }) });
   const body = await listModels({ baseUrl: `${BASE}/`, apiKey: KEY, fetchImpl });
 
-  assert.deepEqual(body.most_run, []);
+  assert.deepEqual(body.items, []);
   assert.equal(fetchImpl.calls[0].url, `${BASE}/models`);
   assert.equal(fetchImpl.calls[0].init.headers.Authorization, `Bearer ${KEY}`);
 });
