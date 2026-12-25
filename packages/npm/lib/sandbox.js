@@ -235,7 +235,7 @@ async function fail(ctx, route, r) {
   const e = r.json && r.json.error;
   if (e && typeof e.message === 'string') {
     const wait = Number.isInteger(e.retry_after_s) ? ` Try again in ${e.retry_after_s} s.` : '';
-    throw new Exit(1, `${clean(hide(e.message))}${wait}`, answer);
+    throw Object.assign(new Exit(1, `${clean(hide(e.message))}${wait}`, answer), { gone: r.status === 404 });
   }
   throw new Exit(1, `TensorFactory answered HTTP ${r.status}.`, answer);
 }
@@ -357,6 +357,9 @@ function exitCode(code) {
   return Number.isInteger(code) && code >= 0 && code <= 255 ? code : 1;
 }
 
+/** Whether a program ended by itself: past 128 a signal killed it, and -1 stands for no exit code at all. */
+const byItself = (code) => code >= 0 && code <= 128;
+
 /** Both ends are a terminal: what ssh and run's OpenCode need, and what makes create open a harness. */
 function terminal() {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -424,7 +427,7 @@ async function connectAttach(ctx, id) {
 function outcome(s, r) {
   if (r.error !== undefined) throw new Exit(1, clean(r.error));
   if (r.lost) throw new Exit(1, `Connection lost. The sandbox may still be running: ${me()} sandbox ssh ${label(s)}`);
-  return exitCode(r.code);
+  return Number.isInteger(r.code) ? r.code : -1;
 }
 
 /** The sandbox `word` names, resumed first when it is stopped, with one line saying so. */
@@ -550,8 +553,8 @@ async function background(ctx, s, p) {
   if (out.exit_code !== 0) throw new Exit(1, `The start of ${clean(what)} was cut off. It may run in the background.`);
   const ended = /^ended (\d*)\n([^]*)$/.exec(out.stdout);
   if (ended) {
-    const code = exitCode(Number(ended[1] || 1));
-    process.stderr.write(`${ended[2]}${clean(what)} has already ended, with exit code ${code}.\n`);
+    const code = Number(ended[1] || -1); // tmux has none for a program that a signal killed
+    process.stderr.write(`${ended[2]}${clean(what)} ${byItself(code) ? `has already ended, with exit code ${code}` : 'was killed'}.\n`);
     return code;
   }
   const n = me();
@@ -583,7 +586,7 @@ async function openTerminal(ctx, s, words, again = 'ssh') {
     // it may be the sandbox that ended, so this does not say that it runs
     throw new Exit(1, `${clean(r.error)}\nA sandbox stops when it is idle for ${clean(s.idle_timeout_s)} s. ${next}`);
   }
-  const code = outcome(s, r);
+  const code = exitCode(outcome(s, r));
   process.stderr.write(`${back}\n`);
   return code;
 }
@@ -598,10 +601,11 @@ async function runInNew(ctx, s, p, { bg, keep }) {
   let code;
   let over;
   try {
-    code = await (bg ? background : runProgram)(ctx, s, p);
-    if (code === null) return 0;
+    const raw = await (bg ? background : runProgram)(ctx, s, p);
+    if (raw === null) return 0;
+    code = exitCode(raw);
     // one that ended well at once in the background may have left a server running
-    over = !(bg && code === 0);
+    over = byItself(raw) && !(bg && raw === 0);
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     process.stderr.write(`${err.message}\n`);
@@ -614,6 +618,10 @@ async function runInNew(ctx, s, p, { bg, keep }) {
     await (stop ? call(ctx, 'POST', `/sandboxes/${s.id}/stop`, undefined, 120_000) : call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 120_000));
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
+    if (err.gone) {
+      process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
+      return code;
+    }
     // somebody may have stopped it already, which also ends the connection
     if (!stop || (await look(ctx, s))?.status !== 'stopped') {
       process.stderr.write(`Couldn't ${stop ? 'stop' : 'delete'} sandbox ${label(s)}: ${err.message} ${stop ? 'Stop' : 'Delete'} it: ${n} sandbox ${stop ? 'stop' : 'rm'} ${label(s)}\n`);
@@ -696,7 +704,7 @@ const COMMANDS = {
         const code = await (values.bg ? background : runProgram)(ctx, s, p);
         if (code === null) return 0;
         if (ctx.started) process.stderr.write(charged(ctx.started, 'runs'));
-        return code;
+        return exitCode(code);
       });
     }
     if (values.bg) body.idle_timeout_s ??= BACKGROUND_IDLE_S;

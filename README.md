@@ -108,8 +108,9 @@ tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
 tf sandbox rm sleepy-otter
 ```
 
-A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. `run job.py` deletes its sandbox only
-when the program ends by itself. After Ctrl-C, a lost connection or an error it stops it, so the files stay.
+A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. With `run job.py`
+the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
+program is killed, and with `--keep`, it is stopped instead, so its files stay.
 
 `tf` is also a common alias for Terraform. If yours is taken, `tensorfactory sandbox` is the same command.
 `tf sandbox --help` lists every option. The sandbox commands need only Node and are tested on Windows in CI. The

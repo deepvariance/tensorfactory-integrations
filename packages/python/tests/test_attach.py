@@ -292,11 +292,34 @@ class AttachTest(unittest.TestCase):
         for answer, status, message, end in (
                 (exits(0, "ended 0\n"), 0, "nginx has already ended, with exit code 0.\n", STOPPED),
                 (exits(0, "ended 4\n"), 4, "nginx has already ended, with exit code 4.\n", DELETED),
+                (exits(0, "ended 137\n"), 137, "nginx was killed.\n", STOPPED),
+                (exits(0, "ended \n"), 1, "nginx was killed.\n", STOPPED),
                 (exits(126), 1, "Couldn't start nginx in the background: no space\n", DELETED),
                 (exits(137), 1, "The start of nginx was cut off. It may run in the background.\n", STOPPED),
                 (unsure, 1, "It may have run.\n", STOPPED)):
             self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = answer
             self.assertEqual(self.cli("run", "--bg", "nginx"), (status, b"", message + end))
+
+    def test_run_deletes_only_for_the_exit_code_of_a_program_that_ended_by_itself_and_says_when_somebody_deleted_it(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        stop, delete = ("POST", f"/v1/sandboxes/{SID}/stop"), ("DELETE", f"/v1/sandboxes/{SID}")
+        self.api.routes[stop] = self.api.routes[delete] = ok(BOX)
+        for raw, status, end in ((0, 0, DELETED), (128, 128, DELETED), (129, 129, STOPPED), (137, 137, STOPPED),
+                                 (143, 143, STOPPED), (-1, 1, STOPPED), (None, 1, STOPPED)):
+            def program(conn, start, raw=raw):
+                conn.send({"type": "ready"})
+                conn.exit(raw)
+            self.api.sockets[ATTACH] = program
+            self.assertEqual(self.cli("run", "job"), (status, b"", CREATED + end), raw)
+
+        def ended(conn, start):
+            conn.send({"type": "ready"})
+            conn.send({"type": "error", "message": "The connection to the sandbox ended."})
+        self.api.sockets[ATTACH] = ended
+        self.api.routes[stop] = ok({"error": {"type": "not_found", "message": "No such sandbox."}}, 404)
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": []})
+        self.assertEqual(self.cli("run", "job"), (
+            1, b"", f"{CREATED}The connection to the sandbox ended.\nSandbox {SID} was deleted meanwhile.\n"))
 
     def test_a_sandbox_somebody_stopped_during_the_run_is_not_deleted_and_an_unreadable_file_makes_none(self):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)

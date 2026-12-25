@@ -63,11 +63,11 @@ ATTACH = ["sh", "-c", f"command -v tmux >/dev/null || {{ echo '{NO_TMUX}'; exit 
 
 class Exit(Exception):
     """A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json).
-    `unstarted`: the program it is about is known not to have started."""
+    `unstarted`: the program it is about is known not to have started. `gone`: the API knows no such sandbox."""
 
-    def __init__(self, code: int, message: str, body: str | None = None, unstarted: bool = False):
+    def __init__(self, code: int, message: str, body: str | None = None, unstarted: bool = False, gone: bool = False):
         super().__init__(message)
-        self.code, self.message, self.body, self.unstarted = code, message, body, unstarted
+        self.code, self.message, self.body, self.unstarted, self.gone = code, message, body, unstarted, gone
 
 
 def me() -> str:
@@ -189,7 +189,7 @@ def fail(ctx: dict[str, Any], route: str, e: TensorFactoryError) -> NoReturn:
     if isinstance(err, dict) and isinstance(err.get("message"), str):
         wait = e.retry_after_s
         later = f" Try again in {wait} s." if isinstance(wait, int) and not isinstance(wait, bool) else ""
-        raise Exit(1, f"{clean(e.message)}{later}", answer) from None
+        raise Exit(1, f"{clean(e.message)}{later}", answer, gone=e.status == 404) from None
     raise Exit(1, f"TensorFactory answered HTTP {e.status}.", answer) from None
 
 
@@ -362,6 +362,11 @@ def exit_code(code: Any) -> int:
     return code if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255 else 1
 
 
+def by_itself(code: int) -> bool:
+    """Whether a program ended by itself: past 128 a signal killed it, and -1 stands for no exit code at all."""
+    return 0 <= code <= 128
+
+
 def is_terminal() -> bool:
     """Both ends are a terminal: what ssh and run's OpenCode need, and what makes create open a harness."""
     return sys.stdin.isatty() and sys.stdout.isatty()
@@ -410,12 +415,13 @@ def connect_attach(ctx: dict[str, Any], sid: str) -> attach.Socket:
 
 
 def outcome(s: dict[str, Any], result: tuple[str, Any] | None) -> int:
-    """The exit code of a finished session, or the Exit for an error from the API or a lost connection."""
+    """The exit code of a finished session as the API sent it (-1: none), or the Exit for an error from the API or a
+    lost connection."""
     if result is None or result[0] == "closed":
         raise Exit(1, f"Connection lost. The sandbox may still be running: {me()} sandbox ssh {label(s)}")
     if result[0] == "error":
         raise Exit(1, clean(result[1]))
-    return exit_code(result[1])
+    return result[1] if isinstance(result[1], int) and not isinstance(result[1], bool) else -1
 
 
 def running(ctx: dict[str, Any], word: str) -> dict[str, Any]:
@@ -579,8 +585,8 @@ def background(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int
         raise Exit(1, f"The start of {what} was cut off. It may run in the background.")
     ended = re.fullmatch(r"ended (\d*)\n(.*)", str(out.get("stdout")), re.DOTALL)
     if ended:
-        code = exit_code(int(ended[1] or 1))
-        say(f"{ended[2]}{what} has already ended, with exit code {code}.\n")
+        code = int(ended[1] or -1)  # tmux has none for a program that a signal killed
+        say(f"{ended[2]}{what} {f'has already ended, with exit code {code}' if by_itself(code) else 'was killed'}.\n")
         return code
     n, it = me(), label(s)
     sys.stdout.write(f"{clean(s.get('name') or s['id'])}\n")
@@ -610,7 +616,7 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
         ctx["started"] = None  # said here
         # it may be the sandbox that ended, so this does not say that it runs
         raise Exit(1, f"{clean(result[1])}\nA sandbox stops when it is {idle}{following}")
-    code = outcome(s, result)
+    code = exit_code(outcome(s, result))
     sys.stderr.write(back + "\n")
     return code
 
@@ -623,11 +629,12 @@ def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bo
         say(f"Created sandbox {label(s)}.{'' if keep else ' It is deleted when the program ends. To keep it: --keep'}\n")
     over = False
     try:
-        code = (background if bg else run_program)(ctx, s, p)
-        if code is None:
+        raw = (background if bg else run_program)(ctx, s, p)
+        if raw is None:
             return 0
+        code = exit_code(raw)
         # one that ended well at once in the background may have left a server running
-        over = not (bg and code == 0)
+        over = by_itself(raw) and not (bg and raw == 0)
     except KeyboardInterrupt:  # as the program ended
         code = ctx["halted"]
     except Exit as e:
@@ -641,6 +648,9 @@ def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bo
         else:
             call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
     except Exit as e:
+        if e.gone:
+            say(f"Sandbox {label(s)} was deleted meanwhile.\n")
+            return code
         # somebody may have stopped it already, which also ends the connection
         if not stop or (look(ctx, s) or {}).get("status") != "stopped":
             say(f"Couldn't {'stop' if stop else 'delete'} sandbox {label(s)}: {e.message} "
@@ -739,7 +749,7 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
                 return 0
             if ctx["started"]:
                 say(charged(ctx["started"], "runs"))
-            return code
+            return exit_code(code)
 
         return guarded(ctx, "", work)
     if values.get("bg"):

@@ -116,7 +116,7 @@ A sandbox gets a random name like `sleepy-otter` unless you give one with `--nam
 | Command | What it does |
 |---|---|
 | `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell` |
-| `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). The sandbox is deleted when the program ends by itself. After Ctrl-C, a lost connection or an error, and with `--keep`, it is stopped instead, so its files stay. You get the program's output and exit code, and it reads your stdin when that is not a terminal |
+| `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). The sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the program is killed, and with `--keep`, it is stopped instead, so its files stay. You get the program's output and exit code, and it reads your stdin when that is not a terminal |
 | `run --bg [options] <file or program> [args]...` | Starts the program in the background, prints the sandbox's name and leaves it running |
 | `run --in <name> ...` | The same in a sandbox you have, which stays running |
 | `attach <name>` | Goes into the program `run --bg` started. Ctrl-B, then D, leaves it running |

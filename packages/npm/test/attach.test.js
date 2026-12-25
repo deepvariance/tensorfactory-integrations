@@ -430,6 +430,8 @@ test('run --bg in a new sandbox deletes it only when the program failed or never
   for (const [answer, status, message, end] of [
     [exits(0, 'ended 0\n'), 0, 'nginx has already ended, with exit code 0.\n', STOPPED],
     [exits(0, 'ended 4\n'), 4, 'nginx has already ended, with exit code 4.\n', DELETED],
+    [exits(0, 'ended 137\n'), 137, 'nginx was killed.\n', STOPPED],
+    [exits(0, 'ended \n'), 1, 'nginx was killed.\n', STOPPED],
     [exits(126), 1, "Couldn't start nginx in the background: no space\n", DELETED],
     [exits(137), 1, 'The start of nginx was cut off. It may run in the background.\n', STOPPED],
     [[503, { error: { type: 'sandbox_unavailable', message: 'It may have run.' } }], 1, 'It may have run.\n', STOPPED],
@@ -438,6 +440,32 @@ test('run --bg in a new sandbox deletes it only when the program failed or never
     const r = await cli(['sandbox', 'run', '--bg', 'nginx']);
     assert.deepEqual([r.status, r.stdout, r.stderr], [status, '', message + end]);
   }
+});
+
+test('run deletes its sandbox only for the exit code of a program that ended by itself, and says when somebody deleted it', async () => {
+  let sent;
+  let gone = false;
+  reply = (q) => {
+    if (q.method === 'UPGRADE') return [101];
+    if (gone && q.url !== '/v1/sandboxes') return [404, { error: { type: 'not_found', message: 'No such sandbox.' } }];
+    return q.method === 'POST' && q.url === '/v1/sandboxes' ? [201, BOX] : [200, q.url === '/v1/sandboxes' ? { sandboxes: [] } : BOX];
+  };
+  program = (conn) => {
+    conn.send({ type: 'ready' });
+    conn.exit(sent);
+  };
+  for (const [raw, status, end] of [[0, 0, DELETED], [128, 128, DELETED], [129, 129, STOPPED], [137, 137, STOPPED], [143, 143, STOPPED], [-1, 1, STOPPED], [null, 1, STOPPED]]) {
+    sent = raw;
+    const r = await cli(['sandbox', 'run', 'job']);
+    assert.deepEqual([r.status, r.stderr], [status, CREATED + end], String(raw));
+  }
+  gone = true;
+  program = (conn) => {
+    conn.send({ type: 'ready' });
+    conn.send({ type: 'error', message: 'The connection to the sandbox ended.' });
+  };
+  const r = await cli(['sandbox', 'run', 'job']);
+  assert.deepEqual([r.status, r.stderr], [1, `${CREATED}The connection to the sandbox ended.\nSandbox ${ID} was deleted meanwhile.\n`]);
 });
 
 test('a sandbox somebody stopped during the run is not deleted, and an unreadable file makes none', async () => {

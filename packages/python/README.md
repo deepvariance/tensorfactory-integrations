@@ -154,8 +154,9 @@ tf sandbox attach sleepy-otter   # goes into it. Ctrl-B, then D, leaves it runni
 tf sandbox ssh sleepy-otter      # another terminal in the same sandbox
 ```
 
-A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. `run job.py` deletes its sandbox only
-when the program ends by itself. After Ctrl-C, a lost connection or an error it stops it, so the files stay.
+A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. With `run job.py`
+the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
+program is killed, and with `--keep`, it is stopped instead, so its files stay.
 `tf sandbox --help` lists the rest.
 
 In every model list you can type part of a name to narrow it down.
