@@ -97,7 +97,8 @@ def help_text() -> str:
 A microVM with OpenCode inside. By default it reaches only TensorFactory's API and the hosts you allow.
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
-  {n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox
+  {n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox.
+                                 Choose your own defaults at https://tensorfactory.ai/settings/sandboxes
   {n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
   {n} sandbox run --bg opencode   Start a program in the background and leave it running
   {n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
@@ -112,6 +113,7 @@ Commands:
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have. One that runs already is left running
       --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
+      --rm                   When you leave it, delete the new sandbox and its files in place of stopping it
       --name <name>          Your own name. Without it a new sandbox gets a random one
       --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
       --allow <host>         A host it may reach. Repeat it for more
@@ -665,11 +667,13 @@ The program pauses then, and goes on when you attach again.
     return None
 
 
-def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], again: str = "ssh", reopen: str = "") -> int:
+def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], again: str = "ssh",
+                  leave: Callable[[int], bool] | None = None) -> int:
     """Opens `words` with a tty in our terminal. When it ends, says how long the sandbox stays up and how to come
-    back, also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). With
-    `reopen`, the command that opens it again, it stops the sandbox instead. The terminal is already back to normal when
-    anything is printed. Ctrl-Z does not go to a coding agent: it would pause itself, and no shell is there to wake it."""
+    back, also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). `leave`
+    stops or deletes the sandbox instead: it gets the program's raw exit code and answers whether that worked. The
+    terminal is already back to normal when anything is printed. Ctrl-Z does not go to a coding agent: it would pause
+    itself, and no shell is there to wake it."""
     ws = or_say(charged(s, "runs") if ctx["started"] else "", lambda: connect_attach(ctx, s["id"]))
     env_term = os.environ.get("TERM", "")
     term = env_term if TERMS.fullmatch(env_term) else "xterm-256color"
@@ -683,13 +687,28 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
         ctx["started"] = None  # said here
         # it may be the sandbox that ended, so this does not say that it runs
         raise Exit(1, f"{clean(result[1])}\nA sandbox stops when it is {idle}{following}")
-    code = exit_code(outcome(s, result))
-    if not reopen:
+    raw = outcome(s, result)
+    code = exit_code(raw)
+    if not leave:
         sys.stderr.write(back + "\n")
     # the second of two quick Ctrl-C comes here, after the first ended the program
-    elif not catching(lambda code: None, lambda: stop_soon(ctx, s, reopen)):
+    elif not catching(lambda code: None, lambda: leave(raw)):
         return code or 1
     return code
+
+
+def remove(ctx: dict[str, Any], s: dict[str, Any]) -> bool:
+    """Deletes a sandbox and says how that went. Answers False when it may still be there."""
+    try:
+        call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
+    except Exit as e:
+        if e.gone:
+            say(f"Sandbox {label(s)} was deleted meanwhile.\n")
+            return True
+        say(f"Couldn't delete sandbox {label(s)}: {e.message} Delete it: {me()} sandbox rm {label(s)}\n")
+        return False
+    say(f"Deleted sandbox {label(s)} and its files.\n")
+    return True
 
 
 def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bool, keep: bool) -> int:
@@ -711,23 +730,23 @@ def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bo
     except Exit as e:
         say(f"{e.message}\n")
         code, over = e.code, e.unstarted
-    n = me()
-    if keep or ctx["halted"] or not over:
-        return code if stop_soon(ctx, s, f"{n} sandbox ssh {label(s)}") else code or 1
+    stop = keep or ctx["halted"] or not over
+    done = stop_soon(ctx, s, f"{me()} sandbox ssh {label(s)}") if stop else remove(ctx, s)
+    return code if done else code or 1
+
+
+def defaults(ctx: dict[str, Any]) -> tuple[str, bool]:
+    """The account's settings that this command follows: what a new sandbox opens, and whether leaving it deletes it.
+    Without an answer they are ours: a stop loses nothing, and the create after this says what is wrong."""
     try:
-        call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
-    except Exit as e:
-        if e.gone:
-            say(f"Sandbox {label(s)} was deleted meanwhile.\n")
-            return code
-        say(f"Couldn't delete sandbox {label(s)}: {e.message} Delete it: {n} sandbox rm {label(s)}\n")
-        return code or 1
-    say(f"Deleted sandbox {label(s)} and its files.\n")
-    return code
+        mine = call(ctx, "GET", "/sandbox-settings", None, 5)[1]
+    except Exit:
+        return "opencode", False
+    return mine["open"] if mine.get("open") in NAMES else "opencode", mine.get("on_exit") == "delete"
 
 
-def made_of(values: dict[str, Any], harness: str | None) -> dict[str, Any]:
-    """The create call's body from the options given, so the API owns every default. `harness` opens or runs in it."""
+def made_of(values: dict[str, Any]) -> dict[str, Any]:
+    """The create call's body from the options given, so the API owns every other default."""
     body: dict[str, Any] = {k: values[k] for k in ("size", "model", "name") if k in values}
     if "allow" in values:
         body["allow_hosts"] = values["allow"]
@@ -735,6 +754,11 @@ def made_of(values: dict[str, Any], harness: str | None) -> dict[str, Any]:
         body["idle_timeout_s"] = whole_number("--idle", values["idle"])
     if "tools" in values:
         body["tools"] = [t.strip() for t in values["tools"].split(",") if t.strip()]
+    return body
+
+
+def with_tool(body: dict[str, Any], harness: str | None) -> dict[str, Any]:
+    """`body` with the tool that `harness`, what opens or runs in the sandbox, needs."""
     if harness in ("omp", "pi") and harness not in body.get("tools", []):
         body["tools"] = [*body.get("tools", []), harness]
     return body
@@ -748,20 +772,23 @@ def make(ctx: dict[str, Any], body: dict[str, Any]) -> tuple[str, Any]:
     return call(ctx, "POST", "/sandboxes", body, _tools_wait(body.get("tools")), starting())
 
 
-def opened(ctx: dict[str, Any], s: dict[str, Any], harness: str) -> int:
+def opened(ctx: dict[str, Any], s: dict[str, Any], harness: str, rm: bool) -> int:
     """Opens `harness` in the sandbox just made, after its name and price."""
     ctx["started"] = s
     sys.stdout.write(rows([("name" if s.get("name") else "id", clean(s.get("name") or s["id"])),
                            ("price", price(s.get("price_per_hour_usd")))]))
     sys.stdout.flush()
-    return open_stopped(ctx, s, harness)
+    return open_stopped(ctx, s, harness, rm)
 
 
-def open_stopped(ctx: dict[str, Any], s: dict[str, Any], harness: str) -> int:
-    """Opens `harness` in a sandbox that this command started, and stops the sandbox when the user leaves it."""
-    sys.stderr.write(f"Opening {NAMES[harness]}. When you leave it, the sandbox stops and its files stay.\n")
-    reopen = f"{me()} sandbox run --in {label(s)}{'' if harness == 'opencode' else f' --open {harness}'}"
-    return open_terminal(ctx, s, HARNESSES[harness] or [], reopen=reopen)
+def open_stopped(ctx: dict[str, Any], s: dict[str, Any], harness: str, rm: bool = False) -> int:
+    """Opens `harness` in a sandbox that this command started, and stops the sandbox when the user leaves it. With `rm` it
+    deletes it, but only when the program is known to have ended by itself."""
+    then = "the sandbox and its files are deleted. To keep them: --keep" if rm else "the sandbox stops and its files stay."
+    sys.stderr.write(f"Opening {NAMES[harness]}. When you leave it, {then}\n")
+    again = f"{me()} sandbox run --in {label(s)}{'' if harness == 'opencode' else f' --open {harness}'}"
+    return open_terminal(ctx, s, HARNESSES[harness] or [],
+                         leave=lambda raw: remove(ctx, s) if rm and by_itself(raw) else stop_soon(ctx, s, again))
 
 
 def own_end(args: list[str], options: dict[str, type]) -> int:
@@ -774,7 +801,7 @@ def own_end(args: list[str], options: dict[str, type]) -> int:
 
 def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
     """Everything from the program's name on belongs to it, so its own options (python3 -c ...) are not read here."""
-    options = {**MAKE, "in": str, "bg": bool, "keep": bool}
+    options = {**MAKE, "in": str, "bg": bool, "keep": bool, "rm": bool}
     cut = own_end(args, options)
     values, _ = parse(args[:cut], options)
     if values.get("help"):
@@ -784,28 +811,33 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
     words = args[cut + 1:] if args[cut:cut + 1] == ["--"] else args[cut:]
     if words and SANDBOX_ID.fullmatch(words[0]):
         raise usage_error(f"To use a sandbox you have: {me()} sandbox run --in {words[0]} <file or program>")
-    harness = values.get("open", "opencode")
-    if len(words) == 1 and words[0] in AGENTS and not values.get("bg") and "open" not in values and is_terminal():
+    harness = values.get("open")
+    if len(words) == 1 and words[0] in AGENTS and not values.get("bg") and harness is None and is_terminal():
         harness, words = words[0], []
-    if harness not in NAMES:
+    if harness is not None and harness not in NAMES:
         raise usage_error(f"--open takes opencode, omp, pi or shell (got '{clean(harness)}').")
-    if words and "open" in values:
+    if words and harness is not None:
         raise usage_error("run takes --open or a program, not both.")
+    if "keep" in values and "rm" in values:
+        raise usage_error("run takes --keep or --rm, not both.")
+    if "bg" in values and "rm" in values:
+        raise usage_error("--bg leaves the program running, so it takes no --rm.")
     if not words and values.get("bg"):
         raise usage_error("--bg needs a file or a program to start.")
     if not words and not is_terminal():
         raise usage_error(f"Without a terminal, run needs a file or a program: {me()} sandbox run job.py")
-    extra = next((k for k in (*MAKE, "keep") if k != "open" and k in values), None) if "in" in values else None
+    extra = next((k for k in (*MAKE, "keep", "rm") if k != "open" and k in values), None) if "in" in values else None
     if extra:
         raise usage_error(f"--in uses a sandbox you have, so it takes no --{extra}.")
     p = plan(words) if words else None
     if words and not p:
         raise Exit(2, f"run takes a file or a program. To give OpenCode a task: {me()} sandbox run --keep opencode run '<task>'")
     if not p and not attach.LIVE:
-        raise Exit(1, npm_line("run" if harness == "opencode" else f"run --open {harness}"))
-    body = made_of(values, p["command"] if p else harness)
+        raise Exit(1, npm_line(f"run --open {harness}" if harness not in (None, "opencode") else "run"))
+    body = made_of(values)
     ctx["client"] = connect()
     if "in" in values:
+        harness = harness or "opencode"
         s = running(ctx, values["in"])
         if not p:
             return open_stopped(ctx, s, harness) if ctx["started"] else open_terminal(ctx, s, HARNESSES[harness] or [])
@@ -822,9 +854,15 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
     if values.get("bg"):
         body.setdefault("idle_timeout_s", BACKGROUND_IDLE_S)
     if p:
+        with_tool(body, p["command"])
         return guarded(ctx, "Stopping the sandbox. This can take a moment.\n",
                        lambda: run_in_new(ctx, checked(make(ctx, body)[1]), p, "bg" in values, "keep" in values))
-    return opened(ctx, checked(or_say(f"{starting()}\n", lambda: make(ctx, body))[1]), harness)
+    said = harness is not None and ("keep" in values or "rm" in values)
+    ours, rm = ("opencode", False) if said else defaults(ctx)
+    harness = harness or ours
+    with_tool(body, harness)
+    return opened(ctx, checked(or_say(f"{starting()}\n", lambda: make(ctx, body))[1]), harness,
+                  "rm" in values or (rm and "keep" not in values))
 
 
 def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
@@ -834,15 +872,18 @@ def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
     if positionals:
         raise usage_error(f"create takes options only (got '{clean(positionals[0])}'). "
                           f"To run something: {me()} sandbox run <file or program>")
-    harness = values.get("open", "opencode")
-    if harness not in HARNESSES:
+    harness = values.get("open")
+    if harness is not None and harness not in HARNESSES:
         raise usage_error(f"--open takes opencode, omp, pi, shell or none (got '{clean(harness)}').")
-    body = made_of(values, harness)
+    body = made_of(values)
     ctx["client"] = connect()
-    text, s = or_say(f"{starting()}\n", lambda: make(ctx, body))
     wants_live = not ctx["json"] and harness != "none" and is_terminal()
+    ours, rm = defaults(ctx) if wants_live and attach.LIVE else ("opencode", False)
+    harness = harness or ours
+    with_tool(body, harness)
+    text, s = or_say(f"{starting()}\n", lambda: make(ctx, body))
     if wants_live and attach.LIVE:
-        return opened(ctx, checked(s), harness)
+        return opened(ctx, checked(s), harness, rm)
     emit(ctx, text, s, describe)
     if wants_live:
         sys.stderr.write(npm_line(f"ssh {label(checked(s))}") + "\n")

@@ -59,6 +59,7 @@ class AttachTest(unittest.TestCase):
         self.api.sockets.clear()
         self.api.conns.clear()
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok(BOX)
+        self.api.routes[("GET", "/v1/sandbox-settings")] = ok({"on_exit": "stop", "open": "opencode", "size": "m", "idle_timeout_s": 300})
         self.api.sockets[ATTACH] = exits(0)
 
     def env(self):
@@ -221,6 +222,9 @@ class AttachTest(unittest.TestCase):
                 (["--open", "omp", "job.py"], "run takes --open or a program, not both."),
                 (["--open", "none"], "--open takes opencode, omp, pi or shell"),
                 (["--in", "sleepy-otter", "--keep", "true"], "--in uses a sandbox you have, so it takes no --keep."),
+                (["--keep", "--rm", "true"], "run takes --keep or --rm, not both."),
+                (["--bg", "--rm", "true"], "--bg leaves the program running, so it takes no --rm."),
+                (["--in", "sleepy-otter", "--rm", "true"], "--in uses a sandbox you have, so it takes no --rm."),
                 (["--in", "sleepy-otter", "--size", "s", "true"], "--in uses a sandbox you have, so it takes no --size."),
                 (["--sise", "s", "true"], "Unknown option '--sise'."),
                 ([SID, "job.py"], f"To use a sandbox you have: tensorfactory sandbox run --in {SID} <file or program>\n")):
@@ -840,12 +844,13 @@ class AttachTest(unittest.TestCase):
                       "tensorfactory sandbox run --in sleepy-otter. Delete it: tensorfactory sandbox rm sleepy-otter\nexit=0",
                       text.replace("\r", ""))
         self.assertEqual(self.api.conns[0].frames[0]["command"], "opencode")
-        self.assertEqual(body_json(self.api.seen[0]), {})
+        self.assertEqual(self.calls()[0], "GET /v1/sandbox-settings")
+        self.assertEqual(body_json(self.api.seen[1]), {})
         self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
         _, text, _, _ = self.ssh_in_pty("run", "pi", type_at=b"nobody types", term="xterm-ghostty")
         frame = self.api.conns.pop().frames[0]
         self.assertEqual((frame["command"], frame["tty"], frame["term"]), ("pi", True, "xterm-256color"))
-        self.assertEqual(body_json(self.api.seen[3]), {"tools": ["pi"]})
+        self.assertEqual(body_json(self.api.seen[5]), {"tools": ["pi"]})
         self.assertIn("Open it: tensorfactory sandbox run --in sleepy-otter --open pi.", text)
         self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**OTTER, "status": "stopped"}]})
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(OTTER)
@@ -853,6 +858,44 @@ class AttachTest(unittest.TestCase):
         self.assertIn("Sandbox sleepy-otter is stopped. Resuming it.\n", text.replace("\r", ""))
         self.assertIn("Open it again: tensorfactory sandbox attach sleepy-otter\nexit=0", text.replace("\r", ""))
         self.assertTrue(self.api.conns[1].frames[0]["args"][1].endswith("exec tmux -u attach -t =bg"))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_the_accounts_settings_choose_what_opens_and_whether_leaving_deletes_and_an_option_wins(self):
+        ended = [0]
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.exit(ended[0])
+        settings = ("GET", "/v1/sandbox-settings")
+        mine = {"on_exit": "delete", "open": "pi", "size": "s", "idle_timeout_s": 900}
+        self.api.sockets[ATTACH] = program
+        self.api.routes[settings] = ok(mine)
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
+        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({**OTTER, "status": "deleted"})
+        stop, delete = f"POST /v1/sandboxes/{SID}/stop", f"DELETE /v1/sandboxes/{SID}"
+
+        def left(*args, code=0):
+            """What `args` opened, the create's body, the call that ended it and what was printed"""
+            ended[0] = code
+            self.api.seen.clear()
+            _, text, _, _ = self.ssh_in_pty(*args, type_at=b"nobody types")
+            made = next(q for q in self.api.seen if q["method"] == "POST" and q["path"] == "/v1/sandboxes")
+            return self.api.conns.pop().frames[0]["command"], body_json(made), self.calls()[-1], text.replace("\r", "")
+        opened, body, end, text = left("run")
+        self.assertEqual((opened, body, end), ("pi", {"tools": ["pi"]}, delete))
+        self.assertIn("When you leave it, the sandbox and its files are deleted. To keep them: --keep\n", text)
+        self.assertIn("Deleted sandbox sleepy-otter and its files.\nexit=0", text)
+        self.assertEqual(left("run", code=137)[2], stop, "a killed program never deletes")
+        self.assertEqual(left("run", "--keep")[2], stop)
+        self.assertEqual(left("run", "--open", "opencode")[:3], ("opencode", {}, delete))
+        self.assertEqual(left("create")[2], delete)
+        self.api.routes[settings] = ok({**mine, "on_exit": "stop", "open": "opencode"})
+        self.assertEqual(left("run", "--rm")[2], delete)
+        # one that can't be read, or that this version doesn't know, is ours: a stop loses nothing
+        for answer in (ok({"error": {"type": "x", "message": "No."}}, 503), ok({"on_exit": "later", "open": "vim"})):
+            self.api.routes[settings] = answer
+            self.assertEqual(left("run")[:3], ("opencode", {}, stop))
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
     def test_leaving_opencode_does_not_wait_for_a_slow_stop_and_says_when_a_stop_was_refused(self):
