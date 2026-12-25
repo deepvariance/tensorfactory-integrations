@@ -80,7 +80,9 @@ def open_socket(url: str, headers: dict[str, str], timeout: float = 60) -> Socke
     sock: socket.socket = raw
     try:
         if u.scheme == "https":
-            sock = ssl.create_default_context().wrap_socket(raw, server_hostname=u.hostname)
+            tls = ssl.create_default_context()
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2  # Python 3.9 still allows 1.0 and 1.1
+            sock = tls.wrap_socket(raw, server_hostname=u.hostname)
         key = base64.b64encode(os.urandom(16)).decode()
         lines = [f"GET {u.path} HTTP/1.1", f"Host: {u.netloc}", "Connection: Upgrade", "Upgrade: websocket",
                  "Sec-WebSocket-Version: 13", f"Sec-WebSocket-Key: {key}", *(f"{k}: {v}" for k, v in headers.items())]
