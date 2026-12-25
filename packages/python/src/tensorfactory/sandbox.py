@@ -455,7 +455,7 @@ def stop_soon(ctx: dict[str, Any], s: dict[str, Any], again: str) -> bool:
             say(f"Sandbox {label(s)} was deleted meanwhile.\n")
             return True
         if e.late:
-            done, wait = "Stopping", " This takes up to half a minute."
+            done, wait = "Stopping", " This can take a minute."
         # somebody may have stopped it already, which also ends the connection
         elif (look(ctx, s) or {}).get("status") != "stopped":
             say(f"Couldn't stop sandbox {label(s)}: {e.message} Stop it: {n} sandbox stop {label(s)}\n")

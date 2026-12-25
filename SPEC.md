@@ -290,7 +290,7 @@ not keep its sandbox awake: at `idle_timeout_s` with nobody connected the sandbo
 on after a resume, which `attach` does.
 
 The end of a run: a stop takes the API 20 to 35 s, and it finishes one whose caller has left, so `run` and `create` wait 3 s
-for its answer. In time they print `Stopped sandbox <name>.`, else `Stopping sandbox <name>. This takes up to half a minute.`,
+for its answer. In time they print `Stopped sandbox <name>.`, else `Stopping sandbox <name>. This can take a minute.`,
 both with how to open and delete it. A refusal comes well within the 3 s: `Couldn't stop sandbox <name>: <message> Stop it: tf
 sandbox stop <name>`, and exit code 1 when the program's was 0. SIGINT, SIGTERM and SIGHUP do nothing meanwhile, since a second
 quick Ctrl-C arrives here.

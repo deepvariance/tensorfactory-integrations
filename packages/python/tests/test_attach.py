@@ -871,7 +871,7 @@ class AttachTest(unittest.TestCase):
         # OpenCode is gone when the first Ctrl-C arrives here, as with the second of two quick ones
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"its files stay.")
         self.assertLess(time.time() - began, 5.5, "back before the stop is answered")
-        self.assertRegex(text, r"\^CStopping sandbox sleepy-otter\. This takes up to half a minute\. .*\r?\nexit=0")
+        self.assertRegex(text, r"\^CStopping sandbox sleepy-otter\. This can take a minute\. .*\r?\nexit=0")
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({"error": {"type": "x", "message": "Not now."}}, 503)
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
         self.assertIn("Couldn't stop sandbox sleepy-otter: Not now. Stop it: tensorfactory sandbox stop sleepy-otter\nexit=1",

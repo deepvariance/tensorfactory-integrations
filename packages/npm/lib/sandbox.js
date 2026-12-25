@@ -465,7 +465,7 @@ async function stopSoon(ctx, s, open) {
       return false;
     }
   }
-  const wait = done === 'Stopping' ? ' This takes up to half a minute.' : '';
+  const wait = done === 'Stopping' ? ' This can take a minute.' : '';
   process.stderr.write(`${done} sandbox ${label(s)}.${wait} It is not charged while stopped, and its files stay. Open it: ${open}. Delete it: ${n} sandbox rm ${label(s)}\n`);
   return true;
 }

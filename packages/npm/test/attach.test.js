@@ -1023,7 +1023,7 @@ test('leaving OpenCode does not wait for a slow stop, and says when a stop was r
   // OpenCode is gone when the first Ctrl-C arrives here, as with the second of two quick ones
   let r = await sshInPty(['run'], 'its files stay.');
   assert.ok(Date.now() - began < 5500, 'back before the stop is answered');
-  assert.match(r.stdout, /\^CStopping sandbox sleepy-otter\. This takes up to half a minute\. It is not charged while stopped, [^]*\r?\nexit=0/);
+  assert.match(r.stdout, /\^CStopping sandbox sleepy-otter\. This can take a minute\. It is not charged while stopped, [^]*\r?\nexit=0/);
   stop = () => [503, { error: { type: 'sandbox_unavailable', message: 'Not right now.' } }];
   r = await sshInPty(['run'], 'nobody types');
   assert.match(r.stdout, /Couldn't stop sandbox sleepy-otter: Not right now\. Stop it: tensorfactory sandbox stop sleepy-otter\r?\nexit=1/);
