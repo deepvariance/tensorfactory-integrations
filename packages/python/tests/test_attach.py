@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 import re
 import signal
@@ -25,6 +26,7 @@ BOX = {"id": SID, "name": None, "status": "running", "size": "m", "model": "qwen
        "idle_timeout_s": 300, "price_per_hour_usd": 0.135, "created_at": "2026-12-23T00:00:00Z", "ready_ms": 900,
        "error": None}
 ATTACH = f"/v1/sandboxes/{SID}/attach"
+OTTER = {**BOX, "name": "sleepy-otter"}
 STOPPED = (f"Stopped sandbox {SID}. It is not charged while stopped, and its files stay. Open it: "
            f"tensorfactory sandbox ssh {SID}. Delete it: tensorfactory sandbox rm {SID}\n")
 LEFT = (f"Sandbox {SID} runs and is charged until it is idle for 300 s. "
@@ -103,7 +105,7 @@ class AttachTest(unittest.TestCase):
                 conn.exit(7)
             read_stdin(conn, done)
         self.api.sockets[ATTACH] = program
-        code, out, err = self.cli("run", SID, "grep", "-n", "--json", "x", stdin=b"line one\nline two\n")
+        code, out, err = self.cli("run", "--in", SID, "grep", "-n", "--json", "x", stdin=b"line one\nline two\n")
         self.assertEqual((code, out, err), (7, b"got 18 bytes: line one\nline two\n", "a warning\n"))
         self.assertEqual(self.calls(), [f"GET /v1/sandboxes/{SID}", f"GET {ATTACH}"])
         self.assertEqual(self.api.seen[1]["headers"]["Authorization"], f"Bearer {KEY}")
@@ -132,7 +134,7 @@ class AttachTest(unittest.TestCase):
                 conn.out(got["bytes"])  # one large frame back
                 conn.exit(0)
         self.api.sockets[ATTACH] = program
-        code, out, err = self.cli("run", SID, str(job), "--fast")
+        code, out, err = self.cli("run", "--in", SID, str(job), "--fast")
         self.assertEqual(code, 0, err)
         self.assertEqual(got["bytes"], data)
         self.assertEqual(max(got["sizes"]), 8192)
@@ -160,7 +162,7 @@ class AttachTest(unittest.TestCase):
                  (["python", "c.txt"], "python", ["/workspace/c.txt"])]
         for words, command, args in cases:
             self.api.conns.clear()
-            code, _, err = self.cli("run", SID, *words, cwd=d)
+            code, _, err = self.cli("run", "--in", SID, *words, cwd=d)
             self.assertEqual(code, 0, err)
             self.assertEqual(len(self.starts()), 2, words)
             self.assertEqual(self.starts()[1], {"type": "start", "command": command, "args": args, "tty": False})
@@ -177,7 +179,7 @@ class AttachTest(unittest.TestCase):
                 conn.exit(2)
             read_stdin(conn, done)
         self.api.sockets[ATTACH] = program
-        code, _, err = self.cli("run", SID, str(job))
+        code, _, err = self.cli("run", "--in", SID, str(job))
         self.assertEqual(code, 1)
         self.assertRegex(err, r"Read-only file system\nCouldn't upload .*job\.py to /workspace/job\.py \(exit 2\)\.\n$")
         self.assertEqual(len(self.api.conns), 1)
@@ -186,13 +188,13 @@ class AttachTest(unittest.TestCase):
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok(
             {"error": {"type": "not_found", "message": "No such sandbox.", "field": None, "retry_after_s": None}}, 404)
         self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": []})
-        self.assertEqual(self.cli("run", SID, "uname"), (1, b"", "No such sandbox.\n"))
+        self.assertEqual(self.cli("run", "--in", SID, "uname"), (1, b"", "No such sandbox.\n"))
         self.assertEqual(self.api.conns, [])
 
     def test_a_stopped_sandbox_is_resumed_first(self):
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(BOX)
-        self.assertEqual(self.cli("run", SID, "true"), (0, b"", f"Sandbox {SID} is stopped. Resuming it.\n{LEFT}"))
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (0, b"", f"Sandbox {SID} is stopped. Resuming it.\n{LEFT}"))
         self.assertEqual(self.calls(), [f"GET /v1/sandboxes/{SID}", f"POST /v1/sandboxes/{SID}/resume", f"GET {ATTACH}"])
 
     def test_an_http_error_on_the_upgrade_shows_the_message_and_a_redirect_is_not_followed(self):
@@ -200,16 +202,80 @@ class AttachTest(unittest.TestCase):
         self.api.routes[("GET", ATTACH)] = lambda req: (409, {}, {"error": {
             "type": "conflict", "message": f"Not running for {req['headers']['Authorization']}. Resume it first.",
             "field": None, "retry_after_s": None}})
-        self.assertEqual(self.cli("run", SID, "true"), (1, b"", "Not running for Bearer [your key]. Resume it first.\n"))
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (1, b"", "Not running for Bearer [your key]. Resume it first.\n"))
         self.api.seen.clear()
         self.api.routes[("GET", ATTACH)] = ok(b"", 302, {"Location": "https://example.com/elsewhere"})
-        self.assertEqual(self.cli("run", SID, "true"), (1, b"", "TensorFactory answered HTTP 302.\n"))
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (1, b"", "TensorFactory answered HTTP 302.\n"))
         self.assertEqual(len(self.api.seen), 2)
 
     def test_the_prompt_form_is_refused_before_any_call(self):
-        self.assertEqual(self.cli("run", SID, "Review the code in /workspace"), (2, b"", (
-            f"run takes a file or a program. To talk to OpenCode: tensorfactory sandbox ssh {SID} -- opencode\n")))
+        self.assertEqual(self.cli("run", "--in", SID, "Review the code in /workspace"), (2, b"", (
+            "run takes a file or a program. To give OpenCode a task: tensorfactory sandbox run opencode run '<task>'\n")))
         self.assertEqual(self.api.seen, [])
+
+    def test_run_refuses_before_any_call_what_it_cannot_do(self):
+        for args, message in (
+                ([], "Without a terminal, run needs a file or a program: tensorfactory sandbox run job.py\n"),
+                (["--bg"], "--bg needs a file or a program to start."),
+                (["--open", "omp", "job.py"], "run takes --open or a program, not both."),
+                (["--open", "none"], "--open takes opencode, omp, pi or shell"),
+                (["--in", "sleepy-otter", "--size", "s", "true"], "--in uses a sandbox you have, so it takes no --size."),
+                (["--sise", "s", "true"], "Unknown option '--sise'."),
+                ([SID, "job.py"], f"To use a sandbox you have: tensorfactory sandbox run --in {SID} <file or program>\n")):
+            code, _, err = self.cli("run", *args)
+            self.assertEqual(code, 2, args)
+            self.assertTrue(err.startswith(message), err)
+        code, _, err = self.cli("create", "--", "job.py")
+        self.assertEqual((code, err.split("\n")[0]), (2, "create takes options only (got 'job.py'). To run something: "
+                                                         "tensorfactory sandbox run <file or program>"))
+        self.assertEqual(self.api.seen, [])
+
+    def test_a_command_takes_a_name_and_only_the_id_reaches_a_url(self):
+        other = {**BOX, "id": "sbx_" + "1" * 32, "name": "../keys"}
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [other, OTTER]})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
+        self.api.routes[("DELETE", f"/v1/sandboxes/{other['id']}")] = ok(other)
+        code, out, _ = self.cli("stop", "sleepy-otter")
+        self.assertEqual((code, out.split()), (0, [b"sleepy-otter", b"stopped"]))
+        self.assertEqual(self.cli("run", "--in", "sleepy-otter", "true"), (0, b"", ""))
+        self.assertEqual(self.cli("rm", "../keys")[0], 0)
+        self.assertEqual(self.calls(), ["GET /v1/sandboxes", f"POST /v1/sandboxes/{SID}/stop", "GET /v1/sandboxes",
+                                        f"GET {ATTACH}", "GET /v1/sandboxes", f"DELETE /v1/sandboxes/{other['id']}"])
+        self.assertEqual(self.cli("get", "sleepy-ottre"), (
+            1, b"", "You have no sandbox named sleepy-ottre. See them: tensorfactory sandbox list\n"))
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [OTTER, {**other, "name": "sleepy-otter"}]})
+        self.assertEqual(self.cli("rm", "sleepy-otter"), (
+            1, b"", f"2 sandboxes are named sleepy-otter. Use an id: {SID} or {other['id']}\n"))
+
+    def test_run_bg_starts_the_program_and_says_how_to_go_into_it(self):
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        Path(d, "job.py").write_text("print(1)\n")
+        self.api.routes[("POST", "/v1/sandboxes")] = ok({**OTTER, "idle_timeout_s": 3600}, 201)
+        answer = {"exit_code": 0, "stdout": "", "stderr": "", "duration_ms": 1000, "truncated": False}
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = ok(answer)
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            read_stdin(conn, lambda _: conn.exit(0))
+        self.api.sockets[ATTACH] = program
+        code, out, err = self.cli("run", "--bg", "--size", "s", "job.py", "--size", "9", cwd=d)
+        self.assertEqual((code, out.split()), (0, [b"sleepy-otter"]), err)
+        self.assertIn("job.py runs in the background in sandbox sleepy-otter.\n", err)
+        self.assertIn("tensorfactory sandbox attach sleepy-otter   (Ctrl-B, then D, leaves it running)\n", err)
+        self.assertIn("It costs $0.135 an hour until it stops: when you stop it, or after 3600 s with nobody", err)
+        self.assertEqual(self.calls(), ["POST /v1/sandboxes", f"GET {ATTACH}", f"POST /v1/sandboxes/{SID}/exec"])
+        self.assertEqual(body_json(self.api.seen[0]), {"size": "s", "idle_timeout_s": 3600})
+        self.assertTrue(body_json(self.api.seen[2])["command"].endswith(" sh python3 /workspace/job.py --size 9"))
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = ok({**answer, "stdout": "ended 5\nlast words\n"})
+        code, out, err = self.cli("run", "--bg", "--idle", "60", "true")
+        self.assertEqual((code, out.split()), (5, [b"sleepy-otter"]))
+        self.assertTrue(err.startswith("last words\ntrue has already ended, with exit code 5.\nSandbox sleepy-otter runs"), err)
+
+    def test_the_npm_package_sends_the_same_scripts(self):
+        from tensorfactory import sandbox
+        js = Path(__file__).parents[2].joinpath("npm", "lib", "sandbox.js").read_text(encoding="utf-8")
+        self.assertIn("`" + sandbox.BACKGROUND.replace("\\", "\\\\") + "`", js)
+        self.assertIn(json.dumps(sandbox.ATTACH[2]), js)
 
     def test_a_lost_connection_says_the_sandbox_may_still_run(self):
         def program(conn, start):
@@ -218,7 +284,7 @@ class AttachTest(unittest.TestCase):
             time.sleep(0.05)
             conn.drop()
         self.api.sockets[ATTACH] = program
-        self.assertEqual(self.cli("run", SID, "sleep", "100"), (1, b"half", (
+        self.assertEqual(self.cli("run", "--in", SID, "sleep", "100"), (1, b"half", (
             f"Connection lost. The sandbox may still be running: tensorfactory sandbox ssh {SID}\n")))
 
     def test_pings_keep_a_quiet_program_alive_and_a_silent_server_is_a_lost_connection(self):
@@ -274,7 +340,7 @@ class AttachTest(unittest.TestCase):
             conn.send({"type": "ready"})
             threading.Thread(target=send_all, args=(conn,), daemon=True).start()
         self.api.sockets[ATTACH] = program
-        child = subprocess.Popen([sys.executable, "-m", "tensorfactory", "sandbox", "run", SID, "cat", "big"],
+        child = subprocess.Popen([sys.executable, "-m", "tensorfactory", "sandbox", "run", "--in", SID, "cat", "big"],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  env=self.env())
         try:
@@ -365,7 +431,7 @@ class AttachTest(unittest.TestCase):
             conn.send({"type": "ready"})
             threading.Thread(target=take, args=(conn,), daemon=True).start()
         self.api.sockets[ATTACH] = program
-        code, out, err = self.cli("run", SID, "sha256sum", stdin=data)
+        code, out, err = self.cli("run", "--in", SID, "sha256sum", stdin=data)
         self.assertEqual(code, 0, err)
         self.assertEqual(out.decode(), hashlib.sha256(data).hexdigest())
         self.assertLessEqual(state["most"], 1024 * 1024)
@@ -376,7 +442,7 @@ class AttachTest(unittest.TestCase):
             conn.send({"type": "error", "message": "The sandbox failed.\x1b[31m"})
             conn.frame(0x8, (1011).to_bytes(2, "big"))
         self.api.sockets[ATTACH] = program
-        self.assertEqual(self.cli("run", SID, "true"), (1, b"", "The sandbox failed.[31m\n"))
+        self.assertEqual(self.cli("run", "--in", SID, "true"), (1, b"", "The sandbox failed.[31m\n"))
 
     def test_create_without_a_terminal_prints_as_before_and_open_omp_adds_the_tool(self):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
@@ -401,7 +467,7 @@ class AttachTest(unittest.TestCase):
                 conn.exit(3)
             read_stdin(conn, done)
         self.api.sockets[ATTACH] = program
-        code, out, err = self.cli("create", "--size", "s", "--", "tr", "a-z", "A-Z", stdin=b"quiet\n")
+        code, out, err = self.cli("run", "--size", "s", "tr", "a-z", "A-Z", stdin=b"quiet\n")
         self.assertEqual((code, out), (3, b"QUIET\n"))
         self.assertEqual(self.calls(), ["POST /v1/sandboxes", f"GET {ATTACH}", f"POST /v1/sandboxes/{SID}/stop"])
         self.assertEqual(body_json(self.api.seen[0]), {"size": "s"})
@@ -439,7 +505,7 @@ class AttachTest(unittest.TestCase):
                 if when == "opening":
                     del self.api.sockets[ATTACH]
                     self.api.routes[("GET", ATTACH)] = self.interrupt
-                code, text = self.signalled("create", "--", "job.py", cwd=d)
+                code, text = self.signalled("run", "job.py", cwd=d)
                 self.assertEqual(code, 128 + sig, text)
                 attaches = {"create": 0, "opening": 1, "upload": 1, "run": 2}[when]
                 self.assertEqual(self.calls(), ["POST /v1/sandboxes", *[f"GET {ATTACH}"] * attaches,
@@ -470,7 +536,7 @@ class AttachTest(unittest.TestCase):
             else:
                 self.api.sockets[ATTACH] = lambda conn, start: self.interrupt(conn.send({"type": "ready"}))
             want = LEFT.replace("runs", "may still run") if when == "resume" else LEFT
-            self.assertEqual(self.signalled("run", SID, "sleep", "99"),
+            self.assertEqual(self.signalled("run", "--in", SID, "sleep", "99"),
                              (130, f"Sandbox {SID} is stopped. Resuming it.\n{want}"), when)
 
     @unittest.skipIf(os.name == "nt", "a closed pipe reads differently there")
@@ -487,7 +553,7 @@ class AttachTest(unittest.TestCase):
             except OSError:
                 pass
         self.api.sockets[ATTACH] = program
-        self.assertEqual(self.signalled("create", "--", "yes", close_at_output=True), (
+        self.assertEqual(self.signalled("run", "yes", close_at_output=True), (
             1, f"Created sandbox {SID}.\nStopping the sandbox. This can take a moment.\n{STOPPED}"))
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
@@ -505,7 +571,7 @@ class AttachTest(unittest.TestCase):
         env = self.env()
         pid, fd = pty.fork()
         if pid == 0:
-            os.execvpe(sys.executable, [sys.executable, "-m", "tensorfactory", "sandbox", "create", "--", "sleep", "99"], env)
+            os.execvpe(sys.executable, [sys.executable, "-m", "tensorfactory", "sandbox", "run", "sleep", "99"], env)
         self.assertTrue(started.wait(20))
         time.sleep(0.3)
         os.close(fd)
@@ -531,14 +597,14 @@ class AttachTest(unittest.TestCase):
                                     ("stopped", "gone", resumed + why + LEFT.replace("runs", "may still run")),
                                     ("stopped", "failed", resumed + why)):
             state.update(now=before, after=after)
-            code, _, err = self.cli("run", SID, "true")
+            code, _, err = self.cli("run", "--in", SID, "true")
             self.assertEqual((code, err), (1, want))
 
     def test_create_with_a_command_stops_the_sandbox_after_a_lost_connection(self):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
         self.api.sockets[ATTACH] = lambda conn, start: conn.drop()
-        code, _, err = self.cli("create", "--", "true")
+        code, _, err = self.cli("run", "true")
         self.assertEqual(code, 1)
         self.assertRegex(err, r"^Created sandbox .*\nConnection lost\..*\nStopped sandbox ")
         self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
@@ -546,8 +612,9 @@ class AttachTest(unittest.TestCase):
     def test_ssh_needs_a_terminal_and_json_goes_with_neither(self):
         code, _, err = self.cli("ssh", SID)
         self.assertEqual(code, 2)
-        self.assertTrue(err.startswith(f"ssh needs a terminal. Without one: tensorfactory sandbox run {SID} "), err)
-        self.assertEqual(self.cli("create", "--json", "--", "true")[0], 2)
+        self.assertTrue(err.startswith(f"ssh needs a terminal. Without one: tensorfactory sandbox run --in {SID} "), err)
+        self.assertEqual(self.cli("run", "--json", "true")[0], 2)
+        self.assertTrue(self.cli("attach", SID)[2].startswith("attach needs a terminal."))
         self.assertEqual(self.api.seen, [])
 
     def test_without_termios_a_live_terminal_names_the_npm_package(self):
@@ -643,7 +710,7 @@ class AttachTest(unittest.TestCase):
         self.assertTrue(raw, "raw mode while the program runs")
         self.assertIn("ctrl-c reached", text)
         self.assertIn("exit=0", text)
-        self.assertIn(f"The sandbox runs until it is idle for 300 s. Stop it now: tensorfactory sandbox stop {SID}. "
+        self.assertIn(f"Sandbox {SID} runs until it is idle for 300 s. Stop it now: tensorfactory sandbox stop {SID}. "
                       f"Open it again: tensorfactory sandbox ssh {SID}", text)
         frames = self.api.conns[0].frames
         self.assertEqual(frames[0], {"type": "start", "command": "bash", "args": ["-l"], "tty": True,
@@ -661,6 +728,25 @@ class AttachTest(unittest.TestCase):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
         _, text, _, _ = self.ssh_in_pty("create")
         self.assertIn(f"No such endpoint.\n{LEFT}exit=1", text.replace("\r", ""))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_run_opens_opencode_and_attach_goes_into_the_background_program(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.exit(0)
+        self.api.sockets[ATTACH] = program
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
+        self.assertIn("name     sleepy-otter\nprice    $0.135 an hour\nstop it  tensorfactory sandbox stop sleepy-otter\n"
+                      "Opening OpenCode.\n", text.replace("\r", ""))
+        self.assertEqual(self.api.conns[0].frames[0]["command"], "opencode")
+        self.assertEqual(body_json(self.api.seen[0]), {})
+        self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**OTTER, "status": "stopped"}]})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(OTTER)
+        _, text, _, _ = self.ssh_in_pty("attach", "sleepy-otter", type_at=b"nobody types")
+        self.assertIn("Sandbox sleepy-otter is stopped. Resuming it.\n", text.replace("\r", ""))
+        self.assertIn("Open it again: tensorfactory sandbox attach sleepy-otter\nexit=0", text.replace("\r", ""))
+        self.assertTrue(self.api.conns[1].frames[0]["args"][1].endswith("exec tmux attach -t =bg"))
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
     def test_ctrl_c_while_create_opens_the_terminal_says_that_the_sandbox_runs(self):

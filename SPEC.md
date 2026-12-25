@@ -201,7 +201,7 @@ is 404 `not_found`.
 
 | Route | Request | Success |
 |---|---|---|
-| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars), allow_hosts?: string[] (for now only `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`), idle_timeout_s?: integer 60-3600 (default 300), tools?: string[] (≤8 catalogue names such as trivy or gitleaks, each installed before the answer, up to 120 s each)}` | 201 sandbox |
+| `POST /v1/sandboxes` | `{size?: "s"\|"m"\|"l"\|"xl" (default "m"), model?: string (a chat model id from `GET /v1/models`), name?: string (1-64 printable chars, not starting with `sbx_`; without one the API picks a random two-word name of 10 to 15 characters that no other sandbox of the account has), allow_hosts?: string[] (for now only `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`, `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`), idle_timeout_s?: integer 60-3600 (default 300), tools?: string[] (≤8 catalogue names such as trivy or gitleaks, each installed before the answer, up to 120 s each)}` | 201 sandbox |
 | `GET /v1/sandboxes` | | 200 `{sandboxes: [sandbox]}`: the caller's, not deleted, those running or starting first, then the newest, at most 100 |
 | `GET /v1/sandboxes/{id}` | | 200 sandbox |
 | `POST /v1/sandboxes/{id}/exec` | `{command: string (1-8000 chars), cwd?: string (absolute path, default "/workspace"), timeout_s?: integer 1-600 (default 120)}` | 200 `{exit_code, stdout, stderr, duration_ms, truncated}`, stdout and stderr each cut at 1,048,576 bytes |
@@ -248,54 +248,70 @@ says to resume it, resume on one not `stopped`, stop on one not `running`), 429 
 live sandboxes or CPU cores), 429 `rate_limited` with `retry_after_s` (too many creates in a minute),
 503 `sandbox_unavailable` with `retry_after_s` (nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 
-**Commands.** Each but `ssh` and `run` takes `--json`, which prints the API's answer unchanged.
+**Commands.** Each but `run`, `attach` and `ssh` takes `--json`, which prints the API's answer unchanged. `<name>` is a
+sandbox's name or its id. A word that starts with `sbx_` is an id and goes into the path as it is. Any other word is
+looked up in `GET /sandboxes`, and only the id found there reaches a path: none is `You have no sandbox named <name>. See
+them: tf sandbox list`, more than one is `N sandboxes are named <name>. Use an id: <id> or <id>`, both exit 1. Messages
+name a sandbox by its name, or by its id when it has none, quoted for a shell.
 
 | Command | Request |
 |---|---|
-| `create [--size s\|m\|l\|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]` | `POST /sandboxes` with exactly the flags given (`--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every default |
-| `list`, `get <id>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
-| `exec <id> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
-| `ssh <id> [-- <program> [args]...]` | `GET /sandboxes/{id}` (and `POST .../resume` with the line `Sandbox <id> is stopped. Resuming it.` when it is stopped), then attach with `tty: true`, our terminal's size and `TERM` (`xterm-256color` when unset or not a valid name). `bash -l` by default. Needs a terminal on stdin and stdout, else exit 2 |
-| `run <id> <file or program> [args]...` | As ssh's first two steps, then attach with `tty: false`: the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal (else `close_stdin` at once), exit with the remote exit code. The sandbox is left running, and one that was resumed is named at the end |
-| `create ... [--open opencode\|omp\|pi\|shell\|none] [-- <file or program> [args]...]` | In a terminal (stdin and stdout), no command and no `--json`: prints `id` and `price`, then opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). `none`, no terminal or `--json`: prints the sandbox as before. With a command: prints `Created sandbox <id>.` on stderr, runs it as `run` does, then `POST .../stop` whatever happened, and says on stderr that it is stopped with the `ssh` and `rm` commands for it. `--json` with a command is exit 2 |
-| `stop <id>`, `resume <id>`, `rm <id>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
+| `run [options] [--open opencode\|omp\|pi\|shell]` | Needs a terminal on stdin and stdout, else exit 2. `POST /sandboxes` with exactly the options given (`--size`, `--model`, `--name`, `--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every default. Prints the name, the price and the stop command, then opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`) |
+| `run [options] <file or program> [args]...` | Creates a sandbox, prints `Created sandbox <name>.` on stderr, attaches with `tty: false` (the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal, else `close_stdin` at once), then `POST .../stop` whatever happened, and says on stderr that it is stopped with the `ssh` and `rm` commands for it. Exits with the remote exit code |
+| `run --bg [options] <file or program> [args]...` | Creates a sandbox (`idle_timeout_s` 3600 unless `--idle` is given), starts the program in tmux and leaves both running, see below |
+| `run --in <name> ...` | The same three forms in a sandbox the user has, resumed first as ssh does. It takes no option that makes a sandbox (exit 2) and stops nothing. A sandbox it resumed is named at the end |
+| `attach <name>` | As ssh, with the program `run --bg` started in place of bash. Needs a terminal |
+| `ssh <name> [-- <program> [args]...]` | `GET /sandboxes/{id}` (and `POST .../resume` with the line `Sandbox <name> is stopped. Resuming it.` when it is stopped), then attach with `tty: true`, our terminal's size and `TERM` (`xterm-256color` when unset or not a valid name). `bash -l` by default. Needs a terminal on stdin and stdout, else exit 2 |
+| `create [options] [--open opencode\|omp\|pi\|shell\|none]` | In a terminal the same as `run` without a program. With `none`, `--json` or no terminal it prints the sandbox. A word that is not an option is exit 2 and names `run` |
+| `list`, `get <name>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
+| `exec <name> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
+| `stop <name>`, `resume <name>`, `rm <name>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
 
-The words after `run`'s id belong to the program: `run` reads no options of its own and never takes `--json`. The first
-word, or the second when the first is `python`, `python3`, `node`, `bash` or `sh`, is a local file when it names a
-regular file on this computer. It is uploaded to `/workspace/<its name>` (at most 50 MB) through attach with
+`run` reads its own options up to the first word that is not one, or `--`. That word and all after it belong to the
+program. An id there (0.4's `run <id> ...`) is exit 2 and names `--in`. The first word, or the second when the first is
+`python`, `python3`, `node`, `bash` or `sh`, is a local file when it names a regular file on this computer. It is uploaded to `/workspace/<its name>` (at most 50 MB) through attach with
 `sh -c 'cat > "$0"' <path>`, 8 KiB stdin frames each sent once the last has drained, `close_stdin`, and exit code 0
 checked (else `Couldn't upload <file> to <path> (exit N).`, exit 1). Then it runs with the interpreter named, or by its
 extension (`.py` python3, `.js` `.mjs` `.cjs` node, `.sh` bash), or else as
-`sh -c 'chmod +x "$0" && exec "$0" "$@"' <path> [args]`. A first word with a space in it that is not a file is the
-old prompt form: exit 2 with `run takes a file or a program. To talk to OpenCode: tf sandbox ssh <id> -- opencode`,
-before any request.
+`sh -c 'chmod +x "$0" && exec "$0" "$@"' <path> [args]`. A first word with a space in it that is not a file is a prompt:
+exit 2 with `run takes a file or a program. To give OpenCode a task: tf sandbox run opencode run '<task>'`, before any
+request.
 
-After ssh or create's harness ends: `The sandbox runs until it is idle for N s. Stop it now: tf sandbox stop <id>. Open
-it again: tf sandbox ssh <id>` on stderr, and the exit code is the program's. An `error` frame prints its message (in a
-live terminal followed by that line, which then begins `A sandbox stops when it is idle for N s.`, as the sandbox itself
+`--bg` sends one script through `exec` (`BACKGROUND` in both packages, a test holds them equal). It starts the program
+in tmux's session `bg`, in `/workspace`, each program in a window of its own that stays when the program ends, so its
+last output can still be read. `attach` runs `tmux attach -t =bg` with a tty. Ctrl-B, then D, leaves the program
+running, and so does a lost connection. stdout gets the sandbox's name alone, for a script. stderr says how to go into
+the program, how to stop the sandbox and that it costs money until then. A program that ends within a second has its
+output and `<program> has already ended, with exit code N.` printed, and that code is ours. A background program does
+not keep its sandbox awake: at `idle_timeout_s` with nobody connected the sandbox stops, the program pauses, and it goes
+on after a resume, which `attach` does.
+
+After ssh, attach or a harness ends: `Sandbox <name> runs until it is idle for N s. Stop it now: tf sandbox stop <name>.
+Open it again: tf sandbox ssh <name>` (`attach` after attach) on stderr, and the exit code is the program's. An `error`
+frame prints its message (in a live terminal followed by that line, which then begins `A sandbox stops when it is idle for N s.`, as the sandbox itself
 may have ended) and exits 1. A connection that ends without `exit` or `error` prints
-`Connection lost. The sandbox may still be running: tf sandbox ssh <id>` and exits 1.
+`Connection lost. The sandbox may still be running: tf sandbox ssh <name>` and exits 1.
 
-SIGINT, SIGTERM and SIGHUP in `run` and in create's command form close the connection, which ends the program, and exit
-with 128 plus the signal's number. Create's command form catches them from before the create call until the stop is
-answered: it prints `Stopping the sandbox. This can take a moment.` and stops the sandbox first, also when the terminal has
+SIGINT, SIGTERM and SIGHUP in `run <file or program>` close the connection, which ends the program, and exit with 128
+plus the signal's number. In a new sandbox it catches them from before the create call until the stop is answered: it
+prints `Stopping the sandbox. This can take a moment.` and stops the sandbox first, also when the terminal has
 gone, and a second signal does not end that. A connection that is still opening ends at once. A closed output (`| head`)
 does the same and exits 1. Python leaves a signal ignored that it was started with ignored (nohup).
 
-A sandbox that `create`, `ssh` or `run` created or resumed and leaves running is named on stderr: `Sandbox <id> runs and is
-charged until it is idle for N s. Stop it now: tf sandbox stop <id>`. `run` says it at the end, also after a signal, and
-all three after a failure, once `GET /sandboxes/{id}` does not say that it is not running (`may still run` when there is no
-answer), and when a signal comes while the terminal opens. A signal during the resume says it with `may still run`. A
-signal during a plain `create` prints `The sandbox may still be starting. Check it with: tf sandbox list`. Each exits with
-128 plus the signal's number.
+A sandbox that a command created or resumed and leaves running is named on stderr: `Sandbox <name> runs and is
+charged until it is idle for N s. Stop it now: tf sandbox stop <name>`. `run --in` says it at the end, also after a signal,
+and every command after a failure, once `GET /sandboxes/{id}` does not say that it is not running (`may still run` when
+there is no answer), and when a signal comes while the terminal opens. A signal during the resume says it with `may still
+run`. A signal during the create of `create`, `run --bg` or `run` without a program prints `The sandbox may still be
+starting. Check it with: tf sandbox list`. Each exits with 128 plus the signal's number.
 
 The live terminal puts our terminal in raw mode, so every key, Ctrl-C too, goes to the program in the sandbox. It sends
 a `resize` on each window change (Node: stdout `resize`; Python: SIGWINCH), and restores the terminal on a normal end,
 an error, SIGINT, SIGTERM and SIGHUP (after a signal it exits with 128 plus its number). Unless the program exited by
 itself it first writes `ESC[?1049l ESC[?25h ESC[?1000l ESC[?1002l ESC[?1003l ESC[?1006l ESC[?2004l`, which undoes the
-alternate screen, a hidden cursor, mouse reports and bracketed paste. Node's raw mode works on Windows. Python on Windows has no `termios`: ssh exits 1 with one line that names
-`npx tensorfactory sandbox ssh <id>`, and create in a terminal prints the sandbox with that line. Everything without a
-terminal works there.
+alternate screen, a hidden cursor, mouse reports and bracketed paste. Node's raw mode works on Windows. Python on
+Windows has no `termios`: ssh, attach and run without a program exit 1 before any request, with one line that names the same command after `npx tensorfactory`,
+and create in a terminal prints the sandbox with that line. Everything without a terminal works there.
 
 The WebSocket client is our own in both packages, so neither needs a dependency (Node 18 has no global WebSocket):
 `packages/npm/lib/attach.js` (RFC 6455 over node:https, node:http only for loopback) and
@@ -354,13 +370,13 @@ not idempotent.
 - The base URL must be https. Plain http is allowed only to `localhost`, `127.0.0.1` or `[::1]`, for local
   testing. Any host other than TensorFactory's gets the same stderr note `install.sh` prints. Redirects
   are refused, so the header cannot follow one to another host.
-- A sandbox id goes into the URL path, so it must match `[A-Za-z0-9_-]{1,128}`: `..` or `/` cannot reach
-  another route.
+- A sandbox id goes into the URL path, so it must match `[A-Za-z0-9_-]{1,128}`, one from the API's list too: `..` or `/`
+  cannot reach another route. A name never goes into a path.
 - `exec` shell-quotes each word after `--` (single quotes, `'` → `'\''`, plain words left bare), so each
   local argument is one argument in the sandbox and a word cannot start a second command. Shell syntax is
   explicit: `-- sh -c '<script>'`. ssh and run send `command` and `args` as separate words, so no shell reads them.
 - Text from the API shown in human output (names, models, messages) has control characters removed, so it
-  cannot drive the terminal. `exec`, `ssh` and `run` output is passed through as it came: it is the user's own program.
+  cannot drive the terminal. `exec`, `ssh`, `attach` and `run` output is passed through as it came: it is the user's own program.
 
 Not in this version: copying files out of a sandbox.
 

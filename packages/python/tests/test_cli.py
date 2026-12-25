@@ -119,7 +119,7 @@ class SandboxTest(unittest.TestCase):
         self.assertNotIn("No such sandbox", err)
 
     def test_usage_mistakes_exit_2(self):
-        for argv in (["nope"], ["exec", "sbx_1", "uname"], ["get", "../keys/self"], ["create", "extra"],
+        for argv in (["nope"], ["exec", "sbx_1", "uname"], ["get", ""], ["create", "extra"],
                      ["create", "--idle", "soon"], ["create", "--color", "red"], ["get"], ["create", "--size"]):
             code, _, err = self.run_cli(*argv)
             self.assertEqual(code, 2, argv)
@@ -138,7 +138,7 @@ class SandboxTest(unittest.TestCase):
         self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**SBX, "name": "\x1b[31mred"}]})
         code, out, _ = self.run_cli("list")
         self.assertEqual(code, 0)
-        self.assertTrue(out.startswith("ID     STATUS   SIZE  MODEL"))
+        self.assertRegex(out, r"^NAME +STATUS +SIZE +MODEL +CREATED +ID\n")
         self.assertIn("[31mred", out)
         self.assertNotIn("\x1b", out)
         self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": []})

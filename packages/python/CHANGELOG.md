@@ -2,22 +2,28 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
-## 0.5.0 (2026-12-23)
+## 0.5.0 (2026-12-25)
 
-- `tf sandbox ssh <id>` opens a live terminal in a sandbox: `bash -l`, or the program you name after `--`. A stopped
-  sandbox is resumed first. When you leave, it says how long the sandbox keeps running and how to stop it.
-- `tf sandbox run <id> <file or program> [args]...` runs a program in the sandbox, or a file from this computer that it
-  uploads to `/workspace` first (up to 50 MB). A `.py` file runs with python3, `.js` with node, `.sh` with bash. You get
-  the program's output and exit code, and it reads your stdin when that is not a terminal.
-- `run` no longer takes a prompt. To talk to OpenCode: `tf sandbox ssh <id> -- opencode`.
-- `tf sandbox create` in a terminal opens OpenCode in the new sandbox. `--open omp`, `pi`, `shell` or `none` picks
-  something else. Without a terminal it prints the sandbox as before, so scripts keep working.
-- `tf sandbox create -- <file or program>` runs it in a new sandbox, then stops the sandbox, also when the program fails
-  or you press Ctrl-C. Its files stay, and a stopped sandbox is not charged.
+- `tf sandbox run` makes a sandbox and opens OpenCode in your terminal. `--open omp`, `pi` or `shell` opens that instead.
+  It shows the sandbox's name, its price and how to stop it first.
+- `tf sandbox run job.py` uploads a file from this computer (up to 50 MB), runs it in a new sandbox, then stops the
+  sandbox, also when the program fails or you press Ctrl-C. A `.py` file runs with python3, `.js` with node, `.sh` with
+  bash. You get the output and the exit code, and it reads your stdin when that is not a terminal. A program works too:
+  `tf sandbox run python3 --version`.
+- `tf sandbox run --bg <file or program>` starts it in the background and prints the sandbox's name.
+  `tf sandbox attach <name>` goes into it, and Ctrl-B, then D, leaves it running. A program in the background does not
+  keep the sandbox awake: it pauses when the sandbox stops and goes on when you attach again.
+- `tf sandbox ssh <name>` opens another terminal in a sandbox you have.
+- A sandbox gets a random name like `sleepy-otter`, or yours with `--name`. Every command takes the name or the id.
+- `tf sandbox create` in a terminal opens OpenCode too. In a script, or with `--open none` or `--json`, it prints the
+  sandbox as before.
+- Changed: `run` no longer takes an id and a prompt. For a sandbox you have, use `tf sandbox run --in <name> <program>`.
+  To give OpenCode a task, use `tf sandbox run opencode run "<task>"`.
+- Changed: `tf sandbox list` shows the name first and the id last.
 - Setup, its model pickers and `tf models` follow the model list's own order, popular models first. The default model
   is the first one there that calls tools, holds 64,000 tokens and is not a security model.
-- On Windows, the live terminal of `ssh` and `create` needs the npm package: `npx tensorfactory sandbox ssh <id>`.
-  `run`, `create -- <program>` and the other sandbox commands work from Python.
+- On Windows, the commands that open a terminal (`run` without a program, `attach` and `ssh`) need the npm package, for
+  example `npx tensorfactory sandbox run`. The other sandbox commands work from Python there.
 
 ## 0.4.1 (2026-12-23)
 

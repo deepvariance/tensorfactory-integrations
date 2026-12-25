@@ -238,16 +238,17 @@ test('stop, resume and rm call their routes and print the new status', async () 
   reply = () => [200, { ...BOX, status: 'stopped' }];
   let r = await cli(['sandbox', 'stop', ID]);
   assert.equal(r.status, 0);
-  assert.equal(r.stdout, `${ID}  stopped\n`);
+  assert.equal(r.stdout, `${BOX.name || ID}  stopped\n`);
   r = await cli(['sandbox', 'resume', ID]);
   r = await cli(['sandbox', 'rm', ID]);
   assert.deepEqual(seen.map((q) => `${q.method} ${q.url}`), [`POST /v1/sandboxes/${ID}/stop`, `POST /v1/sandboxes/${ID}/resume`, `DELETE /v1/sandboxes/${ID}`]);
 });
 
-test('an id that could change the route is refused before any call', async () => {
+test('a word that is no id never reaches a route: it is looked up as a name', async () => {
+  reply = () => [200, { sandboxes: [BOX] }];
   const r = await cli(['sandbox', 'get', '../keys']);
-  assert.equal(r.status, 2);
-  assert.equal(seen.length, 0);
+  assert.equal(r.status, 1);
+  assert.deepEqual(seen.map((q) => `${q.method} ${q.url}`), ['GET /v1/sandboxes']);
 });
 
 test('plain http to another host is refused, so the key never travels unencrypted', async () => {

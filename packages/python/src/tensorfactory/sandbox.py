@@ -3,8 +3,8 @@ npm package's lib/sandbox.js (SPEC.md §4.6), except the wording of network fail
 on Windows too.
 
 The key comes from TENSORFACTORY_API_KEY or the setup's key file and leaves this process only as the Authorization
-header of a request to the base URL (client.py). Nothing is retried: a create is not idempotent. ssh, run and create's
-command form talk to one program in the sandbox over a WebSocket (attach.py).
+header of a request to the base URL (client.py). Nothing is retried: a create is not idempotent. run, attach and ssh
+talk to one program in the sandbox over a WebSocket (attach.py).
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ from .client import (DEFAULT_BASE_URL, ID_RE, KEY_RE, USER_AGENT, TensorFactory,
                      _tools_wait, saved_key, shell_quote)
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-# What create opens in a terminal (--open). omp and pi are tools the create call installs first.
+# What a command takes as an id. Any other word is a sandbox's name (find): the API refuses names that start with sbx_.
+SANDBOX_ID = re.compile(r"sbx_[A-Za-z0-9_-]{1,124}")
+# What run and create open in a terminal (--open). omp and pi are tools the create call installs first.
 HARNESSES: dict[str, list[str] | None] = {"opencode": ["opencode"], "omp": ["omp"], "pi": ["pi"],
                                           "shell": ["bash", "-l"], "none": None}
 NAMES = {"opencode": "OpenCode", "omp": "omp", "pi": "pi", "shell": "a shell"}
@@ -33,6 +35,23 @@ INTERPRETERS = ("python", "python3", "node", "bash", "sh")
 RUNNERS = {".py": "python3", ".js": "node", ".mjs": "node", ".cjs": "node", ".sh": "bash"}
 MAX_UPLOAD = 50 * 1024 * 1024
 TERM_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+# The options that make a sandbox, for run and create.
+MAKE: dict[str, type] = {"size": str, "model": str, "name": str, "allow": list, "idle": str, "tools": str, "open": str}
+# The longest idle time the API takes: a program in the background does not keep its sandbox awake.
+BACKGROUND_IDLE_S = 3600
+# Starts "$@" in tmux's session bg, each program in a window of its own that stays when the program ends, so attach shows
+# its last output. One that ends within a second is reported: `ended <exit code>`, then what it printed. env, because
+# tmux gives a single word to a shell.
+BACKGROUND = r"""set -- env "$@"
+if tmux has-session -t =bg 2>/dev/null; then tmux new-window -t =bg: -c /workspace "$@"
+else tmux start-server \; set -g remain-on-exit on \; set -g status off \; set -g mouse on \; set -g window-size latest \; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
+fi || exit
+sleep 1
+[ "$(tmux display -p -t =bg: '#{pane_dead}')" = 1 ] || exit 0
+tmux display -p -t =bg: 'ended #{pane_dead_status}'
+tmux capture-pane -p -S - -t =bg: | sed '/^$/d;/^Pane is dead/d' | tail -n 20"""
+ATTACH = ["sh", "-c", "tmux has-session -t =bg 2>/dev/null || { echo 'Nothing was started in the background here.'; "
+          "exit 1; }; exec tmux attach -t =bg"]
 
 
 class Exit(Exception):
@@ -64,32 +83,37 @@ def help_text() -> str:
 A microVM with OpenCode inside. By default it reaches only TensorFactory's API and the hosts you allow.
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
-Commands:
-  create [--size s|m|l|xl] [--model <id>] [--name <name>] [--allow <host>]... [--idle <seconds>] [--tools <a,b>]
-         [--open opencode|omp|pi|shell|none] [-- <file or program> [args]...]
-                                   Start a sandbox. By default size m, stopped after 300 s idle.
-                                   Size xl comes later.
-                                   --tools installs security tools at create (trivy, gitleaks, ...)
-                                   In a terminal it then opens OpenCode in it, or what --open names.
-                                   With a file or program after '--' it runs that, then stops the sandbox.
-                                   Otherwise it prints the sandbox
-  list                             Your sandboxes, running ones first
-  get <id>                         One sandbox
-  ssh <id> [-- <program> [args]...]
-                                   A live terminal in the sandbox, bash -l unless you name a program.
-                                   A stopped sandbox is resumed first
-  run <id> <file or program> [args]...
-                                   Run a program in the sandbox, or a local file uploaded to /workspace.
-                                   Its output and exit code are yours, and so is your stdin when it is
-                                   not a terminal. A stopped sandbox is resumed first
-  exec <id> [--cwd <path>] [--timeout <s>] -- <command>...
-                                   Run a command and exit with its exit code. Each word reaches the
-                                   sandbox as one argument. For pipes or redirects: -- sh -c '<script>'
-  stop <id>                        Stop it. A stopped sandbox is not charged
-  resume <id>                      Start a stopped sandbox again
-  rm <id>                          Delete it
+  {n} sandbox run                 A new sandbox, with OpenCode open in your terminal
+  {n} sandbox run job.py          Run a file or a program in a new sandbox, then stop it
+  {n} sandbox run --bg opencode   Start a program in the background and leave it running
+  {n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
+  {n} sandbox ssh sleepy-otter    A terminal in a sandbox you have
 
-Every command but ssh and run takes --json to print the API's answer unchanged.
+Commands:
+  run [options] [<file or program> [args]...]
+                         A local file is uploaded to /workspace first. Output, exit code and piped input are yours
+      --open omp|pi|shell    Open this in place of OpenCode
+      --bg                   Start the program in the background. attach shows it
+      --in <name>            Use a sandbox you have, and leave it running
+      --name <name>          Your own name. Without it a new sandbox gets a random one
+      --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
+      --allow <host>         A host it may reach. Repeat it for more
+      --idle <seconds>       It stops after this long with nothing going on (default 300, with --bg 3600)
+      --tools <a,b>          Security tools to install (trivy, gitleaks, ...)
+      --model <id>           The model OpenCode starts on
+  attach <name>          Go into the program run --bg started. Ctrl-B, then D, leaves it running
+  ssh <name> [-- <program> [args]...]
+                         A new terminal, bash unless you name a program
+  exec <name> [--cwd <path>] [--timeout <s>] -- <command>...
+                         Run one command, for scripts. For pipes or redirects: -- sh -c '<script>'
+  create [options]       Make a sandbox and open it, as run does. In a script, or with --open none or --json,
+                         it only prints it
+  list, get <name>       Your sandboxes, or one of them
+  stop, resume <name>    A stopped sandbox is not charged. Its files stay, and a program in the background goes on
+                         after a resume. attach, ssh and run --in resume it first
+  rm <name>              Delete it
+
+<name> is a sandbox's name or its id. Every command but run, attach and ssh takes --json to print the API's answer unchanged.
 
 Sign in with: {n} login (or set TENSORFACTORY_API_KEY)
 API address: TENSORFACTORY_BASE_URL (default {DEFAULT_BASE_URL})
@@ -198,7 +222,7 @@ def describe(s: Any) -> str:
         ("ready in", f"{ms / 1000:.2f} s" if finite(ms) else "-"),
     ]
     if s.get("name"):
-        pairs.insert(1, ("name", clean(s["name"])))
+        pairs.insert(0, ("name", clean(s["name"])))
     hosts = s.get("allow_hosts")
     if isinstance(hosts, list) and hosts:
         pairs.append(("allows", ", ".join(clean(h) for h in hosts)))
@@ -214,8 +238,8 @@ def table(items: list[Any]) -> str:
     items = [s for s in items if isinstance(s, dict)]
     if not items:
         return "No sandboxes.\n"
-    head = ["ID", "STATUS", "SIZE", "MODEL", "NAME", "CREATED"]
-    body = [[clean(s.get(k)) for k in ("id", "status", "size", "model", "name", "created_at")] for s in items]
+    head = ["NAME", "STATUS", "SIZE", "MODEL", "CREATED", "ID"]
+    body = [[clean(s.get(k)) for k in ("name", "status", "size", "model", "created_at", "id")] for s in items]
     w = [max([len(h)] + [len(r[i]) for r in body]) for i, h in enumerate(head)]
     lines = ["  ".join(c if i == len(r) - 1 else c.ljust(w[i]) for i, c in enumerate(r)) for r in [head, *body]]
     return "\n".join(lines) + "\n"
@@ -227,13 +251,37 @@ def whole_number(flag: str, value: str) -> int:
     return int(value)
 
 
-def one_id(positionals: list[str], command: str) -> str:
-    if len(positionals) != 1:
-        raise usage_error(f"{command} needs exactly one sandbox id.")
-    sid = positionals[0]
-    if not ID_RE.fullmatch(sid):
-        raise usage_error(f"'{clean(sid)}' is not a sandbox id.")
-    return sid
+def one_name(positionals: list[str], command: str) -> str:
+    if len(positionals) != 1 or not positionals[0]:
+        raise usage_error(f"{command} needs exactly one sandbox name.")
+    return positionals[0]
+
+
+def label(s: dict[str, Any]) -> str:
+    """How messages name a sandbox: its name when it has one, else its id, ready to paste into a shell."""
+    return shell_quote(clean(s.get("name") or s.get("id")))
+
+
+def checked(s: Any) -> dict[str, Any]:
+    """A sandbox from the API, its id fit for a URL path."""
+    if not isinstance(s, dict) or not ID_RE.fullmatch(str(s.get("id"))):
+        raise Exit(1, "TensorFactory sent a sandbox id this command cannot use.")
+    return s
+
+
+def find(ctx: dict[str, Any], word: str) -> dict[str, Any]:
+    """The sandbox a command names: {id} for an id, else the one of the account's list with that name."""
+    if SANDBOX_ID.fullmatch(word):
+        return {"id": word}
+    _, data = call(ctx, "GET", "/sandboxes")
+    items = data.get("sandboxes") if isinstance(data, dict) else None
+    hits = [s for s in (items if isinstance(items, list) else []) if isinstance(s, dict) and s.get("name") == word]
+    if len(hits) > 1:
+        ids = " or ".join(clean(s.get("id")) for s in hits)
+        raise Exit(1, f"{len(hits)} sandboxes are named {clean(word)}. Use an id: {ids}")
+    if not hits:
+        raise Exit(1, f"You have no sandbox named {clean(word)}. See them: {me()} sandbox list")
+    return checked(hits[0])
 
 
 def parse(args: list[str], options: dict[str, type]) -> tuple[dict[str, Any], list[str]]:
@@ -254,7 +302,7 @@ def parse(args: list[str], options: dict[str, type]) -> tuple[dict[str, Any], li
             positionals.append(a)
             continue
         name, eq, value = a[2:].partition("=") if a.startswith("--") else (a, "", "")
-        if name in ("json", "help"):
+        if name in ("json", "help") or options.get(name) is bool:
             if eq:
                 raise usage_error(f"Option '--{name}' does not take an argument.")
             values[name] = True
@@ -304,17 +352,17 @@ def exit_code(code: Any) -> int:
 
 
 def is_terminal() -> bool:
-    """Both ends are a terminal: what ssh needs, and what makes create open a harness."""
+    """Both ends are a terminal: what ssh and run's OpenCode need, and what makes create open a harness."""
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def npm_line(sid: str) -> str:
-    return f"A live terminal from Windows needs the npm package: npx tensorfactory sandbox ssh {sid}"
+def npm_line(command: str) -> str:
+    return f"A live terminal from Windows needs the npm package: npx tensorfactory sandbox {command}"
 
 
 def plan(words: list[str]) -> dict[str, Any] | None:
-    """What run (and create's command) runs: {command, args, file, remote}; `file` is the local file to upload first,
-    or None. None for anything that is neither a local file nor a program name (the old prompt form)."""
+    """What run runs: {command, args, file, remote}; `file` is the local file to upload first, or None. None for
+    anything that is neither a local file nor a program name (a prompt)."""
     first, rest = words[0], words[1:]
     at = 1 if first in INTERPRETERS and rest else 0
     local = Path(words[at])
@@ -348,32 +396,32 @@ def connect_attach(ctx: dict[str, Any], sid: str) -> attach.Socket:
         raise Exit(1, f"Couldn't reach {_origin(client.base_url)}: {e}.") from None
 
 
-def outcome(sid: str, result: tuple[str, Any] | None) -> int:
+def outcome(s: dict[str, Any], result: tuple[str, Any] | None) -> int:
     """The exit code of a finished session, or the Exit for an error from the API or a lost connection."""
     if result is None or result[0] == "closed":
-        raise Exit(1, f"Connection lost. The sandbox may still be running: {me()} sandbox ssh {sid}")
+        raise Exit(1, f"Connection lost. The sandbox may still be running: {me()} sandbox ssh {label(s)}")
     if result[0] == "error":
         raise Exit(1, clean(result[1]))
     return exit_code(result[1])
 
 
-def running(ctx: dict[str, Any], sid: str) -> dict[str, Any]:
-    """The sandbox, resumed first when it is stopped, with one line saying so."""
-    _, s = call(ctx, "GET", f"/sandboxes/{sid}")
-    s = s if isinstance(s, dict) else {}
+def running(ctx: dict[str, Any], word: str) -> dict[str, Any]:
+    """The sandbox `word` names, resumed first when it is stopped, with one line saying so."""
+    s = find(ctx, word)
+    if "status" not in s:
+        s = checked(call(ctx, "GET", f"/sandboxes/{s['id']}")[1])
     if s.get("status") != "stopped":
         return s
-    sys.stderr.write(f"Sandbox {sid} is stopped. Resuming it.\n")
-    _, s = or_say(charged(s, "may still run"), lambda: call(ctx, "POST", f"/sandboxes/{sid}/resume", None, 120))
-    ctx["started"] = s if isinstance(s, dict) else {}
+    sys.stderr.write(f"Sandbox {label(s)} is stopped. Resuming it.\n")
+    ctx["started"] = checked(or_say(charged(s, "may still run"),
+                                    lambda: call(ctx, "POST", f"/sandboxes/{s['id']}/resume", None, 120))[1])
     return ctx["started"]
 
 
 def charged(s: dict[str, Any], runs: str) -> str:
     """For a sandbox this command started: that it `runs` and is charged, when it stops by itself and how to stop it."""
-    sid = clean(s.get("id"))
-    return (f"Sandbox {sid} {runs} and is charged until it is idle for {clean(s.get('idle_timeout_s'))} s. "
-            f"Stop it now: {me()} sandbox stop {sid}\n")
+    return (f"Sandbox {label(s)} {runs} and is charged until it is idle for {clean(s.get('idle_timeout_s'))} s. "
+            f"Stop it now: {me()} sandbox stop {label(s)}\n")
 
 
 def left_running(ctx: dict[str, Any]) -> str:
@@ -451,17 +499,17 @@ def guarded(ctx: dict[str, Any], note: str, work: Callable[[], int]) -> int:
                 os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
 
 
-def upload(ctx: dict[str, Any], sid: str, file: Path, remote: str) -> None:
+def upload(ctx: dict[str, Any], s: dict[str, Any], file: Path, remote: str) -> None:
     """Uploads a local file to `remote` through attach: sh -c 'cat > "$0"', 8 KiB stdin frames, then close_stdin."""
-    ws = connect_attach(ctx, sid)
+    ws = connect_attach(ctx, s["id"])
     frame = {"type": "start", "command": "sh", "args": ["-c", 'cat > "$0"', remote], "tty": False}
     with open(file, "rb") as f:
-        code = outcome(sid, attach.run(ws, frame, f.read, sys.stdout, sys.stderr))
+        code = outcome(s, attach.run(ws, frame, f.read, sys.stdout, sys.stderr))
     if code != 0:
         raise Exit(1, f"Couldn't upload {clean(str(file))} to {remote} (exit {code}).")
 
 
-def run_program(ctx: dict[str, Any], sid: str, p: dict[str, Any]) -> int:
+def run_program(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int:
     """Runs one program without a tty: its stdout and stderr go to ours, our stdin goes to it when it is not a
     terminal. Answers its exit code, or ctx["halted"] when a signal ended it (guarded)."""
     frame = {"type": "start", "command": p["command"], "args": p["args"], "tty": False}
@@ -475,46 +523,79 @@ def run_program(ctx: dict[str, Any], sid: str, p: dict[str, Any]) -> int:
         if ctx["halted"]:
             return ctx["halted"]
         if p["file"]:
-            upload(ctx, sid, p["file"], p["remote"])
-        result = attach.run(connect_attach(ctx, sid), frame, source, sys.stdout, sys.stderr, more)
+            upload(ctx, s, p["file"], p["remote"])
+        result = attach.run(connect_attach(ctx, s["id"]), frame, source, sys.stdout, sys.stderr, more)
         if result is not None and result[0] == "closed":
             ctx["halt"](1)
-        return outcome(sid, result)
+        return outcome(s, result)
     except KeyboardInterrupt:
         return ctx["halted"]
     finally:
         ctx["open"] = False
 
 
-def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str]) -> int:
+def background(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int:
+    """run --bg: starts the program and leaves it and the sandbox running. The sandbox's name goes to stdout alone, for
+    a script, and what to do next to stderr. A program that ends at once shows its output, and its exit code is ours."""
+    try:
+        ctx["open"] = True
+        if ctx["halted"]:
+            return ctx["halted"]
+        if p["file"]:
+            upload(ctx, s, p["file"], p["remote"])
+        what = clean(p["file"].name if p["file"] else p["command"].rsplit("/", 1)[-1])
+        command = " ".join(shell_quote(w) for w in ["sh", "-c", BACKGROUND, "sh", p["command"], *p["args"]])
+        _, out = call(ctx, "POST", f"/sandboxes/{s['id']}/exec", {"command": command, "timeout_s": 30}, 90)
+    except KeyboardInterrupt:
+        return ctx["halted"]
+    finally:
+        ctx["open"] = False
+    out = out if isinstance(out, dict) else {}
+    n, it = me(), label(s)
+    sys.stdout.write(f"{clean(s.get('name') or s['id'])}\n")
+    if out.get("exit_code") != 0:
+        raise Exit(1, f"Couldn't start {what} in the background: {clean(out.get('stderr'))}")
+    ended = re.fullmatch(r"ended (\d*)\n(.*)", str(out.get("stdout")), re.DOTALL)
+    if ended:
+        code = exit_code(int(ended[1] or 1))
+        say(f"{ended[2]}{what} has already ended, with exit code {code}.\n{charged(s, 'runs')}")
+        return code
+    say(f"""{what} runs in the background in sandbox {it}.
+Go into it:       {n} sandbox attach {it}   (Ctrl-B, then D, leaves it running)
+Stop the sandbox: {n} sandbox stop {it}
+It costs {price(s.get('price_per_hour_usd'))} until it stops: when you stop it, or after {clean(s.get('idle_timeout_s'))} s with nobody connected.
+The program pauses then, and goes on when you attach again.
+""")
+    return 0
+
+
+def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], again: str = "ssh") -> int:
     """Opens `words` with a tty in our terminal. When it ends, says how long the sandbox stays up and how to come
     back, also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). The
     terminal is already back to normal when anything is printed."""
-    sid = s["id"]
-    ws = or_say(charged(s, "runs") if ctx["started"] else "", lambda: connect_attach(ctx, sid))
+    ws = or_say(charged(s, "runs") if ctx["started"] else "", lambda: connect_attach(ctx, s["id"]))
     env_term = os.environ.get("TERM", "")
     term = env_term if TERM_RE.fullmatch(env_term) else "xterm-256color"
     frame = {"type": "start", "command": words[0], "args": words[1:], "tty": True, "term": term}
     result = attach.terminal(ws, frame)
     n = me()
     idle = f"idle for {clean(s.get('idle_timeout_s'))} s. "
-    following = f"Stop it now: {n} sandbox stop {sid}. Open it again: {n} sandbox ssh {sid}"
-    back = f"The sandbox runs until it is {idle}{following}"
+    following = f"Stop it now: {n} sandbox stop {label(s)}. Open it again: {n} sandbox {again} {label(s)}"
+    back = f"Sandbox {label(s)} runs until it is {idle}{following}"
     if result is not None and result[0] == "error":
         ctx["started"] = None  # said here
         # it may be the sandbox that ended, so this does not say that it runs
         raise Exit(1, f"{clean(result[1])}\nA sandbox stops when it is {idle}{following}")
-    code = outcome(sid, result)
+    code = outcome(s, result)
     sys.stderr.write(back + "\n")
     return code
 
 
-def run_then_stop(ctx: dict[str, Any], sid: str, p: dict[str, Any]) -> int:
-    """create's command form: runs the program, then stops the sandbox whatever happened, and says how to come
-    back."""
-    say(f"Created sandbox {sid}.\n")
+def run_then_stop(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int:
+    """run in a new sandbox: runs the program, then stops the sandbox whatever happened, and says how to come back."""
+    say(f"Created sandbox {label(s)}.\n")
     try:
-        code = run_program(ctx, sid, p)
+        code = run_program(ctx, s, p)
     except KeyboardInterrupt:  # as the program ended
         code = ctx["halted"]
     except Exit as e:
@@ -522,33 +603,17 @@ def run_then_stop(ctx: dict[str, Any], sid: str, p: dict[str, Any]) -> int:
         code = e.code
     n = me()
     try:
-        call(ctx, "POST", f"/sandboxes/{sid}/stop", None, 120)
+        call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, 120)
     except Exit as e:
-        say(f"Couldn't stop sandbox {sid}: {e.message} Stop it: {n} sandbox stop {sid}\n")
+        say(f"Couldn't stop sandbox {label(s)}: {e.message} Stop it: {n} sandbox stop {label(s)}\n")
         return code or 1
-    say(f"Stopped sandbox {sid}. It is not charged while stopped, and its files stay. "
-        f"Open it: {n} sandbox ssh {sid}. Delete it: {n} sandbox rm {sid}\n")
+    say(f"Stopped sandbox {label(s)}. It is not charged while stopped, and its files stay. "
+        f"Open it: {n} sandbox ssh {label(s)}. Delete it: {n} sandbox rm {label(s)}\n")
     return code
 
 
-def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
-    cut = args.index("--") if "--" in args else len(args)
-    values, positionals = parse(args[:cut], {"size": str, "model": str, "name": str, "allow": list, "idle": str,
-                                             "tools": str, "open": str})
-    if values.get("help"):
-        return help_text()
-    if positionals:
-        raise usage_error(f"create takes options, and a file or program after '--' (got '{clean(positionals[0])}').")
-    harness = values.get("open", "opencode")
-    if harness not in HARNESSES:
-        raise usage_error(f"--open takes opencode, omp, pi, shell or none (got '{clean(harness)}').")
-    words = args[cut + 1:] if cut < len(args) else None
-    if words is not None and values.get("json"):
-        raise usage_error("create takes --json or a command after '--', not both.")
-    p = plan(words) if words else None
-    if words is not None and not p:
-        raise usage_error("create takes a file or a program after '--'.")
-    # Exactly the flags given, so the API owns every default.
+def made_of(values: dict[str, Any], harness: str | None) -> dict[str, Any]:
+    """The create call's body from the options given, so the API owns every default. `harness` opens in it, if any."""
     body: dict[str, Any] = {k: values[k] for k in ("size", "model", "name") if k in values}
     if "allow" in values:
         body["allow_hosts"] = values["allow"]
@@ -558,33 +623,113 @@ def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
         body["tools"] = [t.strip() for t in values["tools"].split(",") if t.strip()]
     if harness in ("omp", "pi") and harness not in body.get("tools", []):
         body["tools"] = [*body.get("tools", []), harness]
-    ctx["client"] = connect()
-    hint = f"The sandbox may still be starting. Check it with: {me()} sandbox list"
+    return body
 
-    def make() -> tuple[str, dict[str, Any]]:
-        text, s = call(ctx, "POST", "/sandboxes", body, _tools_wait(body.get("tools")), hint)
-        return text, s if isinstance(s, dict) else {}
 
-    def checked(sid: Any) -> str:
-        if not ID_RE.fullmatch(str(sid)):
-            raise Exit(1, "TensorFactory sent a sandbox id this command cannot use.")
-        return str(sid)
+def starting() -> str:
+    return f"The sandbox may still be starting. Check it with: {me()} sandbox list"
 
-    if p:
-        return guarded(ctx, "Stopping the sandbox. This can take a moment.\n",
-                       lambda: run_then_stop(ctx, checked(make()[1].get("id")), p))
-    text, s = or_say(f"{hint}\n", make)
-    wants_live = not ctx["json"] and harness != "none" and is_terminal()
-    if not (wants_live and attach.LIVE):
-        emit(ctx, text, s, describe)
-        if wants_live and ID_RE.fullmatch(str(s.get("id"))):
-            sys.stderr.write(npm_line(s["id"]) + "\n")
-        return 0
-    checked(s.get("id"))
+
+def make(ctx: dict[str, Any], body: dict[str, Any]) -> tuple[str, Any]:
+    return call(ctx, "POST", "/sandboxes", body, _tools_wait(body.get("tools")), starting())
+
+
+def opened(ctx: dict[str, Any], s: dict[str, Any], harness: str) -> int:
+    """Opens `harness` in the sandbox just made, after its name, its price and how to stop it."""
     ctx["started"] = s
-    sys.stdout.write(rows([("id", s["id"]), ("price", price(s.get("price_per_hour_usd")))]))
+    sys.stdout.write(rows([("name" if s.get("name") else "id", clean(s.get("name") or s["id"])),
+                           ("price", price(s.get("price_per_hour_usd"))),
+                           ("stop it", f"{me()} sandbox stop {label(s)}")]))
+    sys.stdout.flush()
     sys.stderr.write(f"Opening {NAMES[harness]}.\n")
     return open_terminal(ctx, s, HARNESSES[harness] or [])
+
+
+def own_end(args: list[str], options: dict[str, type]) -> int:
+    """Where run's own options end: at '--' or at the first word, both the program's."""
+    i = 0
+    while i < len(args) and args[i] != "--" and args[i].startswith("-"):
+        i += 2 if options.get(args[i][2:]) in (str, list) else 1
+    return min(i, len(args))
+
+
+def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
+    """Everything from the program's name on belongs to it, so its own options (python3 -c ...) are not read here."""
+    options = {**MAKE, "in": str, "bg": bool}
+    cut = own_end(args, options)
+    values, _ = parse(args[:cut], options)
+    if values.get("help"):
+        return help_text()
+    if values.get("json"):
+        raise usage_error("run takes no --json.")
+    words = args[cut + 1:] if args[cut:cut + 1] == ["--"] else args[cut:]
+    if words and SANDBOX_ID.fullmatch(words[0]):
+        raise usage_error(f"To use a sandbox you have: {me()} sandbox run --in {words[0]} <file or program>")
+    harness = values.get("open", "opencode")
+    if harness not in NAMES:
+        raise usage_error(f"--open takes opencode, omp, pi or shell (got '{clean(harness)}').")
+    if words and "open" in values:
+        raise usage_error("run takes --open or a program, not both.")
+    if not words and values.get("bg"):
+        raise usage_error("--bg needs a file or a program to start.")
+    if not words and not is_terminal():
+        raise usage_error(f"Without a terminal, run needs a file or a program: {me()} sandbox run job.py")
+    extra = next((k for k in MAKE if k != "open" and k in values), None) if "in" in values else None
+    if extra:
+        raise usage_error(f"--in uses a sandbox you have, so it takes no --{extra}.")
+    p = plan(words) if words else None
+    if words and not p:
+        raise Exit(2, f"run takes a file or a program. To give OpenCode a task: {me()} sandbox run opencode run '<task>'")
+    if not p and not attach.LIVE:
+        raise Exit(1, npm_line("run"))
+    body = made_of(values, None if p else harness)
+    ctx["client"] = connect()
+    if "in" in values:
+        s = running(ctx, values["in"])
+        if not p:
+            return open_terminal(ctx, s, HARNESSES[harness] or [])
+
+        def work() -> int:
+            if values.get("bg"):
+                return background(ctx, s, p)
+            code = run_program(ctx, s, p)
+            if ctx["started"]:
+                say(charged(ctx["started"], "runs"))
+            return code
+
+        return guarded(ctx, "", work)
+    if p and not values.get("bg"):
+        return guarded(ctx, "Stopping the sandbox. This can take a moment.\n",
+                       lambda: run_then_stop(ctx, checked(make(ctx, body)[1]), p))
+    if values.get("bg"):
+        body.setdefault("idle_timeout_s", BACKGROUND_IDLE_S)
+    s = checked(or_say(f"{starting()}\n", lambda: make(ctx, body))[1])
+    if not p:
+        return opened(ctx, s, harness)
+    ctx["started"] = s
+    return guarded(ctx, charged(s, "runs"), lambda: background(ctx, s, p))
+
+
+def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
+    values, positionals = parse(args, MAKE)
+    if values.get("help"):
+        return help_text()
+    if positionals:
+        raise usage_error(f"create takes options only (got '{clean(positionals[0])}'). "
+                          f"To run something: {me()} sandbox run <file or program>")
+    harness = values.get("open", "opencode")
+    if harness not in HARNESSES:
+        raise usage_error(f"--open takes opencode, omp, pi, shell or none (got '{clean(harness)}').")
+    body = made_of(values, harness)
+    ctx["client"] = connect()
+    text, s = or_say(f"{starting()}\n", lambda: make(ctx, body))
+    wants_live = not ctx["json"] and harness != "none" and is_terminal()
+    if wants_live and attach.LIVE:
+        return opened(ctx, checked(s), harness)
+    emit(ctx, text, s, describe)
+    if wants_live:
+        sys.stderr.write(npm_line(f"ssh {label(checked(s))}") + "\n")
+    return 0
 
 
 def cmd_list(ctx: dict[str, Any], args: list[str]) -> int | str:
@@ -607,9 +752,9 @@ def cmd_get(ctx: dict[str, Any], args: list[str]) -> int | str:
     values, positionals = parse(args, {})
     if values.get("help"):
         return help_text()
-    sid = one_id(positionals, "get")
+    name = one_name(positionals, "get")
     ctx["client"] = connect()
-    emit(ctx, *call(ctx, "GET", f"/sandboxes/{sid}"), describe)
+    emit(ctx, *call(ctx, "GET", f"/sandboxes/{find(ctx, name)['id']}"), describe)
     return 0
 
 
@@ -618,18 +763,33 @@ def cmd_exec(ctx: dict[str, Any], args: list[str]) -> int | str:
     if "--" not in args:
         if parse(args, options)[0].get("help"):
             return help_text()
-        raise usage_error("exec needs the command after '--', for example: exec <id> -- uname -a")
+        raise usage_error("exec needs the command after '--', for example: exec <name> -- uname -a")
     cut = args.index("--")
     values, positionals = parse(args[:cut], options)
     if values.get("help"):
         return help_text()
-    sid = one_id(positionals, "exec")
+    name = one_name(positionals, "exec")
     words = args[cut + 1:]
     if not words:
         raise usage_error("exec needs a command after '--'.")
     timeout = whole_number("--timeout", values["timeout"]) if "timeout" in values else None
     ctx["client"] = connect()
-    return run_exec(ctx, sid, " ".join(shell_quote(w) for w in words), values.get("cwd"), timeout)
+    return run_exec(ctx, find(ctx, name)["id"], " ".join(shell_quote(w) for w in words), values.get("cwd"), timeout)
+
+
+def cmd_attach(ctx: dict[str, Any], args: list[str]) -> int | str:
+    values, positionals = parse(args, {})
+    if values.get("help"):
+        return help_text()
+    name = one_name(positionals, "attach")
+    if values.get("json"):
+        raise usage_error("attach takes no --json.")
+    if not is_terminal():
+        raise usage_error("attach needs a terminal.")
+    if not attach.LIVE:
+        raise Exit(1, npm_line(f"attach {shell_quote(clean(name))}"))
+    ctx["client"] = connect()
+    return open_terminal(ctx, running(ctx, name), ATTACH, "attach")
 
 
 def cmd_ssh(ctx: dict[str, Any], args: list[str]) -> int | str:
@@ -637,45 +797,18 @@ def cmd_ssh(ctx: dict[str, Any], args: list[str]) -> int | str:
     values, positionals = parse(args[:cut], {})
     if values.get("help"):
         return help_text()
-    sid = one_id(positionals, "ssh")
+    name = one_name(positionals, "ssh")
     if values.get("json"):
         raise usage_error("ssh takes no --json.")
     words = args[cut + 1:] if cut < len(args) else ["bash", "-l"]
     if not words:
         raise usage_error("ssh needs a program after '--'.")
     if not is_terminal():
-        raise usage_error(f"ssh needs a terminal. Without one: {me()} sandbox run {sid} <file or program>")
+        raise usage_error(f"ssh needs a terminal. Without one: {me()} sandbox run --in {shell_quote(clean(name))} <file or program>")
     if not attach.LIVE:
-        raise Exit(1, npm_line(sid))
+        raise Exit(1, npm_line(f"ssh {shell_quote(clean(name))}"))
     ctx["client"] = connect()
-    return open_terminal(ctx, running(ctx, sid), words)
-
-
-def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
-    """Everything after the id belongs to the program, so its own options (python3 -c ...) are not read here."""
-    if args[:1] in (["--help"], ["-h"]):
-        return help_text()
-    if not args:
-        raise usage_error("run needs a sandbox id and a file or program.")
-    sid, rest = args[0], args[1:]
-    if not ID_RE.fullmatch(sid):
-        raise usage_error(f"'{clean(sid)}' is not a sandbox id.")
-    words = rest[1:] if rest[:1] == ["--"] else rest
-    if not words:
-        raise usage_error("run needs a file or a program after the sandbox id.")
-    p = plan(words)
-    if not p:
-        raise Exit(2, f"run takes a file or a program. To talk to OpenCode: {me()} sandbox ssh {sid} -- opencode")
-    ctx["client"] = connect()
-    running(ctx, sid)
-
-    def work() -> int:
-        code = run_program(ctx, sid, p)
-        if ctx["started"]:
-            say(charged(ctx["started"], "runs"))
-        return code
-
-    return guarded(ctx, "", work)
+    return open_terminal(ctx, running(ctx, name), words)
 
 
 def change(command: str, method: str, suffix: str) -> Callable[[dict[str, Any], list[str]], int | str]:
@@ -683,23 +816,24 @@ def change(command: str, method: str, suffix: str) -> Callable[[dict[str, Any], 
         values, positionals = parse(args, {})
         if values.get("help"):
             return help_text()
-        sid = one_id(positionals, command)
+        name = one_name(positionals, command)
         ctx["client"] = connect()
-        text, data = call(ctx, method, f"/sandboxes/{sid}{suffix}", None, 120)
+        text, data = call(ctx, method, f"/sandboxes/{find(ctx, name)['id']}{suffix}", None, 120)
         s = data if isinstance(data, dict) else {}
-        emit(ctx, text, data, lambda _: f"{clean(s.get('id'))}  {clean(s.get('status'))}\n")
+        emit(ctx, text, data, lambda _: f"{clean(s.get('name') or s.get('id'))}  {clean(s.get('status'))}\n")
         return 0
 
     return run
 
 
 COMMANDS = {
+    "run": cmd_run,
+    "attach": cmd_attach,
     "create": cmd_create,
     "list": cmd_list,
     "get": cmd_get,
     "exec": cmd_exec,
     "ssh": cmd_ssh,
-    "run": cmd_run,
     "stop": change("stop", "POST", "/stop"),
     "resume": change("resume", "POST", "/resume"),
     "rm": change("rm", "DELETE", ""),
@@ -714,7 +848,7 @@ def main(argv: list[str]) -> int:
             stream.reconfigure(errors="replace")
     command, args = (argv[0], argv[1:]) if argv else (None, [])
     cut = args.index("--") if "--" in args else len(args)
-    # run hands every word after its id to the program, so a --json there is the program's.
+    # run takes no --json, and one after the program's name is the program's.
     # started: the sandbox this command started and leaves running. halted, open: guarded.
     ctx: dict[str, Any] = {"json": command != "run" and "--json" in args[:cut], "client": None, "started": None,
                            "halted": 0, "open": False}

@@ -99,14 +99,16 @@ Sandboxes are for professional use only. Before your first one, accept
 The commands come with the npm package (`npm install -g tensorfactory`), under the short name `tf`:
 
 ```sh
-tf sandbox create --size m --allow pypi.org     # in a terminal: opens OpenCode in it (--open omp|pi|shell|none)
-tf sandbox create -- job.py                      # runs job.py in a new sandbox, then stops it
-tf sandbox ssh sbx_...                           # a live terminal in it, bash -l by default
-tf sandbox run sbx_... job.py --fast             # uploads job.py, runs it with python3, exits with its exit code
-tf sandbox exec sbx_... -- uname -a              # exits with the command's exit code
-tf sandbox stop sbx_...                          # resume it later with: tf sandbox resume sbx_...
-tf sandbox rm sbx_...
+tf sandbox run                       # a new sandbox with OpenCode open in it (--open omp, pi or shell)
+tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then stops it
+tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
+tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
+tf sandbox ssh sleepy-otter          # another terminal in the same sandbox
+tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
+tf sandbox rm sleepy-otter
 ```
+
+A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`.
 
 `tf` is also a common alias for Terraform. If yours is taken, `tensorfactory sandbox` is the same command.
 `tf sandbox --help` lists every option. The sandbox commands need only Node and are tested on Windows in CI. The

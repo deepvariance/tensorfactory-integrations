@@ -147,11 +147,14 @@ tf uninstall            # takes TensorFactory out of your tools
 tf remove               # also deletes the saved key and setup records
 tf feedback             # prepares a draft for you to send
 tf update               # looks for a new version and installs it
-tf sandbox create --size m --allow pypi.org     # in a terminal: opens OpenCode in it
-tf sandbox ssh sbx_...                           # a live terminal in it
-tf sandbox run sbx_... job.py                    # uploads job.py and runs it with python3
-tf sandbox exec sbx_... -- uname -a
+tf sandbox run          # a new sandbox with OpenCode open in it
+tf sandbox run job.py   # uploads job.py, runs it in a new sandbox, then stops it
+tf sandbox run --bg opencode     # starts it in the background and prints the sandbox's name
+tf sandbox attach sleepy-otter   # goes into it. Ctrl-B, then D, leaves it running
+tf sandbox ssh sleepy-otter      # another terminal in the same sandbox
 ```
+
+A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. `tf sandbox --help` lists the rest.
 
 In every model list you can type part of a name to narrow it down.
 
@@ -169,8 +172,8 @@ tensorfactory.exe opencode --uninstall
 Windows setup needs Windows PowerShell 5.1 and permission to run local scripts. If your policy blocks them,
 ask your administrator. Install the coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
 for the source command, key access and tool-specific steps. The Python client and `tf sandbox` need only Python.
-On Windows, `tf sandbox ssh` and the terminal that `create` opens need the npm package
-(`npx tensorfactory sandbox ssh <id>`). Every other sandbox command works from Python there too.
+On Windows, the commands that open a terminal (`tf sandbox run` without a program, `attach` and `ssh`) need the npm
+package, for example `npx tensorfactory sandbox run`. Every other sandbox command works from Python there too.
 
 `tf login` saves a key in `~/.config/tensorfactory/api_key`, readable only by you. In scripts and CI, set
 `TENSORFACTORY_API_KEY` instead. The OpenAI SDKs work as well, with `base_url="https://api.tensorfactory.ai/v1"`.
