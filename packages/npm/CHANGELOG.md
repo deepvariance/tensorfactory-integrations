@@ -2,7 +2,7 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
-## Unreleased
+## 0.5.1 (2026-12-25)
 
 - Setup writes each model's size for OpenCode and Kilo Code. Before, OpenCode took every model for 200,000 tokens, so a
   long chat could fail on a smaller model and was shortened far too early on a 1M one. To get it, run `tf opencode` or
