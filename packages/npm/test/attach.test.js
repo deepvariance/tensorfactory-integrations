@@ -697,7 +697,7 @@ const RESET = '\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\
 
 /**
  * Runs `sandbox ssh` (or `args`) in a real pty, 24x80, from a shell that saves `stty -a` before and after. The driver types Ctrl-C
- * once `typeAt` shows, and resizes to 50x132 once "ctrl-c reached" shows. Answers the exit status, all
+ * once `typeAt` shows (never, for a text that does not: a key at the cut would reach the CLI itself), and resizes to 50x132 once "ctrl-c reached" shows. Answers the exit status, all
  * the pty showed, and whether the terminal's modes came back as they were.
  */
 async function sshInPty(args = ['ssh', ID], typeAt = 'hello from the sandbox') {
@@ -806,7 +806,7 @@ test('a cut connection in a live terminal undoes what the program did to the scr
     conn.out('\x1b[?1049h\x1b[?25lhello from the sandbox');
     setTimeout(() => conn.socket.destroy(), 300);
   };
-  const r = await sshInPty();
+  const r = await sshInPty(['ssh', ID], 'nobody types');
   assert.match(r.stdout, /Connection lost\..*\r?\nexit=1/);
   assert.ok(r.stdout.indexOf(RESET) > 0 && r.stdout.indexOf(RESET) < r.stdout.indexOf('Connection lost'), 'before the message');
   assert.ok(r.restored);
@@ -822,7 +822,7 @@ test('a live terminal the API ends for idleness says how to open it again, after
       conn.frame(0x8, Buffer.from([0x03, 0xf3]));
     }, 300);
   };
-  const r = await sshInPty();
+  const r = await sshInPty(['ssh', ID], 'nobody types');
   assert.equal(r.status, 0, r.stdout);
   assert.match(r.stdout, new RegExp(`${message}\\r?\\nA sandbox stops when it is idle for 300 s\\. Stop it now: tensorfactory sandbox stop ${ID}\\. Open it again: tensorfactory sandbox ssh ${ID}\\r?\\nexit=1`));
   assert.ok(r.restored, 'the terminal is put back first');

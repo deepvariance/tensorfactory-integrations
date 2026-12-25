@@ -681,7 +681,7 @@ class AttachTest(unittest.TestCase):
             time.sleep(0.3)
             conn.drop()
         self.api.sockets[ATTACH] = program
-        _, text, _, restored = self.ssh_in_pty()
+        _, text, _, restored = self.ssh_in_pty(type_at=b"nobody types")
         self.assertRegex(text, r"Connection lost\..*\r?\nexit=1")
         self.assertTrue(0 < text.find(RESET) < text.find("Connection lost"), "before the message")
         self.assertTrue(restored)
@@ -697,7 +697,7 @@ class AttachTest(unittest.TestCase):
             conn.send({"type": "error", "message": message})
             conn.frame(0x8, (1011).to_bytes(2, "big"))
         self.api.sockets[ATTACH] = program
-        status, text, _, restored = self.ssh_in_pty()
+        status, text, _, restored = self.ssh_in_pty(type_at=b"nobody types")
         self.assertEqual(status, 0, text)
         self.assertRegex(text, re.escape(message) + r"\r?\n" + re.escape(
             f"A sandbox stops when it is idle for 300 s. Stop it now: tensorfactory sandbox stop {SID}. "
