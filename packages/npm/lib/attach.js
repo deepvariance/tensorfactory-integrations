@@ -31,6 +31,32 @@ const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 // Undoes what a full-screen program set and could not undo when it was cut off: the alternate screen, a hidden cursor,
 // mouse reports and bracketed paste.
 const RESET = '\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l';
+// Ctrl-Z as a terminal sends it: the plain byte, or the two longer forms a program can ask for (Kitty's and xterm's).
+// With Alt the byte has an Escape before it, which alone would interrupt a coding agent.
+const CTRL_Z = /\x1b?\x1a|\x1b\[122(:\d*)*;(5|69|133|197)(:\d)?u|\x1b\[27;5;122~/g;
+const PASTE_START = '\x1b[200~';
+const PASTE_END = '\x1b[201~';
+
+/** Takes Ctrl-Z out of what is typed, read by read, and leaves a paste as it is. A paste and its marks may span reads. */
+function withoutCtrlZ() {
+  let pasting = false;
+  let tail = ''; // the end of the last read, which may be the start of a mark
+  return (d) => {
+    let rest = d.toString('latin1');
+    let out = '';
+    while (rest) {
+      const all = tail + rest;
+      const at = all.indexOf(pasting ? PASTE_END : PASTE_START);
+      const upTo = at < 0 ? rest.length : at + PASTE_END.length - tail.length;
+      const part = rest.slice(0, upTo);
+      out += pasting ? part : part.replace(CTRL_Z, '');
+      rest = rest.slice(upTo);
+      tail = at < 0 ? all.slice(1 - PASTE_END.length) : '';
+      if (at >= 0) pasting = !pasting;
+    }
+    return Buffer.from(out, 'latin1');
+  };
+}
 
 /**
  * Asks for the WebSocket. Answers {socket} on 101, or {status, text} for any other answer.
@@ -338,12 +364,15 @@ function size(output) {
  * resize of our window is sent on. The terminal is put back on a normal end, an error, SIGINT, SIGTERM and SIGHUP,
  * with RESET first unless the program exited by itself.
  */
-async function terminal(ws, start) {
+async function terminal(ws, start, dropCtrlZ = false) {
   const input = process.stdin;
   const output = process.stdout;
   let restored = false;
   let exited = false;
-  const onData = async (d) => {
+  const typed = dropCtrlZ ? withoutCtrlZ() : (d) => d;
+  const onData = async (data) => {
+    const d = typed(data);
+    if (!d.length) return;
     // A paste can be large: stop reading until its frames are out, within the input window.
     input.pause();
     for (let i = 0; i < d.length; i += CHUNK) await ws.stdin(d.subarray(i, i + CHUNK));
@@ -386,4 +415,4 @@ async function terminal(ws, start) {
   }
 }
 
-module.exports = { open, pump, session, terminal, CHUNK, SIGNALS };
+module.exports = { open, pump, session, terminal, withoutCtrlZ, CHUNK, SIGNALS };

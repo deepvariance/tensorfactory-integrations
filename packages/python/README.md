@@ -147,14 +147,15 @@ tf uninstall            # takes TensorFactory out of your tools
 tf remove               # also deletes the saved key and setup records
 tf feedback             # prepares a draft for you to send
 tf update               # looks for a new version and installs it
-tf sandbox run          # a new sandbox with OpenCode open in it
+tf sandbox run          # a new sandbox with OpenCode open in it. Leaving it stops the sandbox
 tf sandbox run job.py   # uploads job.py, runs it in a new sandbox, then deletes it
 tf sandbox run --bg opencode     # starts it in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter   # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter      # another terminal in the same sandbox
 ```
 
-A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. With `run job.py`
+A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
+stops and its files stay. `tf sandbox run --in sleepy-otter` opens it again. With `run job.py`
 the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
 program is killed, and with `--keep`, it is stopped instead, so its files stay.
 `tf sandbox --help` lists the rest.

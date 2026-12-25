@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import signal
 import socket
 import ssl
@@ -48,6 +49,32 @@ SIGNALS = [getattr(signal, s) for s in ("SIGINT", "SIGTERM", "SIGHUP") if hasatt
 # Undoes what a full-screen program set and could not undo when it was cut off: the alternate screen, a hidden cursor,
 # mouse reports and bracketed paste.
 RESET = b"\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
+# Ctrl-Z as a terminal sends it: the plain byte, or the two longer forms a program can ask for (Kitty's and xterm's).
+# With Alt the byte has an Escape before it, which alone would interrupt a coding agent.
+CTRL_Z = re.compile(rb"\x1b?\x1a|\x1b\[122(:\d*)*;(5|69|133|197)(:\d)?u|\x1b\[27;5;122~")
+PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+
+
+def without_ctrl_z() -> Callable[[bytes], bytes]:
+    """Takes Ctrl-Z out of what is typed, read by read, and leaves a paste as it is. A paste and its marks may span
+    reads."""
+    pasting, tail = False, b""  # tail: the end of the last read, which may be the start of a mark
+
+    def typed(rest: bytes) -> bytes:
+        nonlocal pasting, tail
+        out = b""
+        while rest:
+            both = tail + rest
+            at = both.find(PASTE_END if pasting else PASTE_START)
+            up_to = len(rest) if at < 0 else at + len(PASTE_END) - len(tail)
+            part = rest[:up_to]
+            out += part if pasting else CTRL_Z.sub(b"", part)
+            rest = rest[up_to:]
+            tail = both[1 - len(PASTE_END):] if at < 0 else b""
+            if at >= 0:
+                pasting = not pasting
+        return out
+    return typed
 
 
 class Refused(Exception):
@@ -417,7 +444,7 @@ class _Signal(Exception):
         self.signum = signum
 
 
-def terminal(ws: Socket, frame: dict[str, Any]) -> tuple[str, Any] | None:
+def terminal(ws: Socket, frame: dict[str, Any], drop_ctrl_z: bool = False) -> tuple[str, Any] | None:
     """Runs `frame` with a tty, our terminal in raw mode: every key, Ctrl-C too, goes to the program in the sandbox,
     and a resize of our window is sent on (SIGWINCH). The terminal is put back on a normal end, an error, SIGINT,
     SIGTERM and SIGHUP, with RESET first unless the program exited by itself; after a signal this exits with 128 plus
@@ -448,6 +475,7 @@ def terminal(ws: Socket, frame: dict[str, Any]) -> tuple[str, Any] | None:
         rows, cols = size()
         s.start({**frame, "rows": rows, "cols": cols})
         watch = True
+        typed = without_ctrl_z() if drop_ctrl_z else None
         while not s.done.is_set():
             ready = s.ready.is_set()
             r, _, _ = select.select([fd, wake_r] if watch and ready else [wake_r], [], [])
@@ -459,6 +487,10 @@ def terminal(ws: Socket, frame: dict[str, Any]) -> tuple[str, Any] | None:
                     ws.send({"type": "resize", "rows": rows, "cols": cols})
             if fd in r and not s.done.is_set():
                 data = os.read(fd, CHUNK)
+                if data and typed:
+                    data = typed(data)
+                    if not data:
+                        continue
                 if data:
                     ws.stdin(data)
                 else:

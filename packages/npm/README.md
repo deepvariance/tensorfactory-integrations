@@ -102,7 +102,7 @@ Sandboxes are for professional use only. Before your first one, accept
 [section 9 of the Terms](https://tensorfactory.ai/terms#abliterated-models) in the console.
 
 ```sh
-tf sandbox run                       # a new sandbox with OpenCode open in it
+tf sandbox run                       # a new sandbox with OpenCode open in it. Leaving it stops the sandbox
 tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then deletes it
 tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
@@ -115,11 +115,11 @@ A sandbox gets a random name like `sleepy-otter` unless you give one with `--nam
 
 | Command | What it does |
 |---|---|
-| `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell` |
+| `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell`. When you leave it, the sandbox stops and its files stay |
 | `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). The sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the program is killed, and with `--keep`, it is stopped instead, so its files stay. You get the program's output and exit code, and it reads your stdin when that is not a terminal |
 | `run --bg [options] <file or program> [args]...` | Starts the program in the background, prints the sandbox's name and leaves it running |
-| `run --in <name> ...` | The same in a sandbox you have, which stays running |
-| `attach <name>` | Goes into the program `run --bg` started. Ctrl-B, then D, leaves it running |
+| `run --in <name> ...` | The same in a sandbox you have. Without a program it opens OpenCode there again. A sandbox that was running already is left running |
+| `attach <name>` | Goes into the program `run --bg` started. Ctrl-B, then D, leaves it running, and so does Ctrl-Z in a coding agent |
 | `ssh <name> [-- <program> [args]...]` | Opens a new terminal in the sandbox, `bash -l` unless you name a program |
 | `exec <name> [--cwd <path>] [--timeout <s>] -- <command>` | Runs one command and exits with its exit code |
 | `create [options]` | Makes a sandbox and opens it, as `run` does. In a script, or with `--open none` or `--json`, it only prints it |
