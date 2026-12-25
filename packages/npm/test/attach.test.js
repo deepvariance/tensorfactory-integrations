@@ -1034,15 +1034,22 @@ test("the account's settings choose what run opens and whether leaving deletes, 
   const [opened, body, end, text] = await left(['run']);
   assert.deepEqual([opened, body, end], ['pi', { tools: ['pi'] }, 'DELETE']);
   assert.match(text, /When you leave it, the sandbox and its files are deleted\. To keep them: --keep\n/);
-  assert.match(text, /Deleted sandbox sleepy-otter and its files\.\nexit=0/);
-  assert.equal((await left(['run'], 137))[2], 'POST/stop', 'a killed program never deletes');
+  assert.match(text, /Deleting sandbox sleepy-otter\.\nDeleted sandbox sleepy-otter and its files\.\nexit=0/);
+  const killed = await left(['run'], 137);
+  assert.equal(killed[2], 'POST/stop', 'a killed program never deletes');
+  assert.match(killed[3], /Not deleting sandbox sleepy-otter, because pi did not end by itself\.\nStopped sandbox sleepy-otter\./);
   assert.equal((await left(['run', '--keep']))[2], 'POST/stop');
   assert.deepEqual((await left(['run', '--open', 'opencode'])).slice(0, 3), ['opencode', {}, 'DELETE']);
-  assert.equal((await left(['create']))[2], 'DELETE');
+  const made = await left(['create']);
+  assert.deepEqual([made[0], made[2]], ['pi', 'POST/stop'], 'create follows what opens, and never deletes');
+  const answer = reply;
+  reply = (q) => (q.method === 'DELETE' ? [503, { error: { type: 'x', message: 'Not now.' } }] : answer(q));
+  assert.match((await left(['run']))[3], /Couldn't delete sandbox sleepy-otter: Not now\. It may still run, and is charged until it is idle for 300 s\. Delete it: tensorfactory sandbox rm sleepy-otter\nexit=1/);
+  reply = answer;
   settings = [200, { ...settings[1], on_exit: 'stop', open: 'opencode' }];
   assert.equal((await left(['run', '--rm']))[2], 'DELETE');
   // one that can't be read, or that this version doesn't know, is ours: a stop loses nothing
-  for (settings of [[503, { error: { type: 'x', message: 'No.' } }], [200, { on_exit: 'later', open: 'vim' }]]) {
+  for (settings of [[503, { error: { type: 'x', message: 'No.' } }], [200, { on_exit: 'later', open: 'vim' }], [200, { open: ['pi'] }], [200, [1]], [200, null]]) {
     assert.deepEqual((await left(['run'])).slice(0, 3), ['opencode', {}, 'POST/stop']);
   }
 });

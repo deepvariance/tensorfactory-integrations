@@ -113,7 +113,8 @@ Commands:
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have. One that runs already is left running
       --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
-      --rm                   When you leave it, delete the new sandbox and its files in place of stopping it
+      --rm                   When you leave it, delete the new sandbox in place of stopping it. The files of ssh and
+                             attach in other terminals go too
       --name <name>          Your own name. Without it a new sandbox gets a random one
       --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
       --allow <host>         A host it may reach. Repeat it for more
@@ -700,12 +701,14 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
 def remove(ctx: dict[str, Any], s: dict[str, Any]) -> bool:
     """Deletes a sandbox and says how that went. Answers False when it may still be there."""
     try:
-        call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
+        call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 30)
     except Exit as e:
         if e.gone:
             say(f"Sandbox {label(s)} was deleted meanwhile.\n")
             return True
-        say(f"Couldn't delete sandbox {label(s)}: {e.message} Delete it: {me()} sandbox rm {label(s)}\n")
+        what = f"Sandbox {label(s)} may still be there" if e.late else f"Couldn't delete sandbox {label(s)}"
+        say(f"{what}: {e.message} It may still run, and is charged until it is idle for {clean(s.get('idle_timeout_s'))} s. "
+            f"Delete it: {me()} sandbox rm {label(s)}\n")
         return False
     say(f"Deleted sandbox {label(s)} and its files.\n")
     return True
@@ -741,8 +744,11 @@ def defaults(ctx: dict[str, Any]) -> tuple[str, bool]:
     try:
         mine = call(ctx, "GET", "/sandbox-settings", None, 5)[1]
     except Exit:
+        mine = None
+    if not isinstance(mine, dict):
         return "opencode", False
-    return mine["open"] if mine.get("open") in NAMES else "opencode", mine.get("on_exit") == "delete"
+    harness = mine.get("open")
+    return harness if isinstance(harness, str) and harness in NAMES else "opencode", mine.get("on_exit") == "delete"
 
 
 def made_of(values: dict[str, Any]) -> dict[str, Any]:
@@ -772,7 +778,7 @@ def make(ctx: dict[str, Any], body: dict[str, Any]) -> tuple[str, Any]:
     return call(ctx, "POST", "/sandboxes", body, _tools_wait(body.get("tools")), starting())
 
 
-def opened(ctx: dict[str, Any], s: dict[str, Any], harness: str, rm: bool) -> int:
+def opened(ctx: dict[str, Any], s: dict[str, Any], harness: str, rm: bool = False) -> int:
     """Opens `harness` in the sandbox just made, after its name and price."""
     ctx["started"] = s
     sys.stdout.write(rows([("name" if s.get("name") else "id", clean(s.get("name") or s["id"])),
@@ -787,8 +793,16 @@ def open_stopped(ctx: dict[str, Any], s: dict[str, Any], harness: str, rm: bool 
     then = "the sandbox and its files are deleted. To keep them: --keep" if rm else "the sandbox stops and its files stay."
     sys.stderr.write(f"Opening {NAMES[harness]}. When you leave it, {then}\n")
     again = f"{me()} sandbox run --in {label(s)}{'' if harness == 'opencode' else f' --open {harness}'}"
-    return open_terminal(ctx, s, HARNESSES[harness] or [],
-                         leave=lambda raw: remove(ctx, s) if rm and by_itself(raw) else stop_soon(ctx, s, again))
+
+    def leave(raw: int) -> bool:
+        if rm and by_itself(raw):
+            say(f"Deleting sandbox {label(s)}.\n")
+            return remove(ctx, s)
+        if rm:
+            say(f"Not deleting sandbox {label(s)}, because {NAMES[harness]} did not end by itself.\n")
+        return stop_soon(ctx, s, again)
+
+    return open_terminal(ctx, s, HARNESSES[harness] or [], leave=leave)
 
 
 def own_end(args: list[str], options: dict[str, type]) -> int:
@@ -878,12 +892,13 @@ def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
     body = made_of(values)
     ctx["client"] = connect()
     wants_live = not ctx["json"] and harness != "none" and is_terminal()
-    ours, rm = defaults(ctx) if wants_live and attach.LIVE else ("opencode", False)
-    harness = harness or ours
+    if wants_live and attach.LIVE and harness is None:
+        harness = defaults(ctx)[0]
+    harness = harness or "opencode"
     with_tool(body, harness)
     text, s = or_say(f"{starting()}\n", lambda: make(ctx, body))
     if wants_live and attach.LIVE:
-        return opened(ctx, checked(s), harness, rm)
+        return opened(ctx, checked(s), harness)
     emit(ctx, text, s, describe)
     if wants_live:
         sys.stderr.write(npm_line(f"ssh {label(checked(s))}") + "\n")

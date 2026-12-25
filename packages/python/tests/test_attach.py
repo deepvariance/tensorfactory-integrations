@@ -885,17 +885,53 @@ class AttachTest(unittest.TestCase):
         opened, body, end, text = left("run")
         self.assertEqual((opened, body, end), ("pi", {"tools": ["pi"]}, delete))
         self.assertIn("When you leave it, the sandbox and its files are deleted. To keep them: --keep\n", text)
-        self.assertIn("Deleted sandbox sleepy-otter and its files.\nexit=0", text)
-        self.assertEqual(left("run", code=137)[2], stop, "a killed program never deletes")
+        self.assertIn("Deleting sandbox sleepy-otter.\nDeleted sandbox sleepy-otter and its files.\nexit=0", text)
+        killed = left("run", code=137)
+        self.assertEqual(killed[2], stop, "a killed program never deletes")
+        self.assertIn("Not deleting sandbox sleepy-otter, because pi did not end by itself.\nStopped sandbox sleepy-otter.", killed[3])
         self.assertEqual(left("run", "--keep")[2], stop)
         self.assertEqual(left("run", "--open", "opencode")[:3], ("opencode", {}, delete))
-        self.assertEqual(left("create")[2], delete)
+        self.assertEqual(left("create")[::2], ("pi", stop), "create follows what opens, and never deletes")
+        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({"error": {"type": "x", "message": "Not now."}}, 503)
+        self.assertIn("Couldn't delete sandbox sleepy-otter: Not now. It may still run, and is charged until it is idle for 300 s. "
+                      "Delete it: tensorfactory sandbox rm sleepy-otter\nexit=1", left("run")[3])
+        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({**OTTER, "status": "deleted"})
         self.api.routes[settings] = ok({**mine, "on_exit": "stop", "open": "opencode"})
         self.assertEqual(left("run", "--rm")[2], delete)
         # one that can't be read, or that this version doesn't know, is ours: a stop loses nothing
-        for answer in (ok({"error": {"type": "x", "message": "No."}}, 503), ok({"on_exit": "later", "open": "vim"})):
+        for answer in (ok({"error": {"type": "x", "message": "No."}}, 503), ok({"on_exit": "later", "open": "vim"}),
+                       ok({"open": ["pi"]}), ok([1]), ok(b'"delete"'), ok(b"1")):
             self.api.routes[settings] = answer
             self.assertEqual(left("run")[:3], ("opencode", {}, stop))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_a_closed_window_never_deletes_also_when_the_shell_ignores_hup(self):
+        import pty
+        import select
+        ready = threading.Event()
+
+        def program(conn, start):
+            # a program that ends well as soon as its input does
+            conn.on(lambda m: conn.exit(0) if m["type"] == "close_stdin" else None)
+            conn.send({"type": "ready"})
+            ready.set()
+        self.api.sockets[ATTACH] = program
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
+        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({**OTTER, "status": "deleted"})
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe("sh", ["sh", "-c", 'trap "" HUP; "$@"; :', "sh", sys.executable, "-m", "tensorfactory", "sandbox", "run",
+                              "--rm", "--open", "opencode"], {**self.env(), "TERM": "xterm"})
+        end = time.time() + 20
+        while not ready.is_set() and time.time() < end:  # setting raw mode waits until its output is read
+            if select.select([fd], [], [], 0.05)[0]:
+                os.read(fd, 4096)
+        self.assertTrue(ready.is_set())
+        time.sleep(0.5)
+        os.close(fd)
+        os.waitpid(pid, 0)
+        self.assertNotIn(f"DELETE /v1/sandboxes/{SID}", self.calls())
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
     def test_leaving_opencode_does_not_wait_for_a_slow_stop_and_says_when_a_stop_was_refused(self):

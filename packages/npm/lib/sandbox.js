@@ -114,7 +114,8 @@ Commands:
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have. One that runs already is left running
       --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
-      --rm                   When you leave it, delete the new sandbox and its files in place of stopping it
+      --rm                   When you leave it, delete the new sandbox in place of stopping it. The files of ssh and
+                             attach in other terminals go too
       --name <name>          Your own name. Without it a new sandbox gets a random one
       --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
       --allow <host>         A host it may reach. Repeat it for more
@@ -645,14 +646,15 @@ async function openTerminal(ctx, s, words, again = 'ssh', leave = null) {
 /** Deletes a sandbox and says how that went. Answers false when it may still be there. */
 async function remove(ctx, s) {
   try {
-    await call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 120_000);
+    await call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 30_000);
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     if (err.gone) {
       process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
       return true;
     }
-    process.stderr.write(`Couldn't delete sandbox ${label(s)}: ${err.message} Delete it: ${me()} sandbox rm ${label(s)}\n`);
+    const what = err.late ? `Sandbox ${label(s)} may still be there` : `Couldn't delete sandbox ${label(s)}`;
+    process.stderr.write(`${what}: ${err.message} It may still run, and is charged until it is idle for ${clean(s.idle_timeout_s)} s. Delete it: ${me()} sandbox rm ${label(s)}\n`);
     return false;
   }
   process.stderr.write(`Deleted sandbox ${label(s)} and its files.\n`);
@@ -688,8 +690,8 @@ async function runInNew(ctx, s, p, { bg, keep }) {
  *  an answer they are ours: a stop loses nothing, and the create after this says what is wrong. */
 async function defaults(ctx) {
   try {
-    const mine = (await call(ctx, 'GET', '/sandbox-settings', undefined, 5000)).json;
-    return { open: Object.hasOwn(NAMES, mine.open) ? mine.open : 'opencode', rm: mine.on_exit === 'delete' };
+    const mine = (await call(ctx, 'GET', '/sandbox-settings', undefined, 5000)).json ?? {};
+    return { open: typeof mine.open === 'string' && Object.hasOwn(NAMES, mine.open) ? mine.open : 'opencode', rm: mine.on_exit === 'delete' };
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     return { open: 'opencode', rm: false };
@@ -723,7 +725,7 @@ function make(ctx, body) {
 }
 
 /** Opens `open` in the sandbox just made, after its name and price. */
-function opened(ctx, s, open, rm) {
+function opened(ctx, s, open, rm = false) {
   ctx.started = s;
   process.stdout.write(rows([[s.name ? 'name' : 'id', clean(s.name || s.id)], ['price', price(s.price_per_hour_usd)]]));
   return openStopped(ctx, s, open, rm);
@@ -734,7 +736,14 @@ function opened(ctx, s, open, rm) {
 function openStopped(ctx, s, open, rm = false) {
   process.stderr.write(`Opening ${NAMES[open]}. When you leave it, ${rm ? 'the sandbox and its files are deleted. To keep them: --keep' : 'the sandbox stops and its files stay.'}\n`);
   const again = `${me()} sandbox run --in ${label(s)}${open === 'opencode' ? '' : ` --open ${open}`}`;
-  return openTerminal(ctx, s, HARNESSES[open], 'ssh', (raw) => (rm && byItself(raw) ? remove(ctx, s) : stopSoon(ctx, s, again)));
+  return openTerminal(ctx, s, HARNESSES[open], 'ssh', (raw) => {
+    if (rm && byItself(raw)) {
+      process.stderr.write(`Deleting sandbox ${label(s)}.\n`);
+      return remove(ctx, s);
+    }
+    if (rm) process.stderr.write(`Not deleting sandbox ${label(s)}, because ${NAMES[open]} did not end by itself.\n`);
+    return stopSoon(ctx, s, again);
+  });
 }
 
 /** Where run's own options end: at '--' or at the first word, both the program's. */
@@ -801,11 +810,10 @@ const COMMANDS = {
     const body = madeOf(values);
     Object.assign(ctx, connect());
     const live = !ctx.json && open !== 'none' && terminal();
-    const mine = live ? await defaults(ctx) : {};
-    if (live) open ??= mine.open;
+    if (live) open ??= (await defaults(ctx)).open;
     withTool(body, open);
     const r = await orSay(`${starting()}\n`, () => make(ctx, body));
-    if (live) return opened(ctx, checked(r.json), open, mine.rm);
+    if (live) return opened(ctx, checked(r.json), open);
     print(ctx, r, describe);
     return 0;
   },
