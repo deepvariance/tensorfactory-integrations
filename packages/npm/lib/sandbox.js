@@ -98,7 +98,8 @@ function help() {
 A microVM with OpenCode inside. By default it reaches only TensorFactory's API and the hosts you allow.
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
-  ${n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox
+  ${n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox.
+                                 Choose your own defaults at https://tensorfactory.ai/settings/sandbox-defaults
   ${n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
   ${n} sandbox run --bg opencode   Start a program in the background and leave it running
   ${n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
@@ -113,10 +114,13 @@ Commands:
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have. One that runs already is left running
       --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
+      --rm                   When you leave it, delete the new sandbox in place of stopping it. The files of ssh and
+                             attach in other terminals go too
       --name <name>          Your own name. Without it a new sandbox gets a random one
-      --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
+      --size s|m|l           0.5, 1 or 2 cores (your own default, else m). xl comes later
       --allow <host>         A host it may reach. Repeat it for more
-      --idle <seconds>       It stops after this long with nothing going on (default 300, with --bg 3600)
+      --idle <seconds>       It stops after this long with nothing going on (your own default, else 300.
+                             With --bg 3600)
       --tools <a,b>          Security tools to install (trivy, gitleaks, ...)
       --model <id>           The model OpenCode starts on
   attach <name>          Go into the program run --bg started. Ctrl-B, then D, leaves it running
@@ -614,11 +618,12 @@ The program pauses then, and goes on when you attach again.
 
 /**
  * Opens `words` with a tty in our terminal. When it ends, says how long the sandbox stays up and how to come back,
- * also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). With `open`,
- * the command that opens it again, it stops the sandbox instead. The terminal is already back to normal when anything
- * is printed. Ctrl-Z does not go to a coding agent: it would pause itself, and no shell is there to wake it.
+ * also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). `leave` stops or
+ * deletes the sandbox instead: it gets the program's raw exit code and answers whether that worked. The terminal is
+ * already back to normal when anything is printed. Ctrl-Z does not go to a coding agent: it would pause itself, and no
+ * shell is there to wake it.
  */
-async function openTerminal(ctx, s, words, again = 'ssh', open = '') {
+async function openTerminal(ctx, s, words, again = 'ssh', leave = null) {
   const ws = await orSay(ctx.started ? charged(s, 'runs') : '', () => connectAttach(ctx, s.id));
   const term = TERMS.test(process.env.TERM || '') ? process.env.TERM : 'xterm-256color';
   const start = { type: 'start', command: words[0], args: words.slice(1), tty: true, term };
@@ -631,11 +636,30 @@ async function openTerminal(ctx, s, words, again = 'ssh', open = '') {
     // it may be the sandbox that ended, so this does not say that it runs
     throw new Exit(1, `${clean(r.error)}\nA sandbox stops when it is idle for ${clean(s.idle_timeout_s)} s. ${next}`);
   }
-  const code = exitCode(outcome(s, r));
-  if (!open) process.stderr.write(`${back}\n`);
+  const raw = outcome(s, r);
+  const code = exitCode(raw);
+  if (!leave) process.stderr.write(`${back}\n`);
   // the second of two quick Ctrl-C comes here, after the first ended the program
-  else if (!(await catching(() => {}, () => stopSoon(ctx, s, open)))) return code || 1;
+  else if (!(await catching(() => {}, () => leave(raw)))) return code || 1;
   return code;
+}
+
+/** Deletes a sandbox and says how that went. Answers false when it may still be there. */
+async function remove(ctx, s) {
+  try {
+    await call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 30_000);
+  } catch (err) {
+    if (!(err instanceof Exit)) throw err;
+    if (err.gone) {
+      process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
+      return true;
+    }
+    const what = err.late ? `Sandbox ${label(s)} may still be there` : `Couldn't delete sandbox ${label(s)}`;
+    process.stderr.write(`${what}: ${err.message} It may still run, and is charged until it is idle for ${clean(s.idle_timeout_s)} s. Delete it: ${me()} sandbox rm ${label(s)}\n`);
+    return false;
+  }
+  process.stderr.write(`Deleted sandbox ${label(s)} and its files.\n`);
+  return true;
 }
 
 /**
@@ -659,25 +683,24 @@ async function runInNew(ctx, s, p, { bg, keep }) {
     code = err.code;
     over = err.unstarted === true;
   }
-  const n = me();
-  if (keep || ctx.halted || !over) return (await stopSoon(ctx, s, `${n} sandbox ssh ${label(s)}`)) ? code : code || 1;
-  try {
-    await call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 120_000);
-  } catch (err) {
-    if (!(err instanceof Exit)) throw err;
-    if (err.gone) {
-      process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
-      return code;
-    }
-    process.stderr.write(`Couldn't delete sandbox ${label(s)}: ${err.message} Delete it: ${n} sandbox rm ${label(s)}\n`);
-    return code || 1;
-  }
-  process.stderr.write(`Deleted sandbox ${label(s)} and its files.\n`);
-  return code;
+  const done = keep || ctx.halted || !over ? await stopSoon(ctx, s, `${me()} sandbox ssh ${label(s)}`) : await remove(ctx, s);
+  return done ? code : code || 1;
 }
 
-/** The create call's body from the options given, so the API owns every default. `open` is what opens or runs in it. */
-function madeOf(values, open) {
+/** The account's settings that this command follows: what a new sandbox opens, and whether leaving it deletes it. Without
+ *  an answer they are ours: a stop loses nothing, and the create after this says what is wrong. */
+async function defaults(ctx) {
+  try {
+    const mine = (await call(ctx, 'GET', '/sandbox-settings', undefined, 5000)).json ?? {};
+    return { open: typeof mine.open === 'string' && Object.hasOwn(NAMES, mine.open) ? mine.open : 'opencode', rm: mine.on_exit === 'delete' };
+  } catch (err) {
+    if (!(err instanceof Exit)) throw err;
+    return { open: 'opencode', rm: false };
+  }
+}
+
+/** The create call's body from the options given, so the API owns every other default. */
+function madeOf(values) {
   const body = {};
   if (values.size !== undefined) body.size = values.size;
   if (values.model !== undefined) body.model = values.model;
@@ -685,6 +708,11 @@ function madeOf(values, open) {
   if (values.allow !== undefined) body.allow_hosts = values.allow;
   if (values.idle !== undefined) body.idle_timeout_s = wholeNumber('--idle', values.idle);
   if (values.tools !== undefined) body.tools = values.tools.split(',').map((t) => t.trim()).filter(Boolean);
+  return body;
+}
+
+/** `body` with the tool that `open`, what opens or runs in the sandbox, needs. */
+function withTool(body, open) {
   if ((open === 'omp' || open === 'pi') && !(body.tools || []).includes(open)) body.tools = [...(body.tools || []), open];
   return body;
 }
@@ -698,16 +726,25 @@ function make(ctx, body) {
 }
 
 /** Opens `open` in the sandbox just made, after its name and price. */
-function opened(ctx, s, open) {
+function opened(ctx, s, open, rm = false) {
   ctx.started = s;
   process.stdout.write(rows([[s.name ? 'name' : 'id', clean(s.name || s.id)], ['price', price(s.price_per_hour_usd)]]));
-  return openStopped(ctx, s, open);
+  return openStopped(ctx, s, open, rm);
 }
 
-/** Opens `open` in a sandbox that this command started, and stops the sandbox when the user leaves it. */
-function openStopped(ctx, s, open) {
-  process.stderr.write(`Opening ${NAMES[open]}. When you leave it, the sandbox stops and its files stay.\n`);
-  return openTerminal(ctx, s, HARNESSES[open], 'ssh', `${me()} sandbox run --in ${label(s)}${open === 'opencode' ? '' : ` --open ${open}`}`);
+/** Opens `open` in a sandbox that this command started, and stops the sandbox when the user leaves it. With `rm` it
+ *  deletes it, but only when the program is known to have ended by itself. */
+function openStopped(ctx, s, open, rm = false) {
+  process.stderr.write(`Opening ${NAMES[open]}. When you leave it, ${rm ? 'the sandbox and its files are deleted. To keep them: --keep' : 'the sandbox stops and its files stay.'}\n`);
+  const again = `${me()} sandbox run --in ${label(s)}${open === 'opencode' ? '' : ` --open ${open}`}`;
+  return openTerminal(ctx, s, HARNESSES[open], 'ssh', (raw) => {
+    if (rm && byItself(raw)) {
+      process.stderr.write(`Deleting sandbox ${label(s)}.\n`);
+      return remove(ctx, s);
+    }
+    if (rm) process.stderr.write(`Not deleting sandbox ${label(s)}, because the program ended ${raw < 0 ? 'without an exit code' : `with code ${raw}`}.\n`);
+    return stopSoon(ctx, s, again);
+  });
 }
 
 /** Where run's own options end: at '--' or at the first word, both the program's. */
@@ -723,26 +760,29 @@ function ownEnd(args, options) {
 const COMMANDS = {
   // Everything from the program's name on belongs to it, so its own options (python3 -c ...) are not read here.
   async run(ctx, args) {
-    const options = { ...MAKE, in: { type: 'string' }, bg: { type: 'boolean' }, keep: { type: 'boolean' } };
+    const options = { ...MAKE, in: { type: 'string' }, bg: { type: 'boolean' }, keep: { type: 'boolean' }, rm: { type: 'boolean' } };
     const cut = ownEnd(args, options);
     const { values } = parse(args.slice(0, cut), options);
     if (values.help) return help();
     if (values.json) throw usageError('run takes no --json.');
     let words = args.slice(args[cut] === '--' ? cut + 1 : cut);
     if (SANDBOX_ID.test(words[0])) throw usageError(`To use a sandbox you have: ${me()} sandbox run --in ${words[0]} <file or program>`);
-    let open = values.open ?? 'opencode';
-    if (words.length === 1 && AGENTS.includes(words[0]) && values.open === undefined && !values.bg && terminal()) [[open], words] = [words, []];
-    if (!Object.hasOwn(NAMES, open)) throw usageError(`--open takes opencode, omp, pi or shell (got '${clean(open)}').`);
-    if (words.length && values.open !== undefined) throw usageError('run takes --open or a program, not both.');
+    let { open } = values;
+    if (words.length === 1 && AGENTS.includes(words[0]) && open === undefined && !values.bg && terminal()) [[open], words] = [words, []];
+    if (open !== undefined && !Object.hasOwn(NAMES, open)) throw usageError(`--open takes opencode, omp, pi or shell (got '${clean(open)}').`);
+    if (words.length && open !== undefined) throw usageError('run takes --open or a program, not both.');
+    if (values.keep && values.rm) throw usageError('run takes --keep or --rm, not both.');
+    if (values.bg && values.rm) throw usageError('--bg leaves the program running, so it takes no --rm.');
     if (!words.length && values.bg) throw usageError('--bg needs a file or a program to start.');
     if (!words.length && !terminal()) throw usageError(`Without a terminal, run needs a file or a program: ${me()} sandbox run job.py`);
-    const extra = values.in !== undefined && [...Object.keys(MAKE), 'keep'].find((k) => k !== 'open' && values[k] !== undefined);
+    const extra = values.in !== undefined && [...Object.keys(MAKE), 'keep', 'rm'].find((k) => k !== 'open' && values[k] !== undefined);
     if (extra) throw usageError(`--in uses a sandbox you have, so it takes no --${extra}.`);
     const p = words.length ? plan(words) : null;
     if (words.length && !p) throw new Exit(2, `run takes a file or a program. To give OpenCode a task: ${me()} sandbox run --keep opencode run '<task>'`);
-    const body = madeOf(values, p ? p.command : open);
+    const body = madeOf(values);
     Object.assign(ctx, connect());
     if (values.in !== undefined) {
+      open ??= 'opencode';
       const s = await running(ctx, values.in);
       if (!p) return ctx.started ? openStopped(ctx, s, open) : openTerminal(ctx, s, HARNESSES[open]);
       return guarded(ctx, '', async () => {
@@ -753,19 +793,28 @@ const COMMANDS = {
       });
     }
     if (values.bg) body.idle_timeout_s ??= BACKGROUND_IDLE_S;
-    if (p) return guarded(ctx, 'Stopping the sandbox. This can take a moment.\n', async () => runInNew(ctx, checked((await make(ctx, body)).json), p, values));
-    return opened(ctx, checked((await orSay(`${starting()}\n`, () => make(ctx, body))).json), open);
+    if (p) {
+      withTool(body, p.command);
+      return guarded(ctx, 'Stopping the sandbox. This can take a moment.\n', async () => runInNew(ctx, checked((await make(ctx, body)).json), p, values));
+    }
+    const mine = open !== undefined && (values.keep || values.rm) ? {} : await defaults(ctx);
+    open ??= mine.open;
+    withTool(body, open);
+    return opened(ctx, checked((await orSay(`${starting()}\n`, () => make(ctx, body))).json), open, values.rm || (mine.rm && !values.keep));
   },
   async create(ctx, args) {
     const { values, positionals } = parse(args, MAKE);
     if (values.help) return help();
     if (positionals.length) throw usageError(`create takes options only (got '${clean(positionals[0])}'). To run something: ${me()} sandbox run <file or program>`);
-    const open = values.open ?? 'opencode';
-    if (!Object.hasOwn(HARNESSES, open)) throw usageError(`--open takes opencode, omp, pi, shell or none (got '${clean(open)}').`);
-    const body = madeOf(values, open);
+    let { open } = values;
+    if (open !== undefined && !Object.hasOwn(HARNESSES, open)) throw usageError(`--open takes opencode, omp, pi, shell or none (got '${clean(open)}').`);
+    const body = madeOf(values);
     Object.assign(ctx, connect());
+    const live = !ctx.json && open !== 'none' && terminal();
+    if (live) open ??= (await defaults(ctx)).open;
+    withTool(body, open);
     const r = await orSay(`${starting()}\n`, () => make(ctx, body));
-    if (!ctx.json && open !== 'none' && terminal()) return opened(ctx, checked(r.json), open);
+    if (live) return opened(ctx, checked(r.json), open);
     print(ctx, r, describe);
     return 0;
   },

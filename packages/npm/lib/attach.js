@@ -383,6 +383,8 @@ async function terminal(ws, start, dropCtrlZ = false) {
     if (restored) return;
     restored = true;
     input.off('data', onData);
+    input.off('end', onGone);
+    input.off('error', onGone);
     output.off('resize', onResize);
     if (!exited) output.write(RESET);
     if (input.isTTY) input.setRawMode(false);
@@ -393,6 +395,10 @@ async function terminal(ws, start, dropCtrlZ = false) {
     ws.close(1000);
     process.exit(128 + (os.constants.signals[signal] || 1));
   };
+  // raw mode has no end of input: the terminal is gone, also when the shell ignores SIGHUP
+  const onGone = () => onSignal('SIGHUP');
+  input.on('end', onGone);
+  input.on('error', onGone);
   for (const s of SIGNALS) process.on(s, onSignal);
   process.on('exit', restore);
   try {

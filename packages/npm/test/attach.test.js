@@ -359,6 +359,9 @@ test('run refuses before any call what it cannot do, and says what to type', asy
     [['--open', 'none'], /^--open takes opencode, omp, pi or shell/],
     [['--open', 'constructor'], /^--open takes opencode, omp, pi or shell/],
     [['--in', 'sleepy-otter', '--keep', 'true'], /^--in uses a sandbox you have, so it takes no --keep\./],
+    [['--in', 'sleepy-otter', '--rm', 'true'], /^--in uses a sandbox you have, so it takes no --rm\./],
+    [['--keep', '--rm', 'true'], /^run takes --keep or --rm, not both\./],
+    [['--bg', '--rm', 'true'], /^--bg leaves the program running, so it takes no --rm\./],
     [['--in', 'sleepy-otter', '--size', 's', 'true'], /^--in uses a sandbox you have, so it takes no --size\./],
     [['--sise', 's', 'true'], /--sise/],
     [[ID, 'job.py'], new RegExp(`^To use a sandbox you have: tensorfactory sandbox run --in ${ID} <file or program>\n`)],
@@ -1005,12 +1008,83 @@ test('run in a terminal opens OpenCode in a new sandbox, and leaving it stops th
   assert.match(r.stdout, /name +sleepy-otter\r?\nprice +\$0\.135 an hour\r?\nOpening OpenCode\. When you leave it, the sandbox stops and its files stay\.\r?\n/);
   assert.match(r.stdout, /Stopped sandbox sleepy-otter\. It is not charged while stopped, and its files stay\. Open it: tensorfactory sandbox run --in sleepy-otter\. Delete it: tensorfactory sandbox rm sleepy-otter\r?\nexit=0/);
   assert.equal(starts()[0].command, 'opencode');
-  assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['POST/v1/sandboxes', 'UPGRADE/attach', 'POST/stop']);
-  assert.deepEqual(seen[0].body, {});
+  assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['GET/v1/sandbox-settings', 'POST/v1/sandboxes', 'UPGRADE/attach', 'POST/stop']);
+  assert.deepEqual(seen[1].body, {});
   const pi = await sshInPty(['run', 'pi'], 'nobody types', 'xterm-ghostty');
   assert.deepEqual([starts()[1].command, starts()[1].tty, starts()[1].term], ['pi', true, 'xterm-256color']);
-  assert.deepEqual(seen[3].body, { tools: ['pi'] });
+  assert.deepEqual(seen[5].body, { tools: ['pi'] });
   assert.match(pi.stdout, /Open it: tensorfactory sandbox run --in sleepy-otter --open pi\./);
+});
+
+test("the account's settings choose what run opens and whether leaving deletes, and an option typed wins", { skip: posix.skip || !python }, async () => {
+  let settings = [200, { on_exit: 'delete', open: 'pi', size: 's', idle_timeout_s: 900 }];
+  reply = (q) => (q.method === 'UPGRADE' ? [101] : q.url === '/v1/sandbox-settings' ? settings : [q.url === '/v1/sandboxes' ? 201 : 200, OTTER]);
+  /** What `args` opened, the create's body, the call that ended it and what was printed */
+  const left = async (args, code = 0) => {
+    seen = [];
+    sessions = [];
+    program = (conn) => {
+      conn.send({ type: 'ready' });
+      conn.exit(code);
+    };
+    const { stdout } = await sshInPty(args, 'nobody types');
+    const { method, url } = seen.at(-1);
+    return [starts()[0].command, seen.find((q) => q.method === 'POST').body, method + url.split(ID).at(-1), stdout.replaceAll('\r', '')];
+  };
+  const [opened, body, end, text] = await left(['run']);
+  assert.deepEqual([opened, body, end], ['pi', { tools: ['pi'] }, 'DELETE']);
+  assert.match(text, /When you leave it, the sandbox and its files are deleted\. To keep them: --keep\n/);
+  assert.match(text, /Deleting sandbox sleepy-otter\.\nDeleted sandbox sleepy-otter and its files\.\nexit=0/);
+  const killed = await left(['run'], 137);
+  assert.equal(killed[2], 'POST/stop', 'a killed program never deletes');
+  assert.match(killed[3], /Not deleting sandbox sleepy-otter, because the program ended with code 137\.\nStopped sandbox sleepy-otter\./);
+  assert.equal((await left(['run', '--keep']))[2], 'POST/stop');
+  assert.deepEqual((await left(['run', '--open', 'opencode'])).slice(0, 3), ['opencode', {}, 'DELETE']);
+  const made = await left(['create']);
+  assert.deepEqual([made[0], made[2]], ['pi', 'POST/stop'], 'create follows what opens, and never deletes');
+  const answer = reply;
+  reply = (q) => (q.method === 'DELETE' ? [503, { error: { type: 'x', message: 'Not now.' } }] : answer(q));
+  assert.match((await left(['run']))[3], /Couldn't delete sandbox sleepy-otter: Not now\. It may still run, and is charged until it is idle for 300 s\. Delete it: tensorfactory sandbox rm sleepy-otter\nexit=1/);
+  reply = answer;
+  settings = [200, { ...settings[1], on_exit: 'stop', open: 'opencode' }];
+  assert.equal((await left(['run', '--rm']))[2], 'DELETE');
+  // one that can't be read, or that this version doesn't know, is ours: a stop loses nothing
+  for (settings of [[503, { error: { type: 'x', message: 'No.' } }], [200, { on_exit: 'later', open: 'vim' }], [200, { open: ['pi'] }], [200, [1]], [200, null]]) {
+    assert.deepEqual((await left(['run'])).slice(0, 3), ['opencode', {}, 'POST/stop']);
+  }
+});
+
+test('a closed window never deletes, also when the shell ignores HUP and the program ends well later', { skip: posix.skip || !python }, async () => {
+  reply = (q) => (q.method === 'UPGRADE' ? [101] : [q.url === '/v1/sandboxes' ? 201 : 200, OTTER]);
+  let ended;
+  const over = new Promise((resolve) => (ended = resolve));
+  program = (conn) => {
+    conn.send({ type: 'ready' });
+    conn.out('up');
+    setTimeout(() => {
+      conn.exit(0);
+      ended();
+    }, 2000);
+  };
+  // stderr goes to a file: tf would end at its first message to a terminal that is gone
+  const driver = `
+import os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("sh", ["sh", "-c", 'trap "" HUP; "$@" 2>/dev/null; :', "sh", *sys.argv[1:]])
+out, end = b"", time.time() + 20
+while b"up" not in out and time.time() < end:
+    if select.select([fd], [], [], 0.1)[0]:
+        out += os.read(fd, 4096)
+time.sleep(0.3)
+os.close(fd)
+os.waitpid(pid, 0)
+`;
+  const home = tmp();
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TENSORFACTORY_API_KEY: KEY, TENSORFACTORY_BASE_URL: baseUrl, TERM: 'xterm' };
+  const child = spawn(python, ['-c', driver, process.execPath, bin, 'sandbox', 'run', '--rm', '--open', 'shell'], { env, stdio: 'ignore' });
+  await Promise.all([over, new Promise((resolve) => child.on('close', resolve))]);
+  assert.deepEqual(seen.map((q) => q.method), ['POST', 'UPGRADE']);
 });
 
 test('leaving OpenCode does not wait for a slow stop, and says when a stop was refused', { skip: posix.skip || !python }, async () => {

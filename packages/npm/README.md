@@ -115,7 +115,7 @@ A sandbox gets a random name like `sleepy-otter` unless you give one with `--nam
 
 | Command | What it does |
 |---|---|
-| `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell`. When you leave it, the sandbox stops and its files stay |
+| `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell`. When you leave it, the sandbox stops and its files stay. `--rm` deletes it instead. Your own defaults are at https://tensorfactory.ai/settings/sandbox-defaults |
 | `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). The sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the program is killed, and with `--keep`, it is stopped instead, so its files stay. You get the program's output and exit code, and it reads your stdin when that is not a terminal |
 | `run --bg [options] <file or program> [args]...` | Starts the program in the background, prints the sandbox's name and leaves it running |
 | `run --in <name> ...` | The same in a sandbox you have. Without a program it opens OpenCode there again. A sandbox that was running already is left running |

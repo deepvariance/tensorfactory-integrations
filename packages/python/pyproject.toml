@@ -1,6 +1,6 @@
 [project]
 name = "tensorfactory"
-version = "0.5.2"
+version = "0.6.0"
 description = "TensorFactory's API from Python (chat, images, speech, video, embeddings, sandboxes) and the tf command for your coding tools"
 readme = "README.md"
 license = "MIT"

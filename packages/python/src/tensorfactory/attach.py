@@ -474,11 +474,10 @@ def terminal(ws: Socket, frame: dict[str, Any], drop_ctrl_z: bool = False) -> tu
         tty.setraw(fd)
         rows, cols = size()
         s.start({**frame, "rows": rows, "cols": cols})
-        watch = True
         typed = without_ctrl_z() if drop_ctrl_z else None
         while not s.done.is_set():
             ready = s.ready.is_set()
-            r, _, _ = select.select([fd, wake_r] if watch and ready else [wake_r], [], [])
+            r, _, _ = select.select([fd, wake_r] if ready else [wake_r], [], [])
             if wake_r in r:
                 os.read(wake_r, 512)
                 if resized[0]:
@@ -486,16 +485,17 @@ def terminal(ws: Socket, frame: dict[str, Any], drop_ctrl_z: bool = False) -> tu
                     rows, cols = size()
                     ws.send({"type": "resize", "rows": rows, "cols": cols})
             if fd in r and not s.done.is_set():
-                data = os.read(fd, CHUNK)
-                if data and typed:
+                try:
+                    data = os.read(fd, CHUNK)
+                except OSError:
+                    data = b""
+                # raw mode has no end of input: the terminal is gone, also when the shell ignores SIGHUP
+                if not data:
+                    raise _Signal(signal.SIGHUP)
+                if typed:
                     data = typed(data)
-                    if not data:
-                        continue
                 if data:
                     ws.stdin(data)
-                else:
-                    ws.send({"type": "close_stdin"})
-                    watch = False
     except OSError:
         s.done.wait(1)  # the connection broke while sending: the session's reader reports it
     except _Signal as e:
