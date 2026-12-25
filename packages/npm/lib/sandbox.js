@@ -51,12 +51,12 @@ const MAKE = {
 const BACKGROUND_IDLE_S = 3600;
 // Starts "$@" in tmux's session bg, each program in a window of its own that stays when the program ends, so attach shows
 // its last output. One that ends within a second is reported: `ended <exit code>`, then what it printed. env, because
-// tmux gives a single word to a shell. 127: a sandbox made before the image had tmux.
+// tmux gives a single word to a shell. 127: a sandbox made before the image had tmux. 126: tmux did not start it.
 const BACKGROUND = `command -v tmux >/dev/null || exit 127
 set -- env "$@"
 if tmux has-session -t =bg 2>/dev/null; then tmux new-window -t =bg: -c /workspace "$@"
 else tmux start-server \\; set -g remain-on-exit on \\; set -g status off \\; set -g mouse on \\; set -g window-size latest \\; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
-fi || exit
+fi || exit 126
 sleep 1
 [ "$(tmux display -p -t =bg: '#{pane_dead}')" = 1 ] || exit 0
 tmux display -p -t =bg: 'ended #{pane_dead_status}'
@@ -378,6 +378,11 @@ function plan(words) {
   }
   if (st && st.isFile()) {
     if (st.size > MAX_UPLOAD) throw new Exit(1, `${clean(local)} is larger than 50 MB, the most run uploads.`);
+    try {
+      fs.accessSync(local, fs.constants.R_OK);
+    } catch {
+      throw new Exit(1, `Couldn't read ${clean(local)}.`);
+    }
     const remote = `/workspace/${path.basename(local)}`;
     const after = words.slice(at + 1);
     if (at === 1) return { file: local, remote, command: first, args: [remote, ...after] };
@@ -437,14 +442,19 @@ function charged(s, runs) {
   return `Sandbox ${label(s)} ${runs} and is charged until it is idle for ${clean(s.idle_timeout_s)} s. Stop it now: ${me()} sandbox stop ${label(s)}\n`;
 }
 
-/** After a failure: `charged` for the sandbox this command started (ctx.started), '' when the API says it does not run. */
-async function leftRunning(ctx) {
-  let now = null;
+/** The sandbox as the API sees it now, null without an answer. */
+async function look(ctx, s) {
   try {
-    now = (await call(ctx, 'GET', `/sandboxes/${ctx.started.id}`, undefined, 10_000)).json;
+    return (await call(ctx, 'GET', `/sandboxes/${s.id}`, undefined, 10_000)).json;
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
+    return null;
   }
+}
+
+/** After a failure: `charged` for the sandbox this command started (ctx.started), '' when the API says it does not run. */
+async function leftRunning(ctx) {
+  const now = await look(ctx, ctx.started);
   return now && now.status !== 'running' ? '' : charged(ctx.started, now ? 'runs' : 'may still run');
 }
 
@@ -533,8 +543,11 @@ async function background(ctx, s, p) {
   const command = ['sh', '-c', BACKGROUND, 'sh', ...words].map(shellQuote).join(' ');
   const out = (await call(ctx, 'POST', `/sandboxes/${s.id}/exec`, { command, timeout_s: 30 }, 90_000)).json;
   if (ctx.halted) return ctx.halted;
-  if (out.exit_code === 127) throw new Exit(1, NO_TMUX);
-  if (out.exit_code !== 0) throw new Exit(1, `Couldn't start ${clean(what)} in the background: ${clean(out.stderr)}`);
+  if (out.exit_code === 127 || out.exit_code === 126) {
+    const err = new Exit(1, out.exit_code === 127 ? NO_TMUX : `Couldn't start ${clean(what)} in the background: ${clean(out.stderr)}`);
+    throw Object.assign(err, { unstarted: true });
+  }
+  if (out.exit_code !== 0) throw new Exit(1, `The start of ${clean(what)} was cut off. It may run in the background.`);
   const ended = /^ended (\d*)\n([^]*)$/.exec(out.stdout);
   if (ended) {
     const code = exitCode(Number(ended[1] || 1));
@@ -576,32 +589,39 @@ async function openTerminal(ctx, s, words, again = 'ssh') {
 }
 
 /**
- * run in a new sandbox: runs the program, then deletes the sandbox whatever happened. It only stops it with --keep, and
- * when the connection failed, so that no work is lost. A program that --bg started and that runs on keeps its sandbox.
+ * run in a new sandbox: runs the program, then deletes the sandbox, but only when the program is known to have ended by
+ * itself or never started. After a signal, an error or a lost connection, and with --keep, it stops it: that costs
+ * nothing and loses no work. A program that --bg started and that runs on keeps its sandbox running.
  */
 async function runInNew(ctx, s, p, { bg, keep }) {
-  if (!bg) process.stderr.write(`Created sandbox ${label(s)}.\n`);
+  if (!bg) process.stderr.write(`Created sandbox ${label(s)}.${keep ? '' : ' It is deleted when the program ends. To keep it: --keep'}\n`);
   let code;
-  let stop = keep;
+  let over;
   try {
     code = await (bg ? background : runProgram)(ctx, s, p);
     if (code === null) return 0;
+    // one that ended well at once in the background may have left a server running
+    over = !(bg && code === 0);
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     process.stderr.write(`${err.message}\n`);
     code = err.code;
-    stop ||= !bg;
+    over = err.unstarted === true;
   }
   const n = me();
+  const stop = keep || ctx.halted || !over;
   try {
     await (stop ? call(ctx, 'POST', `/sandboxes/${s.id}/stop`, undefined, 120_000) : call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 120_000));
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
-    process.stderr.write(`Couldn't ${stop ? 'stop' : 'delete'} sandbox ${label(s)}: ${err.message} ${stop ? 'Stop' : 'Delete'} it: ${n} sandbox ${stop ? 'stop' : 'rm'} ${label(s)}\n`);
-    return code || 1;
+    // somebody may have stopped it already, which also ends the connection
+    if (!stop || (await look(ctx, s))?.status !== 'stopped') {
+      process.stderr.write(`Couldn't ${stop ? 'stop' : 'delete'} sandbox ${label(s)}: ${err.message} ${stop ? 'Stop' : 'Delete'} it: ${n} sandbox ${stop ? 'stop' : 'rm'} ${label(s)}\n`);
+      return code || 1;
+    }
   }
   if (!stop) {
-    process.stderr.write(`Deleted sandbox ${label(s)} and its files. To keep them: ${n} sandbox run --keep\n`);
+    process.stderr.write(`Deleted sandbox ${label(s)} and its files.\n`);
     return code;
   }
   process.stderr.write(`Stopped sandbox ${label(s)}. It is not charged while stopped, and its files stay. Open it: ${n} sandbox ssh ${label(s)}. Delete it: ${n} sandbox rm ${label(s)}\n`);
@@ -666,7 +686,7 @@ const COMMANDS = {
     const extra = values.in !== undefined && [...Object.keys(MAKE), 'keep'].find((k) => k !== 'open' && values[k] !== undefined);
     if (extra) throw usageError(`--in uses a sandbox you have, so it takes no --${extra}.`);
     const p = words.length ? plan(words) : null;
-    if (words.length && !p) throw new Exit(2, `run takes a file or a program. To give OpenCode a task: ${me()} sandbox run opencode run '<task>'`);
+    if (words.length && !p) throw new Exit(2, `run takes a file or a program. To give OpenCode a task: ${me()} sandbox run --keep opencode run '<task>'`);
     const body = madeOf(values, p ? p.command : open);
     Object.assign(ctx, connect());
     if (values.in !== undefined) {

@@ -26,7 +26,8 @@ BOX = {"id": SID, "name": None, "status": "running", "size": "m", "model": "qwen
        "error": None}
 ATTACH = f"/v1/sandboxes/{SID}/attach"
 OTTER = {**BOX, "name": "sleepy-otter"}
-DELETED = f"Deleted sandbox {SID} and its files. To keep them: tensorfactory sandbox run --keep\n"
+CREATED = f"Created sandbox {SID}. It is deleted when the program ends. To keep it: --keep\n"
+DELETED = f"Deleted sandbox {SID} and its files.\n"
 STOPPED = (f"Stopped sandbox {SID}. It is not charged while stopped, and its files stay. Open it: "
            f"tensorfactory sandbox ssh {SID}. Delete it: tensorfactory sandbox rm {SID}\n")
 LEFT = (f"Sandbox {SID} runs and is charged until it is idle for 300 s. "
@@ -210,7 +211,7 @@ class AttachTest(unittest.TestCase):
 
     def test_the_prompt_form_is_refused_before_any_call(self):
         self.assertEqual(self.cli("run", "--in", SID, "Review the code in /workspace"), (2, b"", (
-            "run takes a file or a program. To give OpenCode a task: tensorfactory sandbox run opencode run '<task>'\n")))
+            "run takes a file or a program. To give OpenCode a task: tensorfactory sandbox run --keep opencode run '<task>'\n")))
         self.assertEqual(self.api.seen, [])
 
     def test_run_refuses_before_any_call_what_it_cannot_do(self):
@@ -280,6 +281,43 @@ class AttachTest(unittest.TestCase):
         self.assertTrue(err.startswith("last words\ntrue has already ended, with exit code 5.\nDeleted sandbox sleepy-otter"), err)
         self.assertTrue(body_json(self.api.seen[4])["command"].endswith(r" sh true 'a\;' '\;' 'b;c'"))
         self.assertEqual(self.calls()[-1], f"DELETE /v1/sandboxes/{SID}")
+
+    def test_run_bg_in_a_new_sandbox_deletes_it_only_when_the_program_failed_or_never_started(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok(BOX)
+
+        def exits(code, stdout=""):
+            return ok({"exit_code": code, "stdout": stdout, "stderr": "no space", "duration_ms": 1, "truncated": False})
+        unsure = ok({"error": {"type": "sandbox_unavailable", "message": "It may have run."}}, 503)
+        for answer, status, message, end in (
+                (exits(0, "ended 0\n"), 0, "nginx has already ended, with exit code 0.\n", STOPPED),
+                (exits(0, "ended 4\n"), 4, "nginx has already ended, with exit code 4.\n", DELETED),
+                (exits(126), 1, "Couldn't start nginx in the background: no space\n", DELETED),
+                (exits(137), 1, "The start of nginx was cut off. It may run in the background.\n", STOPPED),
+                (unsure, 1, "It may have run.\n", STOPPED)):
+            self.api.routes[("POST", f"/v1/sandboxes/{SID}/exec")] = answer
+            self.assertEqual(self.cli("run", "--bg", "nginx"), (status, b"", message + end))
+
+    def test_a_sandbox_somebody_stopped_during_the_run_is_not_deleted_and_an_unreadable_file_makes_none(self):
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok(
+            {"error": {"type": "conflict", "message": "The sandbox is not running."}}, 409)
+
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.send({"type": "error", "message": "The connection to the sandbox ended."})
+        self.api.sockets[ATTACH] = program
+        self.assertEqual(self.cli("run", "sleep", "600"),
+                         (1, b"", f"{CREATED}The connection to the sandbox ended.\n{STOPPED}"))
+        if os.name == "nt" or os.getuid() == 0:
+            return
+        job = Path(tempfile.mkdtemp(dir=self.tmp.name), "job.py")
+        job.write_text("print(1)\n")
+        job.chmod(0)
+        self.api.seen.clear()
+        self.assertEqual(self.cli("run", str(job)), (1, b"", f"Couldn't read {job}.\n"))
+        self.assertEqual(self.api.seen, [])
 
     def test_run_bg_in_a_sandbox_without_tmux_says_so(self):
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok(OTTER)
@@ -501,13 +539,13 @@ class AttachTest(unittest.TestCase):
         self.assertEqual((code, out), (3, b"QUIET\n"))
         self.assertEqual(self.calls(), ["POST /v1/sandboxes", f"GET {ATTACH}", f"DELETE /v1/sandboxes/{SID}"])
         self.assertEqual(body_json(self.api.seen[0]), {"size": "s"})
-        self.assertEqual(err, f"Created sandbox {SID}.\n{DELETED}")
+        self.assertEqual(err, f"{CREATED}{DELETED}")
         code, _, err = self.cli("run", "--keep", "omp", "-p", "hi")
         self.assertEqual((code, err), (3, f"Created sandbox {SID}.\n{STOPPED}"))
         self.assertEqual(body_json(self.api.seen[3]), {"tools": ["omp"]})
 
     @unittest.skipIf(os.name == "nt", "signals are POSIX only")
-    def test_a_signal_during_the_create_the_upload_or_the_run_deletes_the_sandbox_first(self):
+    def test_a_signal_during_the_create_the_upload_or_the_run_stops_the_sandbox_first(self):
         d = tempfile.mkdtemp(dir=self.tmp.name)
         Path(d, "job.py").write_text("print(1)\n")
         for when, sig in (("create", signal.SIGINT), ("opening", signal.SIGINT), ("upload", signal.SIGINT),
@@ -521,10 +559,10 @@ class AttachTest(unittest.TestCase):
                         time.sleep(0.2)  # the signal is there before the answer
                     return 201, {}, BOX
 
-                def delete(req):
-                    self.child.send_signal(signal.SIGTERM)  # a second signal does not end the delete
+                def stop(req):
+                    self.child.send_signal(signal.SIGTERM)  # a second signal does not end the stop
                     time.sleep(0.2)
-                    return 200, {}, {**BOX, "status": "deleted"}
+                    return 200, {}, {**BOX, "status": "stopped"}
 
                 def program(conn, start, when=when, sig=sig):
                     conn.send({"type": "ready"})
@@ -533,7 +571,7 @@ class AttachTest(unittest.TestCase):
                     else:
                         self.child.send_signal(sig)
                 self.api.routes[("POST", "/v1/sandboxes")] = create
-                self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = delete
+                self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = stop
                 self.api.sockets[ATTACH] = program
                 if when == "opening":
                     del self.api.sockets[ATTACH]
@@ -542,9 +580,9 @@ class AttachTest(unittest.TestCase):
                 self.assertEqual(code, 128 + sig, text)
                 attaches = {"create": 0, "opening": 1, "upload": 1, "run": 2}[when]
                 self.assertEqual(self.calls(), ["POST /v1/sandboxes", *[f"GET {ATTACH}"] * attaches,
-                                                f"DELETE /v1/sandboxes/{SID}"])
-                lines = [f"Created sandbox {SID}.\n", "Stopping the sandbox. This can take a moment.\n"]
-                self.assertEqual(text, "".join(lines[::-1] if when == "create" else lines) + DELETED)
+                                                f"POST /v1/sandboxes/{SID}/stop"])
+                lines = [CREATED, "Stopping the sandbox. This can take a moment.\n"]
+                self.assertEqual(text, "".join(lines[::-1] if when == "create" else lines) + STOPPED)
 
     def interrupt(self, req, answer=(503, {}, {})):
         """A route that sends the command SIGINT, and answers later"""
@@ -573,9 +611,9 @@ class AttachTest(unittest.TestCase):
                              (130, f"Sandbox {SID} is stopped. Resuming it.\n{want}"), when)
 
     @unittest.skipIf(os.name == "nt", "a closed pipe reads differently there")
-    def test_an_output_closed_early_still_deletes_the_sandbox(self):
+    def test_an_output_closed_early_still_stops_the_sandbox(self):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
-        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "deleted"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
 
         def program(conn, start):
             conn.send({"type": "ready"})
@@ -587,14 +625,14 @@ class AttachTest(unittest.TestCase):
                 pass
         self.api.sockets[ATTACH] = program
         self.assertEqual(self.signalled("run", "yes", close_at_output=True), (
-            1, f"Created sandbox {SID}.\nStopping the sandbox. This can take a moment.\n{DELETED}"))
+            1, f"{CREATED}Stopping the sandbox. This can take a moment.\n{STOPPED}"))
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
-    def test_a_terminal_closed_during_run_with_a_program_deletes_the_sandbox_and_exits_129(self):
+    def test_a_terminal_closed_during_run_with_a_program_stops_the_sandbox_and_exits_129(self):
         import pty
         started = threading.Event()
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
-        self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "deleted"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
 
         def program(conn, start):
             conn.send({"type": "ready"})
@@ -609,7 +647,7 @@ class AttachTest(unittest.TestCase):
         time.sleep(0.3)
         os.close(fd)
         self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 129)
-        self.assertEqual(self.calls()[-1], f"DELETE /v1/sandboxes/{SID}")
+        self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
 
     def test_a_program_that_cannot_start_in_a_sandbox_this_command_resumed_says_that_it_runs(self):
         refused = ok({"error": {"type": "sandbox_unavailable", "message": "Sandboxes are not available right now."}}, 503)

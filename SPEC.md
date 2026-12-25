@@ -258,8 +258,8 @@ name a sandbox by its name, or by its id when it has none, quoted for a shell.
 | Command | Request |
 |---|---|
 | `run [options] [--open opencode\|omp\|pi\|shell]` | Needs a terminal on stdin and stdout, else exit 2. `POST /sandboxes` with exactly the options given (`--size`, `--model`, `--name`, `--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every default. Prints the name, the price and the stop command, then opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). `run opencode`, `run omp` and `run pi` with no more words do the same in a terminal |
-| `run [options] <file or program> [args]...` | Creates a sandbox, prints `Created sandbox <name>.` on stderr, attaches with `tty: false` (the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal, else `close_stdin` at once), then `DELETE`s the sandbox whatever happened and says so on stderr. With `--keep`, and after an error of the connection or the API, it is `POST .../stop` instead, so the files stay, and stderr names the `ssh` and `rm` commands for it. Exits with the remote exit code. A first word `omp` or `pi` is added to `tools` |
-| `run --bg [options] <file or program> [args]...` | Creates a sandbox (`idle_timeout_s` 3600 unless `--idle` is given), starts the program in tmux and leaves both running, see below. When the program did not start or has already ended, the sandbox goes as above |
+| `run [options] <file or program> [args]...` | Creates a sandbox, prints `Created sandbox <name>. It is deleted when the program ends. To keep it: --keep` on stderr, attaches with `tty: false` (the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal, else `close_stdin` at once), then `DELETE`s the sandbox and says so on stderr, but only when the program is known to have ended by itself or never started. After a signal, a closed output, a lost connection or any error, and with `--keep`, it is `POST .../stop` instead, so no work is lost, and stderr names the `ssh` and `rm` commands for it. A sandbox that somebody stopped meanwhile counts as stopped. Exits with the remote exit code. A first word `omp` or `pi` is added to `tools` |
+| `run --bg [options] <file or program> [args]...` | Creates a sandbox (`idle_timeout_s` 3600 unless `--idle` is given), starts the program in tmux and leaves both running, see below. When the program never started or has already failed, the sandbox is deleted (`--keep`: stopped). In every other case that does not leave it running, exit code 0 within a second too, it is stopped |
 | `run --in <name> ...` | The same three forms in a sandbox the user has, resumed first as ssh does. It takes no option that makes a sandbox nor `--keep` (exit 2) and stops nothing. A sandbox it resumed is named at the end |
 | `attach <name>` | As ssh, with the program `run --bg` started in place of bash. Needs a terminal |
 | `ssh <name> [-- <program> [args]...]` | `GET /sandboxes/{id}` (and `POST .../resume` with the line `Sandbox <name> is stopped. Resuming it.` when it is stopped), then attach with `tty: true`, our terminal's size and `TERM` (`xterm-256color` for one that the image does not know, such as Ghostty's, Kitty's or Alacritty's). `bash -l` by default. Needs a terminal on stdin and stdout, else exit 2 |
@@ -275,14 +275,14 @@ program. An id there (0.4's `run <id> ...`) is exit 2 and names `--in`. The firs
 checked (else `Couldn't upload <file> to <path> (exit N).`, exit 1). Then it runs with the interpreter named, or by its
 extension (`.py` python3, `.js` `.mjs` `.cjs` node, `.sh` bash), or else as
 `sh -c 'chmod +x "$0" && exec "$0" "$@"' <path> [args]`. A first word with a space in it that is not a file is a prompt:
-exit 2 with `run takes a file or a program. To give OpenCode a task: tf sandbox run opencode run '<task>'`, before any
+exit 2 with `run takes a file or a program. To give OpenCode a task: tf sandbox run --keep opencode run '<task>'`, before any
 request.
 
 `--bg` sends one script through `exec` (`BACKGROUND` in both packages, a test holds them equal). It starts the program
 in tmux's session `bg`, in `/workspace`, each program in a window of its own that stays when the program ends, so its
 last output can still be read. A word that ends in `;` goes as `\;`, since tmux would end its own command there. A
 sandbox made before the image had tmux answers 127: `This sandbox was made before programs could run in the background.
-Make a new one.`, exit 1. `attach` runs `tmux -u attach -t =bg` with a tty. Ctrl-B, then D, leaves the program
+Make a new one.`, exit 1. 126 says that tmux did not start the program. `attach` runs `tmux -u attach -t =bg` with a tty. Ctrl-B, then D, leaves the program
 running, and so does a lost connection. stdout gets the sandbox's name alone, for a script. stderr says how to go into
 the program, how to stop the sandbox and that it costs money until then. A program that ends within a second has its
 output and `<program> has already ended, with exit code N.` printed, nothing on stdout, and that code is ours. A background program does
@@ -296,9 +296,9 @@ may have ended) and exits 1. A connection that ends without `exit` or `error` pr
 `Connection lost. The sandbox may still be running: tf sandbox ssh <name>` and exits 1.
 
 SIGINT, SIGTERM and SIGHUP in `run <file or program>` close the connection, which ends the program, and exit with 128
-plus the signal's number. In a new sandbox, with `--bg` too, it catches them from before the create call until the delete
-is answered: it prints `Stopping the sandbox. This can take a moment.` and deletes (`--keep`: stops) the sandbox first, also when the terminal has
-gone, and a second signal does not end that. A connection that is still opening ends at once. A closed output (`| head`)
+plus the signal's number. In a new sandbox, with `--bg` too, it catches them from before the create call until the stop
+is answered: it prints `Stopping the sandbox. This can take a moment.` and stops the sandbox first, also when the terminal
+has gone, and a second signal does not end that. A connection that is still opening ends at once. A closed output (`| head`)
 does the same and exits 1. Python leaves a signal ignored that it was started with ignored (nohup).
 
 A sandbox that a command created or resumed and leaves running is named on stderr: `Sandbox <name> runs and is

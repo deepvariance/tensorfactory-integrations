@@ -6,10 +6,11 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
 
 - `tf sandbox run` makes a sandbox and opens OpenCode in your terminal. `--open omp`, `pi` or `shell` opens that instead.
   It shows the sandbox's name, its price and how to stop it first.
-- `tf sandbox run job.py` uploads a file from this computer (up to 50 MB), runs it in a new sandbox, then deletes the
-  sandbox, also when the program fails or you press Ctrl-C. `--keep` stops it instead, so its files stay. A `.py` file
-  runs with python3, `.js` with node, `.sh` with bash. You get the output and the exit code, and it reads your stdin when
-  that is not a terminal. A program works too: `tf sandbox run python3 --version`.
+- `tf sandbox run job.py` uploads a file from this computer (up to 50 MB) and runs it in a new sandbox, which is deleted
+  when the program ends by itself. After Ctrl-C, a lost connection or an error, and with `--keep`, the sandbox is stopped
+  instead, so its files stay. A `.py` file runs with python3, `.js` with node, `.sh` with bash. You get the output and
+  the exit code, and it reads your stdin when that is not a terminal. A program works too:
+  `tf sandbox run python3 --version`.
 - `tf sandbox run --bg <file or program>` starts it in the background and prints the sandbox's name.
   `tf sandbox attach <name>` goes into it, and Ctrl-B, then D, leaves it running. A program in the background does not
   keep the sandbox awake: it pauses when the sandbox stops and goes on when you attach again.

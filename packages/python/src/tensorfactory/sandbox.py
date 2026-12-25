@@ -45,12 +45,12 @@ MAKE: dict[str, type] = {"size": str, "model": str, "name": str, "allow": list, 
 BACKGROUND_IDLE_S = 3600
 # Starts "$@" in tmux's session bg, each program in a window of its own that stays when the program ends, so attach shows
 # its last output. One that ends within a second is reported: `ended <exit code>`, then what it printed. env, because
-# tmux gives a single word to a shell. 127: a sandbox made before the image had tmux.
+# tmux gives a single word to a shell. 127: a sandbox made before the image had tmux. 126: tmux did not start it.
 BACKGROUND = r"""command -v tmux >/dev/null || exit 127
 set -- env "$@"
 if tmux has-session -t =bg 2>/dev/null; then tmux new-window -t =bg: -c /workspace "$@"
 else tmux start-server \; set -g remain-on-exit on \; set -g status off \; set -g mouse on \; set -g window-size latest \; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
-fi || exit
+fi || exit 126
 sleep 1
 [ "$(tmux display -p -t =bg: '#{pane_dead}')" = 1 ] || exit 0
 tmux display -p -t =bg: 'ended #{pane_dead_status}'
@@ -62,11 +62,12 @@ ATTACH = ["sh", "-c", f"command -v tmux >/dev/null || {{ echo '{NO_TMUX}'; exit 
 
 
 class Exit(Exception):
-    """A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json)."""
+    """A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json).
+    `unstarted`: the program it is about is known not to have started."""
 
-    def __init__(self, code: int, message: str, body: str | None = None):
+    def __init__(self, code: int, message: str, body: str | None = None, unstarted: bool = False):
         super().__init__(message)
-        self.code, self.message, self.body = code, message, body
+        self.code, self.message, self.body, self.unstarted = code, message, body, unstarted
 
 
 def me() -> str:
@@ -379,6 +380,8 @@ def plan(words: list[str]) -> dict[str, Any] | None:
     if words[at] and local.is_file():
         if local.stat().st_size > MAX_UPLOAD:
             raise Exit(1, f"{clean(words[at])} is larger than 50 MB, the most run uploads.")
+        if not os.access(local, os.R_OK):
+            raise Exit(1, f"Couldn't read {clean(words[at])}.")
         remote = f"/workspace/{local.name}"
         after = words[at + 1:]
         if at == 1:
@@ -434,15 +437,20 @@ def charged(s: dict[str, Any], runs: str) -> str:
             f"Stop it now: {me()} sandbox stop {label(s)}\n")
 
 
+def look(ctx: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
+    """The sandbox as the API sees it now, None without an answer."""
+    try:
+        _, now = call(ctx, "GET", f"/sandboxes/{s['id']}", None, 10)
+    except Exit:
+        return None
+    return now if isinstance(now, dict) else None
+
+
 def left_running(ctx: dict[str, Any]) -> str:
     """After a failure: `charged` for the sandbox this command started (ctx["started"]), "" when the API says it does not
     run."""
-    now = None
-    try:
-        _, now = call(ctx, "GET", f"/sandboxes/{clean(ctx['started'].get('id'))}", None, 10)
-    except Exit:
-        pass
-    if isinstance(now, dict) and now.get("status") != "running":
+    now = look(ctx, ctx["started"])
+    if now and now.get("status") != "running":
         return ""
     return charged(ctx["started"], "runs" if now else "may still run")
 
@@ -564,9 +572,11 @@ def background(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int
         ctx["open"] = False
     out = out if isinstance(out, dict) else {}
     if out.get("exit_code") == 127:
-        raise Exit(1, NO_TMUX)
+        raise Exit(1, NO_TMUX, unstarted=True)
+    if out.get("exit_code") == 126:
+        raise Exit(1, f"Couldn't start {what} in the background: {clean(out.get('stderr'))}", unstarted=True)
     if out.get("exit_code") != 0:
-        raise Exit(1, f"Couldn't start {what} in the background: {clean(out.get('stderr'))}")
+        raise Exit(1, f"The start of {what} was cut off. It may run in the background.")
     ended = re.fullmatch(r"ended (\d*)\n(.*)", str(out.get("stdout")), re.DOTALL)
     if ended:
         code = exit_code(int(ended[1] or 1))
@@ -605,34 +615,39 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
     return code
 
 
-def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bool, stop: bool) -> int:
-    """run in a new sandbox: runs the program, then deletes the sandbox whatever happened. It only stops it with --keep
-    (`stop`), and when the connection failed, so that no work is lost. A program that --bg started and that runs on keeps
-    its sandbox."""
+def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bool, keep: bool) -> int:
+    """run in a new sandbox: runs the program, then deletes the sandbox, but only when the program is known to have ended
+    by itself or never started. After a signal, an error or a lost connection, and with --keep, it stops it: that costs
+    nothing and loses no work. A program that --bg started and that runs on keeps its sandbox running."""
     if not bg:
-        say(f"Created sandbox {label(s)}.\n")
+        say(f"Created sandbox {label(s)}.{'' if keep else ' It is deleted when the program ends. To keep it: --keep'}\n")
+    over = False
     try:
         code = (background if bg else run_program)(ctx, s, p)
         if code is None:
             return 0
+        # one that ended well at once in the background may have left a server running
+        over = not (bg and code == 0)
     except KeyboardInterrupt:  # as the program ended
         code = ctx["halted"]
     except Exit as e:
         say(f"{e.message}\n")
-        code = e.code
-        stop = stop or not bg
+        code, over = e.code, e.unstarted
     n = me()
+    stop = keep or ctx["halted"] or not over
     try:
         if stop:
             call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, 120)
         else:
             call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
     except Exit as e:
-        say(f"Couldn't {'stop' if stop else 'delete'} sandbox {label(s)}: {e.message} "
-            f"{'Stop' if stop else 'Delete'} it: {n} sandbox {'stop' if stop else 'rm'} {label(s)}\n")
-        return code or 1
+        # somebody may have stopped it already, which also ends the connection
+        if not stop or (look(ctx, s) or {}).get("status") != "stopped":
+            say(f"Couldn't {'stop' if stop else 'delete'} sandbox {label(s)}: {e.message} "
+                f"{'Stop' if stop else 'Delete'} it: {n} sandbox {'stop' if stop else 'rm'} {label(s)}\n")
+            return code or 1
     if not stop:
-        say(f"Deleted sandbox {label(s)} and its files. To keep them: {n} sandbox run --keep\n")
+        say(f"Deleted sandbox {label(s)} and its files.\n")
         return code
     say(f"Stopped sandbox {label(s)}. It is not charged while stopped, and its files stay. "
         f"Open it: {n} sandbox ssh {label(s)}. Delete it: {n} sandbox rm {label(s)}\n")
@@ -708,7 +723,7 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
         raise usage_error(f"--in uses a sandbox you have, so it takes no --{extra}.")
     p = plan(words) if words else None
     if words and not p:
-        raise Exit(2, f"run takes a file or a program. To give OpenCode a task: {me()} sandbox run opencode run '<task>'")
+        raise Exit(2, f"run takes a file or a program. To give OpenCode a task: {me()} sandbox run --keep opencode run '<task>'")
     if not p and not attach.LIVE:
         raise Exit(1, npm_line("run" if harness == "opencode" else f"run --open {harness}"))
     body = made_of(values, p["command"] if p else harness)
