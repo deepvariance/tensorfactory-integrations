@@ -207,10 +207,12 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
             $doc = Open-Json $path
             $settings = @{ baseURL = $baseUrl; apiKey = $fileRef }
             $models = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
-            # limit: the same rule as oc_filter in install.sh
+            # limit: the same rule as oc_filter in install.sh, left out when the list gives no size
             foreach ($entry in $List) {
+                $models[$entry.id] = @{ name = $entry.name }
+                if (!$entry.sized) { continue }
                 $output = [int][Math]::Min(32000, [Math]::Max(8192, [Math]::Floor($entry.context * 0.15)))
-                $models[$entry.id] = @{ name = $entry.name; limit = @{ context = $entry.context; output = $output } }
+                $models[$entry.id].limit = @{ context = $entry.context; output = $output }
             }
             if (Get-JsonChild $doc.root 'providers') {
                 Set-JsonField $doc @('providers','tensorfactory') @{ name = 'TensorFactory'; package = '@opencode/ai/providers/openai-compatible'; settings = $settings; models = $models }

@@ -248,13 +248,14 @@ function Get-ModelList([string]$Key = '') {
         $context = $item.context_length
         if (!$context) { $context = $item.capabilities.context }
         $chat = $item.kind -in 'chat','language' -or (!$item.kind -and $context -gt 0)
-        if ($context -le 0) { $context = 32768 }
+        $sized = $context -gt 0
+        if (!$sized) { $context = 32768 }
         $supports = $item.capabilities.tools
         if ($supports -isnot [bool]) { $supports = $item.tools }
         $order = $rank
         $rank++
         [pscustomobject]@{ id = $item.id; name = $item.name; chat = $chat; available = !$item.status -or $item.status -eq 'available'
-            context = [long]$context; supports = $supports; rank = $order; price = $item.price_per_million_tokens_usd
+            context = [long]$context; sized = $sized; supports = $supports; rank = $order; price = $item.price_per_million_tokens_usd
             imagePrice = $item.price_per_image_usd; kind = $item.kind; stats = $item.stats; restricted = $item.security_restricted -eq $true }
     }
 }
@@ -270,7 +271,7 @@ function Get-AllModels($List, $Model) {
     foreach ($entry in @($start[0]) + @($chat | Where-Object { $_.id -cne $Model.id } | Sort-Object rank)) {
         $name = [string]$entry.name
         if (!$name) { $name = $entry.id }
-        [pscustomobject]@{ id = $entry.id; name = ($name -creplace '[^A-Za-z0-9 ._:+()/-]', ''); context = [long]$entry.context }
+        [pscustomobject]@{ id = $entry.id; name = ($name -creplace '[^A-Za-z0-9 ._:+()/-]', ''); context = [long]$entry.context; sized = [bool]$entry.sized }
     }
 }
 

@@ -620,7 +620,8 @@ def check_again(profile):
     edited = json.loads(config.read_bytes())
     edited['theme'] = 'nord'
     config.write_text(json.dumps(edited, indent=2), encoding='utf-8')
-    FixtureApi.extra = [{'id': 'acme/new-1', 'kind': 'language', 'context_length': 65536, 'capabilities': {'tools': True}}]
+    # The list gives no size for the new model, so its entry has no limit.
+    FixtureApi.extra = [{'id': 'acme/new-1', 'kind': 'language', 'capabilities': {'tools': True}}]
     try:
         archives = set(profile.xdg.glob('tensorfactory-backup.*'))
         output = profile.run('opencode')
@@ -628,7 +629,9 @@ def check_again(profile):
         # The new setup backs up the edited file itself; no older copy, which can hold a token, is left over.
         assert set(profile.xdg.glob('tensorfactory-backup.*')) == archives, 'A second run left a backup folder'
         again = json.loads(config.read_bytes())
-        assert 'acme/new-1' in again['provider']['tensorfactory']['models'] and again['model'] == 'tensorfactory/' + MODEL
+        models = again['provider']['tensorfactory']['models']
+        assert models['acme/new-1'] == {'name': 'acme/new-1'} and models[LONG]['limit'] == {'context': 1048576, 'output': 32000}
+        assert again['model'] == 'tensorfactory/' + MODEL
         assert again['theme'] == 'nord'
         backup = profile.state / 'installs/opencode/backup/1'
         assert b'tensorfactory' not in backup.read_bytes(), 'The backup holds our settings'
