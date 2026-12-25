@@ -888,7 +888,7 @@ class AttachTest(unittest.TestCase):
         self.assertIn("Deleting sandbox sleepy-otter.\nDeleted sandbox sleepy-otter and its files.\nexit=0", text)
         killed = left("run", code=137)
         self.assertEqual(killed[2], stop, "a killed program never deletes")
-        self.assertIn("Not deleting sandbox sleepy-otter, because pi did not end by itself.\nStopped sandbox sleepy-otter.", killed[3])
+        self.assertIn("Not deleting sandbox sleepy-otter, because the program ended with code 137.\nStopped sandbox sleepy-otter.", killed[3])
         self.assertEqual(left("run", "--keep")[2], stop)
         self.assertEqual(left("run", "--open", "opencode")[:3], ("opencode", {}, delete))
         self.assertEqual(left("create")[::2], ("pi", stop), "create follows what opens, and never deletes")

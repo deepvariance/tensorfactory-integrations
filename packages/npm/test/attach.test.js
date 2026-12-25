@@ -1037,7 +1037,7 @@ test("the account's settings choose what run opens and whether leaving deletes, 
   assert.match(text, /Deleting sandbox sleepy-otter\.\nDeleted sandbox sleepy-otter and its files\.\nexit=0/);
   const killed = await left(['run'], 137);
   assert.equal(killed[2], 'POST/stop', 'a killed program never deletes');
-  assert.match(killed[3], /Not deleting sandbox sleepy-otter, because pi did not end by itself\.\nStopped sandbox sleepy-otter\./);
+  assert.match(killed[3], /Not deleting sandbox sleepy-otter, because the program ended with code 137\.\nStopped sandbox sleepy-otter\./);
   assert.equal((await left(['run', '--keep']))[2], 'POST/stop');
   assert.deepEqual((await left(['run', '--open', 'opencode'])).slice(0, 3), ['opencode', {}, 'DELETE']);
   const made = await left(['create']);
@@ -1052,6 +1052,39 @@ test("the account's settings choose what run opens and whether leaving deletes, 
   for (settings of [[503, { error: { type: 'x', message: 'No.' } }], [200, { on_exit: 'later', open: 'vim' }], [200, { open: ['pi'] }], [200, [1]], [200, null]]) {
     assert.deepEqual((await left(['run'])).slice(0, 3), ['opencode', {}, 'POST/stop']);
   }
+});
+
+test('a closed window never deletes, also when the shell ignores HUP and the program ends well later', { skip: posix.skip || !python }, async () => {
+  reply = (q) => (q.method === 'UPGRADE' ? [101] : [q.url === '/v1/sandboxes' ? 201 : 200, OTTER]);
+  let ended;
+  const over = new Promise((resolve) => (ended = resolve));
+  program = (conn) => {
+    conn.send({ type: 'ready' });
+    conn.out('up');
+    setTimeout(() => {
+      conn.exit(0);
+      ended();
+    }, 2000);
+  };
+  // stderr goes to a file: tf would end at its first message to a terminal that is gone
+  const driver = `
+import os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("sh", ["sh", "-c", 'trap "" HUP; "$@" 2>/dev/null; :', "sh", *sys.argv[1:]])
+out, end = b"", time.time() + 20
+while b"up" not in out and time.time() < end:
+    if select.select([fd], [], [], 0.1)[0]:
+        out += os.read(fd, 4096)
+time.sleep(0.3)
+os.close(fd)
+os.waitpid(pid, 0)
+`;
+  const home = tmp();
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TENSORFACTORY_API_KEY: KEY, TENSORFACTORY_BASE_URL: baseUrl, TERM: 'xterm' };
+  const child = spawn(python, ['-c', driver, process.execPath, bin, 'sandbox', 'run', '--rm', '--open', 'shell'], { env, stdio: 'ignore' });
+  await Promise.all([over, new Promise((resolve) => child.on('close', resolve))]);
+  assert.deepEqual(seen.map((q) => q.method), ['POST', 'UPGRADE']);
 });
 
 test('leaving OpenCode does not wait for a slow stop, and says when a stop was refused', { skip: posix.skip || !python }, async () => {

@@ -117,9 +117,10 @@ Commands:
       --rm                   When you leave it, delete the new sandbox in place of stopping it. The files of ssh and
                              attach in other terminals go too
       --name <name>          Your own name. Without it a new sandbox gets a random one
-      --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
+      --size s|m|l           0.5, 1 or 2 cores (your own default, else m). xl comes later
       --allow <host>         A host it may reach. Repeat it for more
-      --idle <seconds>       It stops after this long with nothing going on (default 300, with --bg 3600)
+      --idle <seconds>       It stops after this long with nothing going on (your own default, else 300.
+                             With --bg 3600)
       --tools <a,b>          Security tools to install (trivy, gitleaks, ...)
       --model <id>           The model OpenCode starts on
   attach <name>          Go into the program run --bg started. Ctrl-B, then D, leaves it running
@@ -741,7 +742,7 @@ function openStopped(ctx, s, open, rm = false) {
       process.stderr.write(`Deleting sandbox ${label(s)}.\n`);
       return remove(ctx, s);
     }
-    if (rm) process.stderr.write(`Not deleting sandbox ${label(s)}, because ${NAMES[open]} did not end by itself.\n`);
+    if (rm) process.stderr.write(`Not deleting sandbox ${label(s)}, because the program ended ${raw < 0 ? 'without an exit code' : `with code ${raw}`}.\n`);
     return stopSoon(ctx, s, again);
   });
 }
