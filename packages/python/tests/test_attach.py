@@ -861,7 +861,7 @@ class AttachTest(unittest.TestCase):
             conn.exit(0)
 
         def slow(req):
-            time.sleep(6)
+            time.sleep(8)
             return 200, {}, OTTER
         self.api.sockets[ATTACH] = program
         self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
@@ -871,7 +871,21 @@ class AttachTest(unittest.TestCase):
         # OpenCode is gone when the first Ctrl-C arrives here, as with the second of two quick ones
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"its files stay.")
         self.assertLess(time.time() - began, 5.5, "back before the stop is answered")
-        self.assertRegex(text, r"\^CStopping sandbox sleepy-otter\. This can take a minute\. .*\r?\nexit=0")
+        self.assertRegex(text, r"\^CStopping sandbox sleepy-otter\. This can take a minute\. .* rm sleepy-otter\. "
+                               r"If this stop fails, the sandbox stops when it is idle for 300 s\.\r?\nexit=0")
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**OTTER, "status": "stopped"})
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
+        self.assertRegex(text, r"Stopped sandbox sleepy-otter\. .* rm sleepy-otter\r?\nexit=0")
+        # the network is gone: nothing says that the stop was ever asked for
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = slow
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
+        self.assertRegex(text, r"Sandbox sleepy-otter may still be running: .* Stop it: tensorfactory sandbox stop "
+                               r"sleepy-otter\r?\nexit=1")
+        self.assertNotRegex(text, "Stopping|Stopped")
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok(OTTER)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "failed", "error": "lost"})
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
+        self.assertRegex(text, r"Sandbox sleepy-otter is lost, and its files with it\.\r?\nexit=1")
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({"error": {"type": "x", "message": "Not now."}}, 503)
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
         self.assertIn("Couldn't stop sandbox sleepy-otter: Not now. Stop it: tensorfactory sandbox stop sleepy-otter\nexit=1",
@@ -891,6 +905,30 @@ class AttachTest(unittest.TestCase):
             _, text, _, _ = self.ssh_in_pty("run", "--in", "sleepy-otter", type_at=b"nobody types")
             self.assertIn(want, text)
             self.assertEqual(self.calls()[-1].endswith("/stop"), status == "stopped")
+
+    def test_ctrl_z_is_taken_out_of_each_read_beside_other_keys_and_never_out_of_a_paste(self):
+        from tensorfactory import attach
+        for reads, want in (
+                ([b"a\x1ab"], [b"ab"]),
+                ([b"\x1b[<0;9;9M\x1a", b"\x1a"], [b"\x1b[<0;9;9M", b""]),
+                ([b"\x1b[122;5u\x1b[122;5:3uq\x1b[27;5;122~"], [b"q"]),
+                ([b"\x1b[122;1uz\x1b[121;5u"], [b"\x1b[122;1uz\x1b[121;5u"]),
+                ([b"\x1a\x1b[200~x\x1ay\x1b[201~\x1az"], [b"\x1b[200~x\x1ay\x1b[201~z"]),
+                ([b"\x1b[200~x\x1a", b"y\x1a\x1b[20", b"1~\x1az"], [b"\x1b[200~x\x1a", b"y\x1a\x1b[20", b"1~z"]),
+                ([b"\x1b[20", b"0~\x1a\x1b[201~\x1a"], [b"\x1b[20", b"0~\x1a\x1b[201~"]),
+                ([b"caf\xc3\xa9\x1a"], [b"caf\xc3\xa9"])):
+            typed = attach.without_ctrl_z()
+            self.assertEqual([typed(r) for r in reads], want)
+
+    def test_a_wait_ends_after_its_seconds_in_all_whatever_the_work_does(self):
+        from tensorfactory import sandbox
+        began = time.time()
+        with self.assertRaises(sandbox.Exit) as e:
+            sandbox.within(0.2, lambda: time.sleep(5))
+        self.assertTrue(e.exception.late and time.time() - began < 2)
+        self.assertEqual(sandbox.within(2, lambda: 7), 7)
+        with self.assertRaises(ZeroDivisionError):
+            sandbox.within(2, lambda: 1 / 0)
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
     def test_ctrl_z_goes_to_a_shell_but_not_to_opencode(self):

@@ -15,6 +15,7 @@ import os
 import re
 import signal
 import sys
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, NoReturn
@@ -104,7 +105,9 @@ For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactor
 
 Commands:
   run [options] [<file or program> [args]...]
-                         A local file is uploaded to /workspace first. Output, exit code and piped input are yours
+                         A local file is uploaded to /workspace first. Output, exit code and piped input are yours.
+                         Without one it opens OpenCode. Leaving it stops the sandbox, which also ends ssh and attach
+                         in other terminals
       --open omp|pi|shell    Open this in place of OpenCode
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have. One that runs already is left running
@@ -443,25 +446,60 @@ def running(ctx: dict[str, Any], word: str) -> dict[str, Any]:
     return ctx["started"]
 
 
+def within(seconds: float, work: Callable[[], Any]) -> Any:
+    """What `work` answers, or an Exit that is `late` after `seconds` in all: the client's own timeout starts again for
+    each address of the API's name."""
+    done: list[tuple[Any, BaseException | None]] = []
+
+    def run() -> None:
+        try:
+            done.append((work(), None))
+        except BaseException as e:  # raised again below
+            done.append((None, e))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if not done:
+        raise Exit(1, f"No answer in {seconds} s.", late=True)
+    answer, error = done[0]
+    if error:
+        raise error
+    return answer
+
+
 def stop_soon(ctx: dict[str, Any], s: dict[str, Any], again: str) -> bool:
-    """Stops a sandbox and says so, without waiting more than STOP_S for the answer. `again` is the command that opens
-    it again. Answers False when it may still run."""
-    n = me()
-    done, wait = "Stopped", ""
+    """Stops a sandbox and says how that went, without waiting more than STOP_S for the answer. `again` is the command
+    that opens it again. Answers False when it may still run, or when it and its files are lost."""
+    n, it = me(), label(s)
+    stopping = False
     try:
-        call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, STOP_S)
+        now = within(STOP_S, lambda: call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, STOP_S)[1])
     except Exit as e:
-        if e.gone:
-            say(f"Sandbox {label(s)} was deleted meanwhile.\n")
-            return True
-        if e.late:
-            done, wait = "Stopping", " This can take a minute."
-        # somebody may have stopped it already, which also ends the connection
-        elif (look(ctx, s) or {}).get("status") != "stopped":
-            say(f"Couldn't stop sandbox {label(s)}: {e.message} Stop it: {n} sandbox stop {label(s)}\n")
+        try:
+            now = {"status": "deleted"} if e.gone else within(STOP_S, lambda: look(ctx, s, STOP_S))
+        except Exit:
+            now = None
+        # without an answer to this either, the stop may never have reached the API
+        if e.late and not now:
+            say(f"Sandbox {it} may still be running: {e.message} Stop it: {n} sandbox stop {it}\n")
             return False
-    say(f"{done} sandbox {label(s)}.{wait} It is not charged while stopped, and its files stay. "
-        f"Open it: {again}. Delete it: {n} sandbox rm {label(s)}\n")
+        status = (now or {}).get("status")
+        stopping = e.late and status == "running"
+        # somebody may have stopped it already, which also ends the connection
+        if not stopping and status not in ("stopped", "failed", "deleted"):
+            say(f"Couldn't stop sandbox {it}: {e.message} Stop it: {n} sandbox stop {it}\n")
+            return False
+    status = now.get("status") if isinstance(now, dict) else None
+    if status == "deleted":
+        say(f"Sandbox {it} was deleted meanwhile.\n")
+        return True
+    if status == "failed":
+        say(f"Sandbox {it} is lost, and its files with it.\n")
+        return False
+    say((f"Stopping sandbox {it}. This can take a minute." if stopping else f"Stopped sandbox {it}.")
+        + f" It is not charged while stopped, and its files stay. Open it: {again}. Delete it: {n} sandbox rm {it}"
+        + (f". If this stop fails, the sandbox stops when it is idle for {clean(s.get('idle_timeout_s'))} s." if stopping
+           else "") + "\n")
     return True
 
 
@@ -471,12 +509,12 @@ def charged(s: dict[str, Any], runs: str) -> str:
             f"Stop it now: {me()} sandbox stop {label(s)}\n")
 
 
-def look(ctx: dict[str, Any], s: dict[str, Any]) -> dict[str, Any] | None:
+def look(ctx: dict[str, Any], s: dict[str, Any], timeout: float = 10) -> dict[str, Any] | None:
     """The sandbox as the API sees it now, None without an answer."""
     try:
-        _, now = call(ctx, "GET", f"/sandboxes/{s['id']}", None, 10)
-    except Exit:
-        return None
+        _, now = call(ctx, "GET", f"/sandboxes/{s['id']}", None, timeout)
+    except Exit as e:
+        return {"status": "deleted"} if e.gone else None
     return now if isinstance(now, dict) else None
 
 

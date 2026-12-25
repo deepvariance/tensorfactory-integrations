@@ -1013,8 +1013,10 @@ test('run in a terminal opens OpenCode in a new sandbox, and leaving it stops th
 });
 
 test('leaving OpenCode does not wait for a slow stop, and says when a stop was refused', { skip: posix.skip || !python }, async () => {
-  let stop = () => new Promise((resolve) => setTimeout(resolve, 6000, [200, OTTER]));
-  reply = (q) => (q.method === 'UPGRADE' ? [101] : q.url.endsWith('/stop') ? stop() : [q.method === 'POST' ? 201 : 200, OTTER]);
+  const slow = () => new Promise((resolve) => setTimeout(resolve, 8000, [200, OTTER]));
+  let stop = slow;
+  let get = () => [200, OTTER];
+  reply = (q) => (q.method === 'UPGRADE' ? [101] : q.url.endsWith('/stop') ? stop() : q.method === 'GET' ? get() : [201, OTTER]);
   program = (conn) => {
     conn.send({ type: 'ready' });
     conn.exit(0);
@@ -1023,7 +1025,18 @@ test('leaving OpenCode does not wait for a slow stop, and says when a stop was r
   // OpenCode is gone when the first Ctrl-C arrives here, as with the second of two quick ones
   let r = await sshInPty(['run'], 'its files stay.');
   assert.ok(Date.now() - began < 5500, 'back before the stop is answered');
-  assert.match(r.stdout, /\^CStopping sandbox sleepy-otter\. This can take a minute\. It is not charged while stopped, [^]*\r?\nexit=0/);
+  assert.match(r.stdout, /\^CStopping sandbox sleepy-otter\. This can take a minute\. It is not charged while stopped, [^]* rm sleepy-otter\. If this stop fails, the sandbox stops when it is idle for 300 s\.\r?\nexit=0/);
+  get = () => [200, { ...OTTER, status: 'stopped' }];
+  r = await sshInPty(['run'], 'nobody types');
+  assert.match(r.stdout, /Stopped sandbox sleepy-otter\. [^]*rm sleepy-otter\r?\nexit=0/);
+  get = slow; // the network is gone: nothing says that the stop was ever asked for
+  r = await sshInPty(['run'], 'nobody types');
+  assert.match(r.stdout, /Sandbox sleepy-otter may still be running: Couldn't reach [^\r\n]*: no answer in 3 s\. Stop it: tensorfactory sandbox stop sleepy-otter\r?\nexit=1/);
+  assert.doesNotMatch(r.stdout, /Stopping|Stopped/);
+  get = () => [200, OTTER];
+  stop = () => [200, { ...OTTER, status: 'failed', error: 'lost' }];
+  r = await sshInPty(['run'], 'nobody types');
+  assert.match(r.stdout, /Sandbox sleepy-otter is lost, and its files with it\.\r?\nexit=1/);
   stop = () => [503, { error: { type: 'sandbox_unavailable', message: 'Not right now.' } }];
   r = await sshInPty(['run'], 'nobody types');
   assert.match(r.stdout, /Couldn't stop sandbox sleepy-otter: Not right now\. Stop it: tensorfactory sandbox stop sleepy-otter\r?\nexit=1/);
@@ -1043,6 +1056,23 @@ test('run --in opens OpenCode and stops the sandbox after it only when it had to
   r = await sshInPty(['run', '--in', 'sleepy-otter'], 'nobody types');
   assert.match(r.stdout, /Stopped sandbox sleepy-otter\./);
   assert.ok(seen.at(-1).url.endsWith('/stop'));
+});
+
+test('Ctrl-Z is taken out of each read beside other keys, and never out of a paste', () => {
+  const { withoutCtrlZ } = require('../lib/attach');
+  for (const [reads, want] of [
+    [['a\x1ab'], ['ab']],
+    [['\x1b[<0;9;9M\x1a', '\x1a'], ['\x1b[<0;9;9M', '']],
+    [['\x1b[122;5u\x1b[122;5:3uq\x1b[27;5;122~'], ['q']],
+    [['\x1b[122;1uz\x1b[121;5u'], ['\x1b[122;1uz\x1b[121;5u']],
+    [['\x1a\x1b[200~x\x1ay\x1b[201~\x1az'], ['\x1b[200~x\x1ay\x1b[201~z']],
+    [['\x1b[200~x\x1a', 'y\x1a\x1b[20', '1~\x1az'], ['\x1b[200~x\x1a', 'y\x1a\x1b[20', '1~z']],
+    [['\x1b[20', '0~\x1a\x1b[201~\x1a'], ['\x1b[20', '0~\x1a\x1b[201~']],
+    [['caf\u00e9\x1a'], ['caf\u00e9']],
+  ]) {
+    const typed = withoutCtrlZ();
+    assert.deepEqual(reads.map((r) => typed(Buffer.from(r)).toString()), want);
+  }
 });
 
 test('Ctrl-Z goes to a shell but not to OpenCode, which would pause itself with no shell to wake it', { skip: posix.skip || !python }, async () => {

@@ -51,6 +51,29 @@ SIGNALS = [getattr(signal, s) for s in ("SIGINT", "SIGTERM", "SIGHUP") if hasatt
 RESET = b"\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
 # Ctrl-Z as a terminal sends it: the plain byte, or the two longer forms a program can ask for (Kitty's and xterm's).
 CTRL_Z = re.compile(rb"\x1a|\x1b\[122(:\d*)*;(5|69|133|197)(:\d)?u|\x1b\[27;5;122~")
+PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+
+
+def without_ctrl_z() -> Callable[[bytes], bytes]:
+    """Takes Ctrl-Z out of what is typed, read by read, and leaves a paste as it is. A paste and its marks may span
+    reads."""
+    pasting, tail = False, b""  # tail: the end of the last read, which may be the start of a mark
+
+    def typed(rest: bytes) -> bytes:
+        nonlocal pasting, tail
+        out = b""
+        while rest:
+            both = tail + rest
+            at = both.find(PASTE_END if pasting else PASTE_START)
+            up_to = len(rest) if at < 0 else at + len(PASTE_END) - len(tail)
+            part = rest[:up_to]
+            out += part if pasting else CTRL_Z.sub(b"", part)
+            rest = rest[up_to:]
+            tail = both[1 - len(PASTE_END):] if at < 0 else b""
+            if at >= 0:
+                pasting = not pasting
+        return out
+    return typed
 
 
 class Refused(Exception):
@@ -451,6 +474,7 @@ def terminal(ws: Socket, frame: dict[str, Any], drop_ctrl_z: bool = False) -> tu
         rows, cols = size()
         s.start({**frame, "rows": rows, "cols": cols})
         watch = True
+        typed = without_ctrl_z() if drop_ctrl_z else None
         while not s.done.is_set():
             ready = s.ready.is_set()
             r, _, _ = select.select([fd, wake_r] if watch and ready else [wake_r], [], [])
@@ -462,8 +486,10 @@ def terminal(ws: Socket, frame: dict[str, Any], drop_ctrl_z: bool = False) -> tu
                     ws.send({"type": "resize", "rows": rows, "cols": cols})
             if fd in r and not s.done.is_set():
                 data = os.read(fd, CHUNK)
-                if drop_ctrl_z and CTRL_Z.fullmatch(data):
-                    continue
+                if data and typed:
+                    data = typed(data)
+                    if not data:
+                        continue
                 if data:
                     ws.stdin(data)
                 else:

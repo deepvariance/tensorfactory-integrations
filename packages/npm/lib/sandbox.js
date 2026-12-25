@@ -106,7 +106,9 @@ For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactor
 
 Commands:
   run [options] [<file or program> [args]...]
-                         A local file is uploaded to /workspace first. Output, exit code and piped input are yours
+                         A local file is uploaded to /workspace first. Output, exit code and piped input are yours.
+                         Without one it opens OpenCode. Leaving it stops the sandbox, which also ends ssh and attach
+                         in other terminals
       --open omp|pi|shell    Open this in place of OpenCode
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have. One that runs already is left running
@@ -444,29 +446,40 @@ async function running(ctx, word) {
 }
 
 /**
- * Stops a sandbox and says so, without waiting more than STOP_MS for the answer. `open` is the command that opens it
- * again. Answers false when it may still run.
+ * Stops a sandbox and says how that went, without waiting more than STOP_MS for the answer. `open` is the command that
+ * opens it again. Answers false when it may still run, or when it and its files are lost.
  */
 async function stopSoon(ctx, s, open) {
   const n = me();
-  let done = 'Stopped';
+  const it = label(s);
+  let now;
+  let stopping = false;
   try {
-    await call(ctx, 'POST', `/sandboxes/${s.id}/stop`, undefined, STOP_MS);
+    now = (await call(ctx, 'POST', `/sandboxes/${s.id}/stop`, undefined, STOP_MS)).json;
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
-    if (err.gone) {
-      process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
-      return true;
+    now = err.gone ? { status: 'deleted' } : await look(ctx, s, STOP_MS);
+    // without an answer to this either, the stop may never have reached the API
+    if (err.late && !now) {
+      process.stderr.write(`Sandbox ${it} may still be running: ${err.message} Stop it: ${n} sandbox stop ${it}\n`);
+      return false;
     }
-    if (err.late) done = 'Stopping';
+    stopping = err.late && now.status === 'running';
     // somebody may have stopped it already, which also ends the connection
-    else if ((await look(ctx, s))?.status !== 'stopped') {
-      process.stderr.write(`Couldn't stop sandbox ${label(s)}: ${err.message} Stop it: ${n} sandbox stop ${label(s)}\n`);
+    if (!stopping && !['stopped', 'failed', 'deleted'].includes(now?.status)) {
+      process.stderr.write(`Couldn't stop sandbox ${it}: ${err.message} Stop it: ${n} sandbox stop ${it}\n`);
       return false;
     }
   }
-  const wait = done === 'Stopping' ? ' This can take a minute.' : '';
-  process.stderr.write(`${done} sandbox ${label(s)}.${wait} It is not charged while stopped, and its files stay. Open it: ${open}. Delete it: ${n} sandbox rm ${label(s)}\n`);
+  if (now.status === 'deleted') {
+    process.stderr.write(`Sandbox ${it} was deleted meanwhile.\n`);
+    return true;
+  }
+  if (now.status === 'failed') {
+    process.stderr.write(`Sandbox ${it} is lost, and its files with it.\n`);
+    return false;
+  }
+  process.stderr.write(`${stopping ? `Stopping sandbox ${it}. This can take a minute.` : `Stopped sandbox ${it}.`} It is not charged while stopped, and its files stay. Open it: ${open}. Delete it: ${n} sandbox rm ${it}${stopping ? `. If this stop fails, the sandbox stops when it is idle for ${clean(s.idle_timeout_s)} s.` : ''}\n`);
   return true;
 }
 
@@ -476,12 +489,12 @@ function charged(s, runs) {
 }
 
 /** The sandbox as the API sees it now, null without an answer. */
-async function look(ctx, s) {
+async function look(ctx, s, timeoutMs = 10_000) {
   try {
-    return (await call(ctx, 'GET', `/sandboxes/${s.id}`, undefined, 10_000)).json;
+    return (await call(ctx, 'GET', `/sandboxes/${s.id}`, undefined, timeoutMs)).json;
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
-    return null;
+    return err.gone ? { status: 'deleted' } : null;
   }
 }
 

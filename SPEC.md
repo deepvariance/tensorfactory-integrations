@@ -290,13 +290,17 @@ not keep its sandbox awake: at `idle_timeout_s` with nobody connected the sandbo
 on after a resume, which `attach` does.
 
 The end of a run: a stop takes the API 20 to 35 s, and it finishes one whose caller has left, so `run` and `create` wait 3 s
-for its answer. In time they print `Stopped sandbox <name>.`, else `Stopping sandbox <name>. This can take a minute.`,
-both with how to open and delete it. A refusal comes well within the 3 s: `Couldn't stop sandbox <name>: <message> Stop it: tf
-sandbox stop <name>`, and exit code 1 when the program's was 0. SIGINT, SIGTERM and SIGHUP do nothing meanwhile, since a second
-quick Ctrl-C arrives here.
+in all for its answer (Python in a thread, as its client's timeout starts again for each address). In time they print `Stopped
+sandbox <name>.` with how to open and delete it. Without one they read the sandbox once, for at most 3 s more. It still
+runs: `Stopping sandbox <name>. This can take a minute.`, and at the end `If this stop fails, the sandbox stops when it is idle
+for N s.` No answer to that either, so the stop may never have arrived: `Sandbox <name> may still be running: <message> Stop
+it: tf sandbox stop <name>`. A refusal comes well within the 3 s: `Couldn't stop sandbox <name>: <message> Stop it: tf sandbox
+stop <name>`. A status `failed`: `Sandbox <name> is lost, and its files with it.` These three exit with 1 when the program's
+code was 0. SIGINT, SIGTERM and SIGHUP do nothing meanwhile, since a second quick Ctrl-C arrives here.
 
 Ctrl-Z would make OpenCode, omp and pi close their screen and pause themselves, and no shell in the sandbox could wake them.
-In `ssh`, `run` and `create` the key (`0x1a`, or its Kitty and xterm forms) is not sent to a program with one of these names.
+In `ssh`, `run` and `create` the key (`0x1a`, or its Kitty and xterm forms) is taken out of what is typed to a program with one
+of these names, beside other keys and mouse reports too, but never out of a bracketed paste.
 In tmux's session `bg` it detaches from them, as Ctrl-B, then D, does. Every other program gets it.
 
 After ssh, attach or a harness in a sandbox that ran already: `Sandbox <name> runs until it is idle for N s. Stop it now: tf sandbox stop <name>.
