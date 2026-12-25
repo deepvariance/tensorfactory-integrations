@@ -79,12 +79,13 @@ class AttachTest(unittest.TestCase):
         return child.returncode, err.split("is sent there.\n")[-1]
 
     def cli(self, *argv, stdin=b"", cwd=None):
-        """Runs the command with `stdin` on a pipe. Answers (code, stdout bytes, stderr text)."""
+        """Runs the command with `stdin` on a pipe. Answers (code, stdout bytes, stderr text, its lines ended by \\n on
+        Windows too)."""
         r = subprocess.run([sys.executable, "-m", "tensorfactory", "sandbox", *argv], input=stdin,
                            capture_output=True, env=self.env(), cwd=cwd, timeout=30, check=False)
         self.assertNotIn(KEY.encode(), r.stdout + r.stderr, "the key never reaches the output")
         note = f"tensorfactory: note: TENSORFACTORY_BASE_URL is {self.api.url}, so your API key is sent there.\n"
-        return r.returncode, r.stdout, r.stderr.decode().replace(note, "")
+        return r.returncode, r.stdout, r.stderr.decode().replace("\r\n", "\n").replace(note, "")
 
     def calls(self):
         return [f"{q['method']} {q['path']}" for q in self.api.seen]
@@ -381,7 +382,7 @@ class AttachTest(unittest.TestCase):
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
         code, out, err = self.cli("create", "--open", "omp")
         self.assertEqual(code, 0, err)
-        self.assertIn(f"id         {SID}\n".encode(), out)
+        self.assertIn(f"id         {SID}".encode(), out.splitlines())
         self.assertEqual(self.calls(), ["POST /v1/sandboxes"])
         self.assertEqual(body_json(self.api.seen[0]), {"tools": ["omp"]})
         code, _, err = self.cli("create", "--open", "vim")
