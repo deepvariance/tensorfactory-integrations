@@ -99,7 +99,7 @@ Sandboxes are for professional use only. Before your first one, accept
 The commands come with the npm package (`npm install -g tensorfactory`), under the short name `tf`:
 
 ```sh
-tf sandbox run                       # a new sandbox with OpenCode open in it (--open omp, pi or shell)
+tf sandbox run                       # a new sandbox with OpenCode open in it (--open omp, pi or shell). Leaving it stops the sandbox
 tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then deletes it (--keep stops it)
 tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
@@ -108,7 +108,8 @@ tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
 tf sandbox rm sleepy-otter
 ```
 
-A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. With `run job.py`
+A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
+stops and its files stay. `tf sandbox run --in sleepy-otter` opens it again. With `run job.py`
 the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
 program is killed, and with `--keep`, it is stopped instead, so its files stay.
 

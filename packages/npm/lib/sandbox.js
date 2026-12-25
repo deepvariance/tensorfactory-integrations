@@ -49,13 +49,16 @@ const MAKE = {
 };
 // The longest idle time the API takes: a program in the background does not keep its sandbox awake.
 const BACKGROUND_IDLE_S = 3600;
+// A stop takes the API 20 to 35 s, and it finishes one whose caller has left. A refusal comes well within this time.
+const STOP_MS = 3_000;
 // Starts "$@" in tmux's session bg, each program in a window of its own that stays when the program ends, so attach shows
 // its last output. One that ends within a second is reported: `ended <exit code>`, then what it printed. env, because
 // tmux gives a single word to a shell. 127: a sandbox made before the image had tmux. 126: tmux did not start it.
+// Ctrl-Z leaves a coding agent running, as Ctrl-B, then D, does: it would pause itself, and no shell could wake it.
 const BACKGROUND = `command -v tmux >/dev/null || exit 127
 set -- env "$@"
 if tmux has-session -t =bg 2>/dev/null; then tmux new-window -t =bg: -c /workspace "$@"
-else tmux start-server \\; set -g remain-on-exit on \\; set -g status off \\; set -g mouse on \\; set -g window-size latest \\; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
+else tmux start-server \\; set -g remain-on-exit on \\; set -g status off \\; set -g mouse on \\; set -g window-size latest \\; bind -n C-z if -F '#{m/r:^env ([^ ]*/)?(opencode|omp|pi)( |$),#{pane_start_command}}' detach-client 'send-keys C-z' \\; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
 fi || exit 126
 sleep 1
 [ "$(tmux display -p -t =bg: '#{pane_dead}')" = 1 ] || exit 0
@@ -95,7 +98,7 @@ function help() {
 A microVM with OpenCode inside. By default it reaches only TensorFactory's API and the hosts you allow.
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
-  ${n} sandbox run                 A new sandbox, with OpenCode open in your terminal
+  ${n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox
   ${n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
   ${n} sandbox run --bg opencode   Start a program in the background and leave it running
   ${n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
@@ -106,7 +109,7 @@ Commands:
                          A local file is uploaded to /workspace first. Output, exit code and piped input are yours
       --open omp|pi|shell    Open this in place of OpenCode
       --bg                   Start the program in the background. attach shows it
-      --in <name>            Use a sandbox you have, and leave it running
+      --in <name>            Use a sandbox you have. One that runs already is left running
       --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
       --name <name>          Your own name. Without it a new sandbox gets a random one
       --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
@@ -204,8 +207,8 @@ async function request(ctx, method, route, body, timeoutMs, onTimeout = '') {
   } catch (err) {
     const code = err && err.cause && typeof err.cause.code === 'string' ? clean(err.cause.code) : 'network error';
     const why = err && err.name === 'TimeoutError' ? `no answer in ${Math.round(timeoutMs / 1000)} s` : code;
-    const hint = err && err.name === 'TimeoutError' && onTimeout ? ` ${onTimeout}` : '';
-    throw new Exit(1, `Couldn't reach ${ctx.base}: ${why}.${hint}`);
+    const late = Boolean(err && err.name === 'TimeoutError');
+    throw Object.assign(new Exit(1, `Couldn't reach ${ctx.base}: ${why}.${late && onTimeout ? ` ${onTimeout}` : ''}`), { late });
   }
   let json = null;
   try {
@@ -440,6 +443,33 @@ async function running(ctx, word) {
   return ctx.started;
 }
 
+/**
+ * Stops a sandbox and says so, without waiting more than STOP_MS for the answer. `open` is the command that opens it
+ * again. Answers false when it may still run.
+ */
+async function stopSoon(ctx, s, open) {
+  const n = me();
+  let done = 'Stopped';
+  try {
+    await call(ctx, 'POST', `/sandboxes/${s.id}/stop`, undefined, STOP_MS);
+  } catch (err) {
+    if (!(err instanceof Exit)) throw err;
+    if (err.gone) {
+      process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
+      return true;
+    }
+    if (err.late) done = 'Stopping';
+    // somebody may have stopped it already, which also ends the connection
+    else if ((await look(ctx, s))?.status !== 'stopped') {
+      process.stderr.write(`Couldn't stop sandbox ${label(s)}: ${err.message} Stop it: ${n} sandbox stop ${label(s)}\n`);
+      return false;
+    }
+  }
+  const wait = done === 'Stopping' ? ' This takes up to half a minute.' : '';
+  process.stderr.write(`${done} sandbox ${label(s)}.${wait} It is not charged while stopped, and its files stay. Open it: ${open}. Delete it: ${n} sandbox rm ${label(s)}\n`);
+  return true;
+}
+
 /** For a sandbox this command started: that it `runs` and is charged, when it stops by itself and how to stop it. */
 function charged(s, runs) {
   return `Sandbox ${label(s)} ${runs} and is charged until it is idle for ${clean(s.idle_timeout_s)} s. Stop it now: ${me()} sandbox stop ${label(s)}\n`;
@@ -571,13 +601,15 @@ The program pauses then, and goes on when you attach again.
 
 /**
  * Opens `words` with a tty in our terminal. When it ends, says how long the sandbox stays up and how to come back,
- * also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). The terminal is
- * already back to normal when anything is printed.
+ * also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). With `open`,
+ * the command that opens it again, it stops the sandbox instead. The terminal is already back to normal when anything
+ * is printed. Ctrl-Z does not go to a coding agent: it would pause itself, and no shell is there to wake it.
  */
-async function openTerminal(ctx, s, words, again = 'ssh') {
+async function openTerminal(ctx, s, words, again = 'ssh', open = '') {
   const ws = await orSay(ctx.started ? charged(s, 'runs') : '', () => connectAttach(ctx, s.id));
   const term = TERMS.test(process.env.TERM || '') ? process.env.TERM : 'xterm-256color';
-  const r = await attach.terminal(ws, { type: 'start', command: words[0], args: words.slice(1), tty: true, term });
+  const start = { type: 'start', command: words[0], args: words.slice(1), tty: true, term };
+  const r = await attach.terminal(ws, start, AGENTS.includes(path.basename(words[0])));
   const n = me();
   const next = `Stop it now: ${n} sandbox stop ${label(s)}. Open it again: ${n} sandbox ${again} ${label(s)}`;
   const back = `Sandbox ${label(s)} runs until it is idle for ${clean(s.idle_timeout_s)} s. ${next}`;
@@ -587,7 +619,9 @@ async function openTerminal(ctx, s, words, again = 'ssh') {
     throw new Exit(1, `${clean(r.error)}\nA sandbox stops when it is idle for ${clean(s.idle_timeout_s)} s. ${next}`);
   }
   const code = exitCode(outcome(s, r));
-  process.stderr.write(`${back}\n`);
+  if (!open) process.stderr.write(`${back}\n`);
+  // the second of two quick Ctrl-C comes here, after the first ended the program
+  else if (!(await catching(() => {}, () => stopSoon(ctx, s, open)))) return code || 1;
   return code;
 }
 
@@ -613,26 +647,19 @@ async function runInNew(ctx, s, p, { bg, keep }) {
     over = err.unstarted === true;
   }
   const n = me();
-  const stop = keep || ctx.halted || !over;
+  if (keep || ctx.halted || !over) return (await stopSoon(ctx, s, `${n} sandbox ssh ${label(s)}`)) ? code : code || 1;
   try {
-    await (stop ? call(ctx, 'POST', `/sandboxes/${s.id}/stop`, undefined, 120_000) : call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 120_000));
+    await call(ctx, 'DELETE', `/sandboxes/${s.id}`, undefined, 120_000);
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     if (err.gone) {
       process.stderr.write(`Sandbox ${label(s)} was deleted meanwhile.\n`);
       return code;
     }
-    // somebody may have stopped it already, which also ends the connection
-    if (!stop || (await look(ctx, s))?.status !== 'stopped') {
-      process.stderr.write(`Couldn't ${stop ? 'stop' : 'delete'} sandbox ${label(s)}: ${err.message} ${stop ? 'Stop' : 'Delete'} it: ${n} sandbox ${stop ? 'stop' : 'rm'} ${label(s)}\n`);
-      return code || 1;
-    }
+    process.stderr.write(`Couldn't delete sandbox ${label(s)}: ${err.message} Delete it: ${n} sandbox rm ${label(s)}\n`);
+    return code || 1;
   }
-  if (!stop) {
-    process.stderr.write(`Deleted sandbox ${label(s)} and its files.\n`);
-    return code;
-  }
-  process.stderr.write(`Stopped sandbox ${label(s)}. It is not charged while stopped, and its files stay. Open it: ${n} sandbox ssh ${label(s)}. Delete it: ${n} sandbox rm ${label(s)}\n`);
+  process.stderr.write(`Deleted sandbox ${label(s)} and its files.\n`);
   return code;
 }
 
@@ -660,9 +687,14 @@ function make(ctx, body) {
 /** Opens `open` in the sandbox just made, after its name and price. */
 function opened(ctx, s, open) {
   ctx.started = s;
-  process.stdout.write(rows([[s.name ? 'name' : 'id', clean(s.name || s.id)], ['price', price(s.price_per_hour_usd)], ['stop it', `${me()} sandbox stop ${label(s)}`]]));
-  process.stderr.write(`Opening ${NAMES[open]}.\n`);
-  return openTerminal(ctx, s, HARNESSES[open]);
+  process.stdout.write(rows([[s.name ? 'name' : 'id', clean(s.name || s.id)], ['price', price(s.price_per_hour_usd)]]));
+  return openStopped(ctx, s, open);
+}
+
+/** Opens `open` in a sandbox that this command started, and stops the sandbox when the user leaves it. */
+function openStopped(ctx, s, open) {
+  process.stderr.write(`Opening ${NAMES[open]}. When you leave it, the sandbox stops and its files stay.\n`);
+  return openTerminal(ctx, s, HARNESSES[open], 'ssh', `${me()} sandbox run --in ${label(s)}${open === 'opencode' ? '' : ` --open ${open}`}`);
 }
 
 /** Where run's own options end: at '--' or at the first word, both the program's. */
@@ -699,7 +731,7 @@ const COMMANDS = {
     Object.assign(ctx, connect());
     if (values.in !== undefined) {
       const s = await running(ctx, values.in);
-      if (!p) return openTerminal(ctx, s, HARNESSES[open]);
+      if (!p) return ctx.started ? openStopped(ctx, s, open) : openTerminal(ctx, s, HARNESSES[open]);
       return guarded(ctx, '', async () => {
         const code = await (values.bg ? background : runProgram)(ctx, s, p);
         if (code === null) return 0;

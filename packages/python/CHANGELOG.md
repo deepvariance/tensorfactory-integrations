@@ -2,6 +2,14 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.5.2 (2026-12-25)
+
+- Changed: when you leave OpenCode, or what `--open` opened, `tf sandbox run` and `create` stop the sandbox. Its files
+  stay, and it is not charged while stopped. Before, it ran until it was idle. `tf sandbox run --in <name>` opens it again.
+- Stopping a sandbox at the end of `tf sandbox run` gives your prompt back in about 3 seconds. The stop itself takes up to
+  half a minute.
+- Ctrl-Z no longer freezes OpenCode, omp or pi in a sandbox. After `tf sandbox attach`, it leaves them running.
+
 ## 0.5.1 (2026-12-25)
 
 - Setup writes each model's size for OpenCode and Kilo Code. Before, OpenCode took every model for 200,000 tokens, so a

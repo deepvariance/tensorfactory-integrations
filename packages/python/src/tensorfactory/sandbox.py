@@ -43,13 +43,16 @@ TERMS = re.compile(r"(xterm|screen|tmux)(-256color)?|xterm-color|linux|vt100|vt2
 MAKE: dict[str, type] = {"size": str, "model": str, "name": str, "allow": list, "idle": str, "tools": str, "open": str}
 # The longest idle time the API takes: a program in the background does not keep its sandbox awake.
 BACKGROUND_IDLE_S = 3600
+# A stop takes the API 20 to 35 s, and it finishes one whose caller has left. A refusal comes well within this time.
+STOP_S = 3
 # Starts "$@" in tmux's session bg, each program in a window of its own that stays when the program ends, so attach shows
 # its last output. One that ends within a second is reported: `ended <exit code>`, then what it printed. env, because
 # tmux gives a single word to a shell. 127: a sandbox made before the image had tmux. 126: tmux did not start it.
+# Ctrl-Z leaves a coding agent running, as Ctrl-B, then D, does: it would pause itself, and no shell could wake it.
 BACKGROUND = r"""command -v tmux >/dev/null || exit 127
 set -- env "$@"
 if tmux has-session -t =bg 2>/dev/null; then tmux new-window -t =bg: -c /workspace "$@"
-else tmux start-server \; set -g remain-on-exit on \; set -g status off \; set -g mouse on \; set -g window-size latest \; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
+else tmux start-server \; set -g remain-on-exit on \; set -g status off \; set -g mouse on \; set -g window-size latest \; bind -n C-z if -F '#{m/r:^env ([^ ]*/)?(opencode|omp|pi)( |$),#{pane_start_command}}' detach-client 'send-keys C-z' \; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
 fi || exit 126
 sleep 1
 [ "$(tmux display -p -t =bg: '#{pane_dead}')" = 1 ] || exit 0
@@ -63,11 +66,13 @@ ATTACH = ["sh", "-c", f"command -v tmux >/dev/null || {{ echo '{NO_TMUX}'; exit 
 
 class Exit(Exception):
     """A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json).
-    `unstarted`: the program it is about is known not to have started. `gone`: the API knows no such sandbox."""
+    `unstarted`: the program it is about is known not to have started. `gone`: the API knows no such sandbox. `late`: no
+    answer came in time."""
 
-    def __init__(self, code: int, message: str, body: str | None = None, unstarted: bool = False, gone: bool = False):
+    def __init__(self, code: int, message: str, body: str | None = None, unstarted: bool = False, gone: bool = False,
+                 late: bool = False):
         super().__init__(message)
-        self.code, self.message, self.body, self.unstarted, self.gone = code, message, body, unstarted, gone
+        self.code, self.message, self.body, self.unstarted, self.gone, self.late = code, message, body, unstarted, gone, late
 
 
 def me() -> str:
@@ -91,7 +96,7 @@ def help_text() -> str:
 A microVM with OpenCode inside. By default it reaches only TensorFactory's API and the hosts you allow.
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
-  {n} sandbox run                 A new sandbox, with OpenCode open in your terminal
+  {n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox
   {n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
   {n} sandbox run --bg opencode   Start a program in the background and leave it running
   {n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
@@ -102,7 +107,7 @@ Commands:
                          A local file is uploaded to /workspace first. Output, exit code and piped input are yours
       --open omp|pi|shell    Open this in place of OpenCode
       --bg                   Start the program in the background. attach shows it
-      --in <name>            Use a sandbox you have, and leave it running
+      --in <name>            Use a sandbox you have. One that runs already is left running
       --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
       --name <name>          Your own name. Without it a new sandbox gets a random one
       --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
@@ -167,8 +172,9 @@ def call(ctx: dict[str, Any], method: str, route: str, body: Any = None, timeout
         status, raw = ctx["client"]._call(method, route, body, timeout=timeout)
     except TensorFactoryError as e:
         if not e.status:
-            hint = f" {on_timeout}" if on_timeout and e.type == "timeout" else ""
-            raise Exit(1, f"{e.message[:1].upper()}{e.message[1:]}.{hint}") from None
+            late = e.type == "timeout"
+            hint = f" {on_timeout}" if on_timeout and late else ""
+            raise Exit(1, f"{e.message[:1].upper()}{e.message[1:]}.{hint}", late=late) from None
         fail(ctx, route, e)
     text = raw.decode("utf-8", "replace")
     try:
@@ -437,6 +443,28 @@ def running(ctx: dict[str, Any], word: str) -> dict[str, Any]:
     return ctx["started"]
 
 
+def stop_soon(ctx: dict[str, Any], s: dict[str, Any], again: str) -> bool:
+    """Stops a sandbox and says so, without waiting more than STOP_S for the answer. `again` is the command that opens
+    it again. Answers False when it may still run."""
+    n = me()
+    done, wait = "Stopped", ""
+    try:
+        call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, STOP_S)
+    except Exit as e:
+        if e.gone:
+            say(f"Sandbox {label(s)} was deleted meanwhile.\n")
+            return True
+        if e.late:
+            done, wait = "Stopping", " This takes up to half a minute."
+        # somebody may have stopped it already, which also ends the connection
+        elif (look(ctx, s) or {}).get("status") != "stopped":
+            say(f"Couldn't stop sandbox {label(s)}: {e.message} Stop it: {n} sandbox stop {label(s)}\n")
+            return False
+    say(f"{done} sandbox {label(s)}.{wait} It is not charged while stopped, and its files stay. "
+        f"Open it: {again}. Delete it: {n} sandbox rm {label(s)}\n")
+    return True
+
+
 def charged(s: dict[str, Any], runs: str) -> str:
     """For a sandbox this command started: that it `runs` and is charged, when it stops by itself and how to stop it."""
     return (f"Sandbox {label(s)} {runs} and is charged until it is idle for {clean(s.get('idle_timeout_s'))} s. "
@@ -599,15 +627,16 @@ The program pauses then, and goes on when you attach again.
     return None
 
 
-def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], again: str = "ssh") -> int:
+def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], again: str = "ssh", reopen: str = "") -> int:
     """Opens `words` with a tty in our terminal. When it ends, says how long the sandbox stays up and how to come
-    back, also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). The
-    terminal is already back to normal when anything is printed."""
+    back, also after the API ended it (as it does when nothing is typed or printed for the sandbox's idle time). With
+    `reopen`, the command that opens it again, it stops the sandbox instead. The terminal is already back to normal when
+    anything is printed. Ctrl-Z does not go to a coding agent: it would pause itself, and no shell is there to wake it."""
     ws = or_say(charged(s, "runs") if ctx["started"] else "", lambda: connect_attach(ctx, s["id"]))
     env_term = os.environ.get("TERM", "")
     term = env_term if TERMS.fullmatch(env_term) else "xterm-256color"
     frame = {"type": "start", "command": words[0], "args": words[1:], "tty": True, "term": term}
-    result = attach.terminal(ws, frame)
+    result = attach.terminal(ws, frame, os.path.basename(words[0]) in AGENTS)
     n = me()
     idle = f"idle for {clean(s.get('idle_timeout_s'))} s. "
     following = f"Stop it now: {n} sandbox stop {label(s)}. Open it again: {n} sandbox {again} {label(s)}"
@@ -617,7 +646,11 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
         # it may be the sandbox that ended, so this does not say that it runs
         raise Exit(1, f"{clean(result[1])}\nA sandbox stops when it is {idle}{following}")
     code = exit_code(outcome(s, result))
-    sys.stderr.write(back + "\n")
+    if not reopen:
+        sys.stderr.write(back + "\n")
+    # the second of two quick Ctrl-C comes here, after the first ended the program
+    elif not catching(lambda code: None, lambda: stop_soon(ctx, s, reopen)):
+        return code or 1
     return code
 
 
@@ -641,26 +674,17 @@ def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bo
         say(f"{e.message}\n")
         code, over = e.code, e.unstarted
     n = me()
-    stop = keep or ctx["halted"] or not over
+    if keep or ctx["halted"] or not over:
+        return code if stop_soon(ctx, s, f"{n} sandbox ssh {label(s)}") else code or 1
     try:
-        if stop:
-            call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, 120)
-        else:
-            call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
+        call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
     except Exit as e:
         if e.gone:
             say(f"Sandbox {label(s)} was deleted meanwhile.\n")
             return code
-        # somebody may have stopped it already, which also ends the connection
-        if not stop or (look(ctx, s) or {}).get("status") != "stopped":
-            say(f"Couldn't {'stop' if stop else 'delete'} sandbox {label(s)}: {e.message} "
-                f"{'Stop' if stop else 'Delete'} it: {n} sandbox {'stop' if stop else 'rm'} {label(s)}\n")
-            return code or 1
-    if not stop:
-        say(f"Deleted sandbox {label(s)} and its files.\n")
-        return code
-    say(f"Stopped sandbox {label(s)}. It is not charged while stopped, and its files stay. "
-        f"Open it: {n} sandbox ssh {label(s)}. Delete it: {n} sandbox rm {label(s)}\n")
+        say(f"Couldn't delete sandbox {label(s)}: {e.message} Delete it: {n} sandbox rm {label(s)}\n")
+        return code or 1
+    say(f"Deleted sandbox {label(s)} and its files.\n")
     return code
 
 
@@ -687,14 +711,19 @@ def make(ctx: dict[str, Any], body: dict[str, Any]) -> tuple[str, Any]:
 
 
 def opened(ctx: dict[str, Any], s: dict[str, Any], harness: str) -> int:
-    """Opens `harness` in the sandbox just made, after its name, its price and how to stop it."""
+    """Opens `harness` in the sandbox just made, after its name and price."""
     ctx["started"] = s
     sys.stdout.write(rows([("name" if s.get("name") else "id", clean(s.get("name") or s["id"])),
-                           ("price", price(s.get("price_per_hour_usd"))),
-                           ("stop it", f"{me()} sandbox stop {label(s)}")]))
+                           ("price", price(s.get("price_per_hour_usd")))]))
     sys.stdout.flush()
-    sys.stderr.write(f"Opening {NAMES[harness]}.\n")
-    return open_terminal(ctx, s, HARNESSES[harness] or [])
+    return open_stopped(ctx, s, harness)
+
+
+def open_stopped(ctx: dict[str, Any], s: dict[str, Any], harness: str) -> int:
+    """Opens `harness` in a sandbox that this command started, and stops the sandbox when the user leaves it."""
+    sys.stderr.write(f"Opening {NAMES[harness]}. When you leave it, the sandbox stops and its files stay.\n")
+    reopen = f"{me()} sandbox run --in {label(s)}{'' if harness == 'opencode' else f' --open {harness}'}"
+    return open_terminal(ctx, s, HARNESSES[harness] or [], reopen=reopen)
 
 
 def own_end(args: list[str], options: dict[str, type]) -> int:
@@ -741,7 +770,7 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
     if "in" in values:
         s = running(ctx, values["in"])
         if not p:
-            return open_terminal(ctx, s, HARNESSES[harness] or [])
+            return open_stopped(ctx, s, harness) if ctx["started"] else open_terminal(ctx, s, HARNESSES[harness] or [])
 
         def work() -> int:
             code = (background if values.get("bg") else run_program)(ctx, s, p)

@@ -731,7 +731,7 @@ class AttachTest(unittest.TestCase):
         self.assertEqual(err.getvalue().replace(note, ""), line + line)
         self.assertEqual(self.calls(), ["POST /v1/sandboxes"])
 
-    def ssh_in_pty(self, *args, type_at=b"hello from the sandbox", term="xterm-256color"):
+    def ssh_in_pty(self, *args, type_at=b"hello from the sandbox", term="xterm-256color", keys=(b"\x03",)):
         """Runs `sandbox ssh` (or `args`) in a real pty, 24x80, from a shell that saves `stty -a` before and after. The
         driver types Ctrl-C once `type_at` shows, and resizes to 50x132 once "ctrl-c reached" shows.
         Answers the exit status, all the pty showed, whether raw mode was on, and whether the terminal's modes came back
@@ -769,7 +769,9 @@ class AttachTest(unittest.TestCase):
             if step == 0 and type_at in out:
                 time.sleep(0.3)
                 raw = not termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO | termios.ISIG)
-                os.write(fd, b"\x03")
+                for key in keys:
+                    os.write(fd, key)
+                    time.sleep(0.2)
                 step = 1
             if step == 1 and b"ctrl-c reached" in out:
                 size(fd, 50, 132)
@@ -830,21 +832,84 @@ class AttachTest(unittest.TestCase):
             conn.exit(0)
         self.api.sockets[ATTACH] = program
         self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
-        self.assertIn("name     sleepy-otter\nprice    $0.135 an hour\nstop it  tensorfactory sandbox stop sleepy-otter\n"
-                      "Opening OpenCode.\n", text.replace("\r", ""))
+        self.assertIn("name   sleepy-otter\nprice  $0.135 an hour\n"
+                      "Opening OpenCode. When you leave it, the sandbox stops and its files stay.\n", text.replace("\r", ""))
+        self.assertIn("Stopped sandbox sleepy-otter. It is not charged while stopped, and its files stay. Open it: "
+                      "tensorfactory sandbox run --in sleepy-otter. Delete it: tensorfactory sandbox rm sleepy-otter\nexit=0",
+                      text.replace("\r", ""))
         self.assertEqual(self.api.conns[0].frames[0]["command"], "opencode")
         self.assertEqual(body_json(self.api.seen[0]), {})
-        self.ssh_in_pty("run", "pi", type_at=b"nobody types", term="xterm-ghostty")
+        self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
+        _, text, _, _ = self.ssh_in_pty("run", "pi", type_at=b"nobody types", term="xterm-ghostty")
         frame = self.api.conns.pop().frames[0]
         self.assertEqual((frame["command"], frame["tty"], frame["term"]), ("pi", True, "xterm-256color"))
-        self.assertEqual(body_json(self.api.seen[2]), {"tools": ["pi"]})
+        self.assertEqual(body_json(self.api.seen[3]), {"tools": ["pi"]})
+        self.assertIn("Open it: tensorfactory sandbox run --in sleepy-otter --open pi.", text)
         self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**OTTER, "status": "stopped"}]})
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(OTTER)
         _, text, _, _ = self.ssh_in_pty("attach", "sleepy-otter", type_at=b"nobody types")
         self.assertIn("Sandbox sleepy-otter is stopped. Resuming it.\n", text.replace("\r", ""))
         self.assertIn("Open it again: tensorfactory sandbox attach sleepy-otter\nexit=0", text.replace("\r", ""))
         self.assertTrue(self.api.conns[1].frames[0]["args"][1].endswith("exec tmux -u attach -t =bg"))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_leaving_opencode_does_not_wait_for_a_slow_stop_and_says_when_a_stop_was_refused(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.exit(0)
+
+        def slow(req):
+            time.sleep(6)
+            return 200, {}, OTTER
+        self.api.sockets[ATTACH] = program
+        self.api.routes[("POST", "/v1/sandboxes")] = ok(OTTER, 201)
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok(OTTER)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = slow
+        began = time.time()
+        # OpenCode is gone when the first Ctrl-C arrives here, as with the second of two quick ones
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"its files stay.")
+        self.assertLess(time.time() - began, 5.5, "back before the stop is answered")
+        self.assertRegex(text, r"\^CStopping sandbox sleepy-otter\. This takes up to half a minute\. .*\r?\nexit=0")
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({"error": {"type": "x", "message": "Not now."}}, 503)
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
+        self.assertIn("Couldn't stop sandbox sleepy-otter: Not now. Stop it: tensorfactory sandbox stop sleepy-otter\nexit=1",
+                      text.replace("\r", ""))
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_run_in_opens_opencode_and_stops_the_sandbox_only_when_it_had_to_resume_it(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.exit(0)
+        self.api.sockets[ATTACH] = program
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(OTTER)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
+        for status, want in (("running", "Sandbox sleepy-otter runs until it is idle for 300 s."),
+                             ("stopped", "Stopped sandbox sleepy-otter.")):
+            self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**OTTER, "status": status}]})
+            _, text, _, _ = self.ssh_in_pty("run", "--in", "sleepy-otter", type_at=b"nobody types")
+            self.assertIn(want, text)
+            self.assertEqual(self.calls()[-1].endswith("/stop"), status == "stopped")
+
+    @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
+    def test_ctrl_z_goes_to_a_shell_but_not_to_opencode(self):
+        for args, want in ((("ssh", SID), b"\x1a\x1b[122;5uz\x03"), (("ssh", SID, "--", "opencode"), b"z\x03")):
+            typed = []
+
+            def program(conn, start, typed=typed):
+                conn.send({"type": "ready"})
+                conn.out("hello from the sandbox\r\n")
+
+                def on(m):
+                    if m["type"] == "stdin":
+                        typed.append(base64.b64decode(m["data"]))
+                        if b"\x03" in typed[-1]:
+                            conn.exit(0)
+                conn.on(on)
+            self.api.sockets[ATTACH] = program
+            self.ssh_in_pty(*args, keys=(b"\x1a", b"\x1b[122;5u", b"z", b"\x03"))
+            self.assertEqual(b"".join(typed), want)
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
     def test_ctrl_c_while_create_opens_the_terminal_says_that_the_sandbox_runs(self):
@@ -854,7 +919,7 @@ class AttachTest(unittest.TestCase):
         self.api.sockets.clear()
         self.api.routes[("GET", ATTACH)] = hang
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
-        _, text, _, _ = self.ssh_in_pty("create", type_at=b"Opening OpenCode.")
+        _, text, _, _ = self.ssh_in_pty("create", type_at=b"its files stay.")
         self.assertTrue(text.replace("\r", "").endswith(f"{LEFT}exit=130\n"), text)
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")

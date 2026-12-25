@@ -31,6 +31,8 @@ const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 // Undoes what a full-screen program set and could not undo when it was cut off: the alternate screen, a hidden cursor,
 // mouse reports and bracketed paste.
 const RESET = '\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l';
+// Ctrl-Z as a terminal sends it: the plain byte, or the two longer forms a program can ask for (Kitty's and xterm's).
+const CTRL_Z = /^(\x1a|\x1b\[122(:\d*)*;(5|69|133|197)(:\d)?u|\x1b\[27;5;122~)$/;
 
 /**
  * Asks for the WebSocket. Answers {socket} on 101, or {status, text} for any other answer.
@@ -338,12 +340,13 @@ function size(output) {
  * resize of our window is sent on. The terminal is put back on a normal end, an error, SIGINT, SIGTERM and SIGHUP,
  * with RESET first unless the program exited by itself.
  */
-async function terminal(ws, start) {
+async function terminal(ws, start, dropCtrlZ = false) {
   const input = process.stdin;
   const output = process.stdout;
   let restored = false;
   let exited = false;
   const onData = async (d) => {
+    if (dropCtrlZ && CTRL_Z.test(d.toString('latin1'))) return;
     // A paste can be large: stop reading until its frames are out, within the input window.
     input.pause();
     for (let i = 0; i < d.length; i += CHUNK) await ws.stdin(d.subarray(i, i + CHUNK));

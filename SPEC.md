@@ -37,8 +37,8 @@ a single spot to update. The appendices are **append-only logs**: add to them, d
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.5.1** (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.5.1** |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.5.2** (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.5.2** |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -257,10 +257,10 @@ name a sandbox by its name, or by its id when it has none, quoted for a shell.
 
 | Command | Request |
 |---|---|
-| `run [options] [--open opencode\|omp\|pi\|shell]` | Needs a terminal on stdin and stdout, else exit 2. `POST /sandboxes` with exactly the options given (`--size`, `--model`, `--name`, `--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every default. Prints the name, the price and the stop command, then opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). `run opencode`, `run omp` and `run pi` with no more words do the same in a terminal |
+| `run [options] [--open opencode\|omp\|pi\|shell]` | Needs a terminal on stdin and stdout, else exit 2. `POST /sandboxes` with exactly the options given (`--size`, `--model`, `--name`, `--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every default. Prints the name and the price, then `Opening OpenCode. When you leave it, the sandbox stops and its files stay.`, and opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). When the harness ends, the sandbox is `POST .../stop` (see "The end of a run"). `run opencode`, `run omp` and `run pi` with no more words do the same in a terminal |
 | `run [options] <file or program> [args]...` | Creates a sandbox, prints `Created sandbox <name>. It is deleted when the program ends. To keep it: --keep` on stderr, attaches with `tty: false` (the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal, else `close_stdin` at once), then `DELETE`s the sandbox and says so on stderr, but only when the program is known to have ended by itself (an exit code of 0 to 128 as the API sent it) or never started. For any other or no exit code (killed), after a signal, a closed output, a lost connection or any error, and with `--keep`, it is `POST .../stop` instead, so no work is lost, and stderr names the `ssh` and `rm` commands for it. A sandbox that somebody stopped meanwhile counts as stopped, and one that is gone gives `Sandbox <name> was deleted meanwhile.` Exits with the remote exit code. A first word `omp` or `pi` is added to `tools` |
 | `run --bg [options] <file or program> [args]...` | Creates a sandbox (`idle_timeout_s` 3600 unless `--idle` is given), starts the program in tmux and leaves both running, see below. When the program never started or has already failed, the sandbox is deleted (`--keep`: stopped). In every other case that does not leave it running, exit code 0 within a second too, it is stopped |
-| `run --in <name> ...` | The same three forms in a sandbox the user has, resumed first as ssh does. It takes no option that makes a sandbox nor `--keep` (exit 2) and stops nothing. A sandbox it resumed is named at the end |
+| `run --in <name> ...` | The same three forms in a sandbox the user has, resumed first as ssh does. It takes no option that makes a sandbox nor `--keep` (exit 2). Without a program it stops a sandbox that it had to resume when the harness ends. Otherwise it stops nothing, and a sandbox it resumed is named at the end |
 | `attach <name>` | As ssh, with the program `run --bg` started in place of bash. Needs a terminal |
 | `ssh <name> [-- <program> [args]...]` | `GET /sandboxes/{id}` (and `POST .../resume` with the line `Sandbox <name> is stopped. Resuming it.` when it is stopped), then attach with `tty: true`, our terminal's size and `TERM` (`xterm-256color` for one that the image does not know, such as Ghostty's, Kitty's or Alacritty's). `bash -l` by default. Needs a terminal on stdin and stdout, else exit 2 |
 | `create [options] [--open opencode\|omp\|pi\|shell\|none]` | In a terminal the same as `run` without a program. With `none`, `--json` or no terminal it prints the sandbox. A word that is not an option is exit 2 and names `run` |
@@ -289,7 +289,17 @@ output and `<program> has already ended, with exit code N.` printed, nothing on 
 not keep its sandbox awake: at `idle_timeout_s` with nobody connected the sandbox stops, the program pauses, and it goes
 on after a resume, which `attach` does.
 
-After ssh, attach or a harness ends: `Sandbox <name> runs until it is idle for N s. Stop it now: tf sandbox stop <name>.
+The end of a run: a stop takes the API 20 to 35 s, and it finishes one whose caller has left, so `run` and `create` wait 3 s
+for its answer. In time they print `Stopped sandbox <name>.`, else `Stopping sandbox <name>. This takes up to half a minute.`,
+both with how to open and delete it. A refusal comes well within the 3 s: `Couldn't stop sandbox <name>: <message> Stop it: tf
+sandbox stop <name>`, and exit code 1 when the program's was 0. SIGINT, SIGTERM and SIGHUP do nothing meanwhile, since a second
+quick Ctrl-C arrives here.
+
+Ctrl-Z would make OpenCode, omp and pi close their screen and pause themselves, and no shell in the sandbox could wake them.
+In `ssh`, `run` and `create` the key (`0x1a`, or its Kitty and xterm forms) is not sent to a program with one of these names.
+In tmux's session `bg` it detaches from them, as Ctrl-B, then D, does. Every other program gets it.
+
+After ssh, attach or a harness in a sandbox that ran already: `Sandbox <name> runs until it is idle for N s. Stop it now: tf sandbox stop <name>.
 Open it again: tf sandbox ssh <name>` (`attach` after attach) on stderr, and the exit code is the program's. An `error`
 frame prints its message (in a live terminal followed by that line, which then begins `A sandbox stops when it is idle for N s.`, as the sandbox itself
 may have ended) and exits 1. A connection that ends without `exit` or `error` prints

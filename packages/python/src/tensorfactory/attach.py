@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import signal
 import socket
 import ssl
@@ -48,6 +49,8 @@ SIGNALS = [getattr(signal, s) for s in ("SIGINT", "SIGTERM", "SIGHUP") if hasatt
 # Undoes what a full-screen program set and could not undo when it was cut off: the alternate screen, a hidden cursor,
 # mouse reports and bracketed paste.
 RESET = b"\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
+# Ctrl-Z as a terminal sends it: the plain byte, or the two longer forms a program can ask for (Kitty's and xterm's).
+CTRL_Z = re.compile(rb"\x1a|\x1b\[122(:\d*)*;(5|69|133|197)(:\d)?u|\x1b\[27;5;122~")
 
 
 class Refused(Exception):
@@ -417,7 +420,7 @@ class _Signal(Exception):
         self.signum = signum
 
 
-def terminal(ws: Socket, frame: dict[str, Any]) -> tuple[str, Any] | None:
+def terminal(ws: Socket, frame: dict[str, Any], drop_ctrl_z: bool = False) -> tuple[str, Any] | None:
     """Runs `frame` with a tty, our terminal in raw mode: every key, Ctrl-C too, goes to the program in the sandbox,
     and a resize of our window is sent on (SIGWINCH). The terminal is put back on a normal end, an error, SIGINT,
     SIGTERM and SIGHUP, with RESET first unless the program exited by itself; after a signal this exits with 128 plus
@@ -459,6 +462,8 @@ def terminal(ws: Socket, frame: dict[str, Any]) -> tuple[str, Any] | None:
                     ws.send({"type": "resize", "rows": rows, "cols": cols})
             if fd in r and not s.done.is_set():
                 data = os.read(fd, CHUNK)
+                if drop_ctrl_z and CTRL_Z.fullmatch(data):
+                    continue
                 if data:
                     ws.stdin(data)
                 else:
