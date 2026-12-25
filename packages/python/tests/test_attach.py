@@ -910,6 +910,7 @@ class AttachTest(unittest.TestCase):
         from tensorfactory import attach
         for reads, want in (
                 ([b"a\x1ab"], [b"ab"]),
+                ([b"\x1b\x1a", b"\x1b", b"x\x1b\x1ay"], [b"", b"\x1b", b"xy"]),
                 ([b"\x1b[<0;9;9M\x1a", b"\x1a"], [b"\x1b[<0;9;9M", b""]),
                 ([b"\x1b[122;5u\x1b[122;5:3uq\x1b[27;5;122~"], [b"q"]),
                 ([b"\x1b[122;1uz\x1b[121;5u"], [b"\x1b[122;1uz\x1b[121;5u"]),

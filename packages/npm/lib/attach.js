@@ -32,7 +32,8 @@ const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 // mouse reports and bracketed paste.
 const RESET = '\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l';
 // Ctrl-Z as a terminal sends it: the plain byte, or the two longer forms a program can ask for (Kitty's and xterm's).
-const CTRL_Z = /\x1a|\x1b\[122(:\d*)*;(5|69|133|197)(:\d)?u|\x1b\[27;5;122~/g;
+// With Alt the byte has an Escape before it, which alone would interrupt a coding agent.
+const CTRL_Z = /\x1b?\x1a|\x1b\[122(:\d*)*;(5|69|133|197)(:\d)?u|\x1b\[27;5;122~/g;
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
 

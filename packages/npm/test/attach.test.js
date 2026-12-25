@@ -1063,6 +1063,7 @@ test('Ctrl-Z is taken out of each read beside other keys, and never out of a pas
   const { withoutCtrlZ } = require('../lib/attach');
   for (const [reads, want] of [
     [['a\x1ab'], ['ab']],
+    [['\x1b\x1a', '\x1b', 'x\x1b\x1ay'], ['', '\x1b', 'xy']],
     [['\x1b[<0;9;9M\x1a', '\x1a'], ['\x1b[<0;9;9M', '']],
     [['\x1b[122;5u\x1b[122;5:3uq\x1b[27;5;122~'], ['q']],
     [['\x1b[122;1uz\x1b[121;5u'], ['\x1b[122;1uz\x1b[121;5u']],
