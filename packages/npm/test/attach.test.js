@@ -519,7 +519,7 @@ test('the script of --bg and attach against a real tmux: starts, reports an earl
   let answer;
   reply = (q) => {
     if (!q.url.endsWith('/exec')) return [200, OTTER];
-    const x = spawnSync('sh', ['-c', q.body.command.replaceAll('/workspace', dir)], { env, encoding: 'utf8' });
+    const x = spawnSync('sh', ['-s'], { input: q.body.command.replaceAll('/workspace', dir), env, encoding: 'utf8' });
     answer = x;
     return [200, { exit_code: x.status, stdout: x.stdout, stderr: x.stderr, duration_ms: 1, truncated: false }];
   };
@@ -531,8 +531,10 @@ test('the script of --bg and attach against a real tmux: starts, reports an earl
     assert.match(r.stderr, /^first\nlast \$words\nsh has already ended, with exit code 5\.\n/);
     r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'nosuchprogram']);
     assert.equal(r.status, 127);
-    assert.match(r.stderr, /nosuchprogram.*\nnosuchprogram has already ended/);
-    assert.equal(tmux('list-windows', '-t', '=bg', '-F', '#{pane_dead}'), '0\n1\n1\n');
+    assert.match(r.stderr, /nosuchprogram.*\n[^]*nosuchprogram has already ended, with exit code 127\.\n$/);
+    r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'sh', '-c', 'kill -9 $$']);
+    assert.deepEqual([r.status, r.stderr], [1, 'sh was killed.\n']);
+    assert.equal(tmux('list-windows', '-t', '=bg', '-F', '#{pane_dead}'), '0\n1\n1\n1\n');
   } finally {
     tmux('kill-server');
   }
