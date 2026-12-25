@@ -148,7 +148,7 @@ tf remove               # also deletes the saved key and setup records
 tf feedback             # prepares a draft for you to send
 tf update               # looks for a new version and installs it
 tf sandbox run          # a new sandbox with OpenCode open in it
-tf sandbox run job.py   # uploads job.py, runs it in a new sandbox, then stops it
+tf sandbox run job.py   # uploads job.py, runs it in a new sandbox, then deletes it
 tf sandbox run --bg opencode     # starts it in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter   # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter      # another terminal in the same sandbox

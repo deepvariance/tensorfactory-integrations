@@ -117,6 +117,7 @@ class Conn {
   }
 }
 
+const DELETED = `Deleted sandbox ${ID} and its files. To keep them: tensorfactory sandbox run --keep\n`;
 const STOPPED = `Stopped sandbox ${ID}. It is not charged while stopped, and its files stay. Open it: tensorfactory sandbox ssh ${ID}. Delete it: tensorfactory sandbox rm ${ID}\n`;
 const LEFT = `Sandbox ${ID} runs and is charged until it is idle for 300 s. Stop it now: tensorfactory sandbox stop ${ID}\n`;
 
@@ -355,6 +356,8 @@ test('run refuses before any call what it cannot do, and says what to type', asy
     [['--bg'], /^--bg needs a file or a program to start\./],
     [['--open', 'omp', 'job.py'], /^run takes --open or a program, not both\./],
     [['--open', 'none'], /^--open takes opencode, omp, pi or shell/],
+    [['--open', 'constructor'], /^--open takes opencode, omp, pi or shell/],
+    [['--in', 'sleepy-otter', '--keep', 'true'], /^--in uses a sandbox you have, so it takes no --keep\./],
     [['--in', 'sleepy-otter', '--size', 's', 'true'], /^--in uses a sandbox you have, so it takes no --size\./],
     [['--sise', 's', 'true'], /--sise/],
     [[ID, 'job.py'], new RegExp(`^To use a sandbox you have: tensorfactory sandbox run --in ${ID} <file or program>\n`)],
@@ -389,6 +392,10 @@ test('a command takes a name: found in the list, shown in place of the id, and o
   seen = [];
   r = await cli(['sandbox', 'rm', 'sleepy-otter']);
   assert.deepEqual([r.status, r.stderr, seen.length], [1, `2 sandboxes are named sleepy-otter. Use an id: ${ID} or ${other.id}\n`, 1]);
+  // one that failed to start does not count while another has the name
+  reply = (q) => [200, q.method === 'GET' ? { sandboxes: [{ ...other, name: 'sleepy-otter', status: 'failed' }, OTTER] } : OTTER];
+  r = await cli(['sandbox', 'rm', 'sleepy-otter']);
+  assert.deepEqual([r.status, seen.at(-1).url], [0, `/v1/sandboxes/${ID}`], r.stderr);
 });
 
 test('run --bg: the program starts by a command, its name alone on stdout, an hour of idle time, how to go back in', async () => {
@@ -407,10 +414,35 @@ test('run --bg: the program starts by a command, its name alone on stdout, an ho
   assert.deepEqual(seen[0].body, { size: 's', idle_timeout_s: 3600 });
   assert.match(seen[2].body.command, / sh python3 \/workspace\/job\.py --size 9$/);
   stdout = 'ended 5\nlast words\n';
-  r = await cli(['sandbox', 'run', '--bg', '--idle', '60', 'true']);
-  assert.deepEqual([r.status, r.stdout], [5, 'sleepy-otter\n']);
-  assert.match(r.stderr, /^last words\ntrue has already ended, with exit code 5\.\nSandbox sleepy-otter runs and is charged/);
+  r = await cli(['sandbox', 'run', '--bg', '--idle', '60', 'true', 'a;', ';', 'b;c']);
+  assert.deepEqual([r.status, r.stdout], [5, '']);
+  assert.match(r.stderr, /^last words\ntrue has already ended, with exit code 5\.\nDeleted sandbox sleepy-otter and its files\./);
   assert.equal(seen[3].body.idle_timeout_s, 60);
+  assert.ok(seen[4].body.command.endsWith(" sh true 'a\\;' '\\;' 'b;c'"), seen[4].body.command);
+  assert.deepEqual(seen.slice(3).map((q) => q.method + q.url.split(ID).at(-1)), ['POST/v1/sandboxes', 'POST/exec', 'DELETE']);
+});
+
+test('run --bg in a sandbox without tmux says so: a new one is deleted, one you have stays', async () => {
+  reply = (q) => (q.url.endsWith('/exec') ? [200, { exit_code: 127, stdout: '', stderr: '' }] : [q.url === '/v1/sandboxes' ? 201 : 200, OTTER]);
+  const message = 'This sandbox was made before programs could run in the background. Make a new one.\n';
+  let r = await cli(['sandbox', 'run', '--bg', 'sleep', '60']);
+  assert.deepEqual([r.status, r.stdout], [1, '']);
+  assert.ok(r.stderr.startsWith(`${message}Deleted sandbox sleepy-otter`), r.stderr);
+  seen = [];
+  r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'sleep', '60']);
+  assert.deepEqual([r.status, r.stderr], [1, message]);
+  assert.deepEqual(seen.map((q) => q.method), ['GET', 'POST']);
+});
+
+test('run --bg --in a stopped sandbox: Ctrl-C says that the sandbox it resumed runs on', posix, async () => {
+  let child;
+  reply = (q) => {
+    if (!q.url.endsWith('/exec')) return [200, { ...BOX, status: q.method === 'GET' ? 'stopped' : 'running' }];
+    child.kill('SIGINT');
+    return new Promise((resolve) => setTimeout(resolve, 200, [200, { exit_code: 0, stdout: '', stderr: '' }]));
+  };
+  const r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'sleep', '60'], { spawned: (c) => (child = c) });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [130, '', `Sandbox ${ID} is stopped. Resuming it.\nSandbox ${ID} runs and is charged until it is idle for 300 s. Stop it now: tensorfactory sandbox stop ${ID}\n`]);
 });
 
 test('the script of --bg and attach against a real tmux: starts, reports an early end with its output, keeps every program', { skip: spawnSync('tmux', ['-V']).status !== 0 }, async () => {
@@ -426,7 +458,7 @@ test('the script of --bg and attach against a real tmux: starts, reports an earl
     return [200, { exit_code: x.status, stdout: x.stdout, stderr: x.stderr, duration_ms: 1, truncated: false }];
   };
   try {
-    let r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'sleep', '60']);
+    let r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'sh', '-c', 'sleep 60;']);
     assert.deepEqual([r.status, answer.stdout], [0, ''], r.stderr + answer.stderr);
     r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'sh', '-c', "echo first; echo 'last $words'; exit 5"]);
     assert.equal(r.status, 5, r.stderr);
@@ -647,7 +679,7 @@ test('create without a terminal prints the sandbox as before, and --open omp add
   assert.match(bad.stderr, /--open takes opencode, omp, pi, shell or none/);
 });
 
-test('a signal during the create, the upload or the run stops the sandbox first, and a second one does not end that', posix, async () => {
+test('a signal during the create, the upload or the run deletes the sandbox first, and a second one does not end that', posix, async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'job.py'), 'print(1)\n');
   const { signals } = os.constants;
@@ -658,11 +690,11 @@ test('a signal during the create, the upload or the run stops the sandbox first,
     reply = (q) => {
       if (q.method === 'UPGRADE' && when === 'opening') child.kill(signal);
       if (q.method === 'UPGRADE') return when === 'opening' ? [0] : [101];
-      const stop = q.url.endsWith('/stop');
-      if (stop) child.kill('SIGTERM');
+      const end = q.method === 'DELETE';
+      if (end) child.kill('SIGTERM');
       else if (when === 'create') child.kill(signal);
       // the signal is there before the answer
-      return new Promise((resolve) => setTimeout(resolve, 200, stop ? [200, { ...BOX, status: 'stopped' }] : [201, BOX]));
+      return new Promise((resolve) => setTimeout(resolve, 200, end ? [200, { ...BOX, status: 'deleted' }] : [201, BOX]));
     };
     program = (conn, start) => {
       conn.send({ type: 'ready' });
@@ -672,14 +704,14 @@ test('a signal during the create, the upload or the run stops the sandbox first,
     const r = await cli(['sandbox', 'run', 'job.py'], { cwd: dir, spawned: (c) => (child = c) });
     assert.equal(r.status, 128 + signals[signal], `${when} ${signal}: ${r.stderr}`);
     const attaches = { create: 0, opening: 1, upload: 1, run: 2 }[when];
-    assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['POST/v1/sandboxes', ...Array(attaches).fill('UPGRADE/attach'), 'POST/stop'], when);
+    assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['POST/v1/sandboxes', ...Array(attaches).fill('UPGRADE/attach'), 'DELETE'], when);
     const lines = [`Created sandbox ${ID}.\n`, 'Stopping the sandbox. This can take a moment.\n'];
-    assert.equal(r.stderr, (when === 'create' ? lines.reverse() : lines).join('') + STOPPED);
+    assert.equal(r.stderr, (when === 'create' ? lines.reverse() : lines).join('') + DELETED);
   }
 });
 
-test('an output closed early (| head) still stops the sandbox', posix, async () => {
-  reply = (q) => (q.method === 'UPGRADE' ? [101] : q.url.endsWith('/stop') ? [200, { ...BOX, status: 'stopped' }] : [201, BOX]);
+test('an output closed early (| head) still deletes the sandbox', posix, async () => {
+  reply = (q) => (q.method === 'UPGRADE' ? [101] : [201, BOX]);
   program = (conn) => {
     conn.send({ type: 'ready' });
     const more = setInterval(() => conn.out('line\n'), 20);
@@ -687,8 +719,8 @@ test('an output closed early (| head) still stops the sandbox', posix, async () 
   };
   const r = await cli(['sandbox', 'run', 'yes'], { spawned: (c) => c.stdout.once('data', () => c.stdout.destroy()) });
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, `Created sandbox ${ID}.\nStopping the sandbox. This can take a moment.\n${STOPPED}`);
-  assert.equal(seen.at(-1).url, `/v1/sandboxes/${ID}/stop`);
+  assert.equal(r.stderr, `Created sandbox ${ID}.\nStopping the sandbox. This can take a moment.\n${DELETED}`);
+  assert.equal(seen.at(-1).method, 'DELETE');
 });
 
 test('Ctrl-C while a plain create waits says how to find the sandbox; in run it says that a resumed one runs on', posix, async () => {
@@ -746,7 +778,7 @@ test('a program that cannot start in a sandbox this command resumed: says that i
   }
 });
 
-test('run in a new sandbox stops it afterwards, also when the program fails', async () => {
+test('run in a new sandbox deletes it afterwards, also when the program fails, and --keep stops it', async () => {
   reply = (q) => (q.method === 'UPGRADE' ? [101] : q.url.endsWith('/stop') ? [200, { ...BOX, status: 'stopped' }] : [201, BOX]);
   program = (conn) => {
     conn.send({ type: 'ready' });
@@ -755,12 +787,15 @@ test('run in a new sandbox stops it afterwards, also when the program fails', as
       conn.exit(3);
     });
   };
-  const r = await cli(['sandbox', 'run', '--size', 's', 'tr', 'a-z', 'A-Z'], { input: 'quiet\n' });
+  let r = await cli(['sandbox', 'run', '--size', 's', 'tr', 'a-z', 'A-Z'], { input: 'quiet\n' });
   assert.equal(r.status, 3);
   assert.equal(r.stdout, 'QUIET\n');
-  assert.deepEqual(seen.map((q) => `${q.method} ${q.url}`), ['POST /v1/sandboxes', `UPGRADE /v1/sandboxes/${ID}/attach`, `POST /v1/sandboxes/${ID}/stop`]);
+  assert.deepEqual(seen.map((q) => `${q.method} ${q.url}`), ['POST /v1/sandboxes', `UPGRADE /v1/sandboxes/${ID}/attach`, `DELETE /v1/sandboxes/${ID}`]);
   assert.deepEqual(seen[0].body, { size: 's' });
-  assert.equal(r.stderr, `Created sandbox ${ID}.\n${STOPPED}`);
+  assert.equal(r.stderr, `Created sandbox ${ID}.\n${DELETED}`);
+  r = await cli(['sandbox', 'run', '--keep', 'omp', '-p', 'hi'], { input: '' });
+  assert.deepEqual([r.status, r.stderr], [3, `Created sandbox ${ID}.\n${STOPPED}`]);
+  assert.deepEqual(seen[3].body, { tools: ['omp'] });
 });
 
 test('run in a new sandbox stops it after a lost connection too', async () => {
@@ -793,7 +828,7 @@ const RESET = '\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\
  * once `typeAt` shows (never, for a text that does not: a key at the cut would reach the CLI itself), and resizes to 50x132 once "ctrl-c reached" shows. Answers the exit status, all
  * the pty showed, and whether the terminal's modes came back as they were.
  */
-async function sshInPty(args = ['ssh', ID], typeAt = 'hello from the sandbox') {
+async function sshInPty(args = ['ssh', ID], typeAt = 'hello from the sandbox', term = 'xterm-256color') {
   const dir = tmp();
   const driver = path.join(dir, 'drive.py');
   fs.writeFileSync(driver, `
@@ -833,7 +868,7 @@ sys.exit(os.WEXITSTATUS(status))
   const afterFile = path.join(dir, 'after');
   const script = 'trap : INT; stty -a > "$1"; f="$2"; shift 2; "$@"; echo "exit=$?"; stty -a > "$f"';
   const home = tmp();
-  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TENSORFACTORY_API_KEY: KEY, TENSORFACTORY_BASE_URL: baseUrl, TERM: 'xterm-256color', TYPE_AT: typeAt };
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TENSORFACTORY_API_KEY: KEY, TENSORFACTORY_BASE_URL: baseUrl, TERM: term, TYPE_AT: typeAt };
   delete env.TF_CMD;
   delete env.npm_command;
   const r = await new Promise((resolve) => {
@@ -899,6 +934,9 @@ test('run in a terminal opens OpenCode in a new sandbox: its name, price and how
   assert.match(r.stdout, /Open it again: tensorfactory sandbox ssh sleepy-otter\r?\nexit=0/);
   assert.equal(starts()[0].command, 'opencode');
   assert.deepEqual(seen[0].body, {});
+  await sshInPty(['run', 'pi'], 'nobody types', 'xterm-ghostty');
+  assert.deepEqual([starts()[1].command, starts()[1].tty, starts()[1].term], ['pi', true, 'xterm-256color']);
+  assert.deepEqual(seen[2].body, { tools: ['pi'] });
 });
 
 test('attach resumes a stopped sandbox and goes into the program that --bg started', { skip: posix.skip || !python }, async () => {
@@ -909,7 +947,7 @@ test('attach resumes a stopped sandbox and goes into the program that --bg start
   };
   const r = await sshInPty(['attach', 'sleepy-otter'], 'nobody types');
   assert.match(r.stdout, /Sandbox sleepy-otter is stopped\. Resuming it\.\r?\n[^]*Open it again: tensorfactory sandbox attach sleepy-otter\r?\nexit=0/);
-  assert.match(starts()[0].args[1], /exec tmux attach -t =bg$/);
+  assert.match(starts()[0].args[1], /exec tmux -u attach -t =bg$/);
   assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['GET/v1/sandboxes', 'POST/resume', 'UPGRADE/attach']);
 });
 

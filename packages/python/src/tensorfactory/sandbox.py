@@ -30,19 +30,24 @@ SANDBOX_ID = re.compile(r"sbx_[A-Za-z0-9_-]{1,124}")
 HARNESSES: dict[str, list[str] | None] = {"opencode": ["opencode"], "omp": ["omp"], "pi": ["pi"],
                                           "shell": ["bash", "-l"], "none": None}
 NAMES = {"opencode": "OpenCode", "omp": "omp", "pi": "pi", "shell": "a shell"}
+# run <one of these> in a terminal opens it, as --open does.
+AGENTS = ("opencode", "omp", "pi")
 # A first word that names one of these takes the local file as its second word.
 INTERPRETERS = ("python", "python3", "node", "bash", "sh")
 RUNNERS = {".py": "python3", ".js": "node", ".mjs": "node", ".cjs": "node", ".sh": "bash"}
 MAX_UPLOAD = 50 * 1024 * 1024
-TERM_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+# The terminals a sandbox knows. Another one (Ghostty, Kitty, Alacritty) goes as xterm-256color, which they all follow:
+# tmux, less and others refuse a name they do not know.
+TERMS = re.compile(r"(xterm|screen|tmux)(-256color)?|xterm-color|linux|vt100|vt220|dumb")
 # The options that make a sandbox, for run and create.
 MAKE: dict[str, type] = {"size": str, "model": str, "name": str, "allow": list, "idle": str, "tools": str, "open": str}
 # The longest idle time the API takes: a program in the background does not keep its sandbox awake.
 BACKGROUND_IDLE_S = 3600
 # Starts "$@" in tmux's session bg, each program in a window of its own that stays when the program ends, so attach shows
 # its last output. One that ends within a second is reported: `ended <exit code>`, then what it printed. env, because
-# tmux gives a single word to a shell.
-BACKGROUND = r"""set -- env "$@"
+# tmux gives a single word to a shell. 127: a sandbox made before the image had tmux.
+BACKGROUND = r"""command -v tmux >/dev/null || exit 127
+set -- env "$@"
 if tmux has-session -t =bg 2>/dev/null; then tmux new-window -t =bg: -c /workspace "$@"
 else tmux start-server \; set -g remain-on-exit on \; set -g status off \; set -g mouse on \; set -g window-size latest \; new-session -d -s bg -x 120 -y 32 -c /workspace "$@"
 fi || exit
@@ -50,8 +55,10 @@ sleep 1
 [ "$(tmux display -p -t =bg: '#{pane_dead}')" = 1 ] || exit 0
 tmux display -p -t =bg: 'ended #{pane_dead_status}'
 tmux capture-pane -p -S - -t =bg: | sed '/^$/d;/^Pane is dead/d' | tail -n 20"""
-ATTACH = ["sh", "-c", "tmux has-session -t =bg 2>/dev/null || { echo 'Nothing was started in the background here.'; "
-          "exit 1; }; exec tmux attach -t =bg"]
+NO_TMUX = "This sandbox was made before programs could run in the background. Make a new one."
+# -u: the image sets no UTF-8 locale, and tmux would draw underscores for a program's lines and symbols.
+ATTACH = ["sh", "-c", f"command -v tmux >/dev/null || {{ echo '{NO_TMUX}'; exit 1; }}; tmux has-session -t =bg || "
+          "{ echo 'Nothing was started in the background here.'; exit 1; }; exec tmux -u attach -t =bg"]
 
 
 class Exit(Exception):
@@ -84,7 +91,7 @@ A microVM with OpenCode inside. By default it reaches only TensorFactory's API a
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
   {n} sandbox run                 A new sandbox, with OpenCode open in your terminal
-  {n} sandbox run job.py          Run a file or a program in a new sandbox, then stop it
+  {n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
   {n} sandbox run --bg opencode   Start a program in the background and leave it running
   {n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
   {n} sandbox ssh sleepy-otter    A terminal in a sandbox you have
@@ -95,6 +102,7 @@ Commands:
       --open omp|pi|shell    Open this in place of OpenCode
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have, and leave it running
+      --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
       --name <name>          Your own name. Without it a new sandbox gets a random one
       --size s|m|l           0.5, 1 or 2 cores (default m). xl comes later
       --allow <host>         A host it may reach. Repeat it for more
@@ -275,7 +283,9 @@ def find(ctx: dict[str, Any], word: str) -> dict[str, Any]:
         return {"id": word}
     _, data = call(ctx, "GET", "/sandboxes")
     items = data.get("sandboxes") if isinstance(data, dict) else None
-    hits = [s for s in (items if isinstance(items, list) else []) if isinstance(s, dict) and s.get("name") == word]
+    named = [s for s in (items if isinstance(items, list) else []) if isinstance(s, dict) and s.get("name") == word]
+    # one that failed to start keeps its name in the list, and only counts when no other has it
+    hits = [s for s in named if s.get("status") != "failed"] or named
     if len(hits) > 1:
         ids = " or ".join(clean(s.get("id")) for s in hits)
         raise Exit(1, f"{len(hits)} sandboxes are named {clean(word)}. Use an id: {ids}")
@@ -534,9 +544,9 @@ def run_program(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> in
         ctx["open"] = False
 
 
-def background(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int:
-    """run --bg: starts the program and leaves it and the sandbox running. The sandbox's name goes to stdout alone, for
-    a script, and what to do next to stderr. A program that ends at once shows its output, and its exit code is ours."""
+def background(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int | None:
+    """run --bg: starts the program and answers None, with the sandbox's name on stdout alone, for a script, and what to
+    do next on stderr. A program that ends at once shows its output, and its exit code is the answer."""
     try:
         ctx["open"] = True
         if ctx["halted"]:
@@ -544,29 +554,33 @@ def background(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int
         if p["file"]:
             upload(ctx, s, p["file"], p["remote"])
         what = clean(p["file"].name if p["file"] else p["command"].rsplit("/", 1)[-1])
-        command = " ".join(shell_quote(w) for w in ["sh", "-c", BACKGROUND, "sh", p["command"], *p["args"]])
+        # a word that ends in ; would end tmux's own command there
+        words = [f"{w[:-1]}\\;" if w.endswith(";") else w for w in [p["command"], *p["args"]]]
+        command = " ".join(shell_quote(w) for w in ["sh", "-c", BACKGROUND, "sh", *words])
         _, out = call(ctx, "POST", f"/sandboxes/{s['id']}/exec", {"command": command, "timeout_s": 30}, 90)
     except KeyboardInterrupt:
         return ctx["halted"]
     finally:
         ctx["open"] = False
     out = out if isinstance(out, dict) else {}
-    n, it = me(), label(s)
-    sys.stdout.write(f"{clean(s.get('name') or s['id'])}\n")
+    if out.get("exit_code") == 127:
+        raise Exit(1, NO_TMUX)
     if out.get("exit_code") != 0:
         raise Exit(1, f"Couldn't start {what} in the background: {clean(out.get('stderr'))}")
     ended = re.fullmatch(r"ended (\d*)\n(.*)", str(out.get("stdout")), re.DOTALL)
     if ended:
         code = exit_code(int(ended[1] or 1))
-        say(f"{ended[2]}{what} has already ended, with exit code {code}.\n{charged(s, 'runs')}")
+        say(f"{ended[2]}{what} has already ended, with exit code {code}.\n")
         return code
+    n, it = me(), label(s)
+    sys.stdout.write(f"{clean(s.get('name') or s['id'])}\n")
     say(f"""{what} runs in the background in sandbox {it}.
 Go into it:       {n} sandbox attach {it}   (Ctrl-B, then D, leaves it running)
 Stop the sandbox: {n} sandbox stop {it}
 It costs {price(s.get('price_per_hour_usd'))} until it stops: when you stop it, or after {clean(s.get('idle_timeout_s'))} s with nobody connected.
 The program pauses then, and goes on when you attach again.
 """)
-    return 0
+    return None
 
 
 def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], again: str = "ssh") -> int:
@@ -575,7 +589,7 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
     terminal is already back to normal when anything is printed."""
     ws = or_say(charged(s, "runs") if ctx["started"] else "", lambda: connect_attach(ctx, s["id"]))
     env_term = os.environ.get("TERM", "")
-    term = env_term if TERM_RE.fullmatch(env_term) else "xterm-256color"
+    term = env_term if TERMS.fullmatch(env_term) else "xterm-256color"
     frame = {"type": "start", "command": words[0], "args": words[1:], "tty": True, "term": term}
     result = attach.terminal(ws, frame)
     n = me()
@@ -591,29 +605,42 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
     return code
 
 
-def run_then_stop(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int:
-    """run in a new sandbox: runs the program, then stops the sandbox whatever happened, and says how to come back."""
-    say(f"Created sandbox {label(s)}.\n")
+def run_in_new(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any], bg: bool, stop: bool) -> int:
+    """run in a new sandbox: runs the program, then deletes the sandbox whatever happened. It only stops it with --keep
+    (`stop`), and when the connection failed, so that no work is lost. A program that --bg started and that runs on keeps
+    its sandbox."""
+    if not bg:
+        say(f"Created sandbox {label(s)}.\n")
     try:
-        code = run_program(ctx, s, p)
+        code = (background if bg else run_program)(ctx, s, p)
+        if code is None:
+            return 0
     except KeyboardInterrupt:  # as the program ended
         code = ctx["halted"]
     except Exit as e:
         say(f"{e.message}\n")
         code = e.code
+        stop = stop or not bg
     n = me()
     try:
-        call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, 120)
+        if stop:
+            call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, 120)
+        else:
+            call(ctx, "DELETE", f"/sandboxes/{s['id']}", None, 120)
     except Exit as e:
-        say(f"Couldn't stop sandbox {label(s)}: {e.message} Stop it: {n} sandbox stop {label(s)}\n")
+        say(f"Couldn't {'stop' if stop else 'delete'} sandbox {label(s)}: {e.message} "
+            f"{'Stop' if stop else 'Delete'} it: {n} sandbox {'stop' if stop else 'rm'} {label(s)}\n")
         return code or 1
+    if not stop:
+        say(f"Deleted sandbox {label(s)} and its files. To keep them: {n} sandbox run --keep\n")
+        return code
     say(f"Stopped sandbox {label(s)}. It is not charged while stopped, and its files stay. "
         f"Open it: {n} sandbox ssh {label(s)}. Delete it: {n} sandbox rm {label(s)}\n")
     return code
 
 
 def made_of(values: dict[str, Any], harness: str | None) -> dict[str, Any]:
-    """The create call's body from the options given, so the API owns every default. `harness` opens in it, if any."""
+    """The create call's body from the options given, so the API owns every default. `harness` opens or runs in it."""
     body: dict[str, Any] = {k: values[k] for k in ("size", "model", "name") if k in values}
     if "allow" in values:
         body["allow_hosts"] = values["allow"]
@@ -655,7 +682,7 @@ def own_end(args: list[str], options: dict[str, type]) -> int:
 
 def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
     """Everything from the program's name on belongs to it, so its own options (python3 -c ...) are not read here."""
-    options = {**MAKE, "in": str, "bg": bool}
+    options = {**MAKE, "in": str, "bg": bool, "keep": bool}
     cut = own_end(args, options)
     values, _ = parse(args[:cut], options)
     if values.get("help"):
@@ -666,6 +693,8 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
     if words and SANDBOX_ID.fullmatch(words[0]):
         raise usage_error(f"To use a sandbox you have: {me()} sandbox run --in {words[0]} <file or program>")
     harness = values.get("open", "opencode")
+    if len(words) == 1 and words[0] in AGENTS and not values.get("bg") and "open" not in values and is_terminal():
+        harness, words = words[0], []
     if harness not in NAMES:
         raise usage_error(f"--open takes opencode, omp, pi or shell (got '{clean(harness)}').")
     if words and "open" in values:
@@ -674,15 +703,15 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
         raise usage_error("--bg needs a file or a program to start.")
     if not words and not is_terminal():
         raise usage_error(f"Without a terminal, run needs a file or a program: {me()} sandbox run job.py")
-    extra = next((k for k in MAKE if k != "open" and k in values), None) if "in" in values else None
+    extra = next((k for k in (*MAKE, "keep") if k != "open" and k in values), None) if "in" in values else None
     if extra:
         raise usage_error(f"--in uses a sandbox you have, so it takes no --{extra}.")
     p = plan(words) if words else None
     if words and not p:
         raise Exit(2, f"run takes a file or a program. To give OpenCode a task: {me()} sandbox run opencode run '<task>'")
     if not p and not attach.LIVE:
-        raise Exit(1, npm_line("run"))
-    body = made_of(values, None if p else harness)
+        raise Exit(1, npm_line("run" if harness == "opencode" else f"run --open {harness}"))
+    body = made_of(values, p["command"] if p else harness)
     ctx["client"] = connect()
     if "in" in values:
         s = running(ctx, values["in"])
@@ -690,24 +719,20 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
             return open_terminal(ctx, s, HARNESSES[harness] or [])
 
         def work() -> int:
-            if values.get("bg"):
-                return background(ctx, s, p)
-            code = run_program(ctx, s, p)
+            code = (background if values.get("bg") else run_program)(ctx, s, p)
+            if code is None:
+                return 0
             if ctx["started"]:
                 say(charged(ctx["started"], "runs"))
             return code
 
         return guarded(ctx, "", work)
-    if p and not values.get("bg"):
-        return guarded(ctx, "Stopping the sandbox. This can take a moment.\n",
-                       lambda: run_then_stop(ctx, checked(make(ctx, body)[1]), p))
     if values.get("bg"):
         body.setdefault("idle_timeout_s", BACKGROUND_IDLE_S)
-    s = checked(or_say(f"{starting()}\n", lambda: make(ctx, body))[1])
-    if not p:
-        return opened(ctx, s, harness)
-    ctx["started"] = s
-    return guarded(ctx, charged(s, "runs"), lambda: background(ctx, s, p))
+    if p:
+        return guarded(ctx, "Stopping the sandbox. This can take a moment.\n",
+                       lambda: run_in_new(ctx, checked(make(ctx, body)[1]), p, "bg" in values, "keep" in values))
+    return opened(ctx, checked(or_say(f"{starting()}\n", lambda: make(ctx, body))[1]), harness)
 
 
 def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:

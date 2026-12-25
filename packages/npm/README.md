@@ -103,7 +103,7 @@ Sandboxes are for professional use only. Before your first one, accept
 
 ```sh
 tf sandbox run                       # a new sandbox with OpenCode open in it
-tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then stops it
+tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then deletes it
 tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter          # another terminal in the same sandbox
@@ -116,7 +116,7 @@ A sandbox gets a random name like `sleepy-otter` unless you give one with `--nam
 | Command | What it does |
 |---|---|
 | `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell` |
-| `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB), then stops the sandbox. You get its output and exit code, and it reads your stdin when that is not a terminal |
+| `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB), then deletes the sandbox. `--keep` stops it instead, so its files stay. You get its output and exit code, and it reads your stdin when that is not a terminal |
 | `run --bg [options] <file or program> [args]...` | Starts the program in the background, prints the sandbox's name and leaves it running |
 | `run --in <name> ...` | The same in a sandbox you have, which stays running |
 | `attach <name>` | Goes into the program `run --bg` started. Ctrl-B, then D, leaves it running |
@@ -131,8 +131,8 @@ The options for a new sandbox are `--name <name>`, `--size s`, `m` or `l`, `--al
 before the program: what comes after its name is the program's own.
 
 A local file runs with `python3` (`.py`), `node` (`.js`, `.mjs`, `.cjs`) or `bash` (`.sh`), or is made executable and
-run. Name the interpreter yourself to choose another: `tf sandbox run python job.py`. To give OpenCode one task:
-`tf sandbox run opencode run "<task>"`.
+run. Name the interpreter yourself to choose another: `tf sandbox run python job.py`. To give OpenCode one task and keep
+what it makes: `tf sandbox run --keep opencode run "<task>"`.
 
 A sandbox stops by itself when nothing goes on in it for `--idle` seconds: 300, or 3600 with `--bg`. A program in the
 background does not keep it awake. It pauses when the sandbox stops and goes on when you attach again.

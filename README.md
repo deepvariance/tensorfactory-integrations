@@ -100,7 +100,7 @@ The commands come with the npm package (`npm install -g tensorfactory`), under t
 
 ```sh
 tf sandbox run                       # a new sandbox with OpenCode open in it (--open omp, pi or shell)
-tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then stops it
+tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox, then deletes it (--keep stops it)
 tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter          # another terminal in the same sandbox
