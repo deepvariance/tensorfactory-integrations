@@ -793,7 +793,8 @@ esac
 EOF
   echo '{"on_exit":"stop","open":"opencode","size":"m","idle_timeout_s":300,"price_per_hour_usd":0.135}' > "$HOME/settings.json"
   echo '{"sandboxes":[{"id":"sbx_1","name":"my box","status":"running","price_per_hour_usd":0.135},
-    {"id":"sbx_2","name":null,"status":"stopped","price_per_hour_usd":0.068},{"id":"sbx_3","name":"gone","status":"failed","price_per_hour_usd":0.135}]}' > "$HOME/list.json"
+    {"id":"sbx_2","name":null,"status":"stopped","price_per_hour_usd":0.068},
+    {"id":"sbx_3","name":"a name that is as long as a name of a sandbox can be, 64 letters","status":"failed","price_per_hour_usd":0.135}]}' > "$HOME/list.json"
 }
 ran() { [ "$(cat "$HOME/ran")" = "$1" ]; }
 TF_WRAPPER=npm TF_VERSION=0.4.9 TF_CMD=tf TF_NODE=sh; export TF_WRAPPER TF_VERSION TF_CMD TF_NODE
@@ -812,10 +813,11 @@ check "sandbox: not signed in starts nothing" ran 'settings --json'
 box_home; keys 'jj\n\n\n'; tf
 check "sandbox: the list shows what runs and its price" grep -q 'my box .*running, $0.135 an hour' "$HOME/tty-out"
 check "sandbox: the list shows what is stopped" grep -q 'sbx_2 .*stopped, costs nothing' "$HOME/tty-out"
+check "sandbox: every row fits 80 columns, or the redraw breaks" not_in -E '^    .{77}' "$HOME/tty-out"
 check "sandbox: open goes into the one picked, by its id" ran 'list --json
 run --in sbx_1'
 box_home; keys 'jj\nj\n\n'; tf
-check "sandbox: opening a stopped one says its price" grep -q 'starts again and costs $0.068 an hour' "$HOME/tty-out"
+check "sandbox: opening a stopped one says its price" grep -q 'starts it again, $0.068 an hour' "$HOME/tty-out"
 check "sandbox: a stopped one can't be stopped" not_in 'Stop it' "$HOME/tty-out"
 check "sandbox: a stopped one opens" ran 'list --json
 run --in sbx_2'

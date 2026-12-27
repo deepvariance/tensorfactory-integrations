@@ -405,7 +405,7 @@ function Show-Sandboxes {
     $label = if ($box.name) { $box.name } else { $box.id }
     $todo = [ordered]@{}
     if ($box.status -eq 'running') { $todo.open = 'Open it (OpenCode in your terminal)'; $todo.stop = 'Stop it (it costs nothing while stopped)' }
-    if ($box.status -eq 'stopped') { $todo.open = "Open it (it starts again and costs `$$($box.price_per_hour_usd) an hour while it runs)" }
+    if ($box.status -eq 'stopped') { $todo.open = "Open it (starts it again, `$$($box.price_per_hour_usd) an hour)" }
     $todo.delete = 'Delete it (its files are deleted too)'
     $pick = @($todo.Keys)[(Choose $label @($todo.Values))-1]
     # The commands get its id: a name can hold spaces.
@@ -510,7 +510,7 @@ function Invoke-Installer {
         $wrapped = $env:TF_WRAPPER -in 'npm','pypi'
         $rows = @('Set up TensorFactory in my tools'); $does = @('setup')
         if ($wrapped) {
-            $rows += 'Start a sandbox (a computer of its own for a coding agent, billed while it runs)','My sandboxes (open, stop or delete one)'
+            $rows += 'Start a sandbox (for a coding agent, billed while it runs)','My sandboxes (open, stop or delete one)'
             $does += 'sandbox','sandboxes'
         }
         $rows += 'Service and model status','Speed test a model','Check and repair my setup','Take TensorFactory out of some tools','Remove TensorFactory completely','Send feedback'

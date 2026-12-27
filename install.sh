@@ -2031,6 +2031,7 @@ my_sandboxes() {
   [ -s "$TMP/sandboxes.tsv" ] || { say 'You have no sandboxes.'; return 0; }
   menu_reset
   while IFS="$TAB" read -r id state usd name; do
+    name=$(printf '%.34s' "$name")   # a row that wraps would break the menu's redraw
     case $state in
       running) menu_add "$name" "running, \$$usd an hour" '' '' ;;
       stopped) menu_add "$name" 'stopped, costs nothing' '' '' ;;
@@ -2043,7 +2044,7 @@ my_sandboxes() {
   menu_reset; acts=''
   case $state in
     running) menu_add 'Open it' 'OpenCode in your terminal' '' ''; menu_add 'Stop it' 'it costs nothing while stopped' '' ''; acts='open stop ' ;;
-    stopped) menu_add 'Open it' "it starts again and costs \$$usd an hour while it runs" '' ''; acts='open ' ;;
+    stopped) menu_add 'Open it' "starts it again, \$$usd an hour" '' ''; acts='open ' ;;
   esac
   menu_add 'Delete it' 'its files are deleted too' '' ''; acts=${acts}delete
   menu single "$name" || exit 1
@@ -2069,11 +2070,11 @@ show_main_menu() {
   menu_add 'Set up TensorFactory in my tools' "$setup_note" '' ''
   acts='wizard'
   if [ -n "${TF_WRAPPER:-}" ]; then
-    menu_add 'Start a sandbox' 'a computer of its own for a coding agent, billed while it runs' '' ''
+    menu_add 'Start a sandbox' 'for a coding agent, billed while it runs' '' ''
     menu_add 'My sandboxes' 'open, stop or delete one' '' ''
     acts="$acts start_sandbox my_sandboxes"
   fi
-  menu_add 'Service and model status' 'which models are up, their prices and speed' '' ''
+  menu_add 'Service and model status' 'what is up, prices and speed' '' ''
   menu_add 'Speed test a model' 'first token and tokens per second' '' ''
   menu_add 'Check and repair my setup' '' '' ''
   menu_add 'Take TensorFactory out of some tools' '' '' ''

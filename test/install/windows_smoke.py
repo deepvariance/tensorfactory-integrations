@@ -756,7 +756,7 @@ if words == ['run']: sys.exit(7)
             ('2\nn\n', 0, 'settings --json|', 'Nothing started.'),
             ('3\n1\n1\n', 0, 'list --json|run --in sbx_1|', '1) my box (running, $0.135 an hour)'),
             ('3\n1\n2\n', 0, 'list --json|stop sbx_1|', 'until it is deleted, which can be 7 days after it was made'),
-            ('3\n2\n1\n', 0, 'list --json|run --in sbx_2|', 'starts again and costs $0.068 an hour'),
+            ('3\n2\n1\n', 0, 'list --json|run --in sbx_2|', 'starts it again, $0.068 an hour'),
             ('3\n2\n2\ny\n', 0, 'list --json|rm sbx_2|', 'Delete sbx_2 and its files? [y/N]'),
             ('3\n2\n2\n\n', 0, 'list --json|', 'Kept it.')):
         asked.unlink(missing_ok=True)
