@@ -4,6 +4,11 @@ All notable changes to the PyPI package `tensorfactory` (the Python client, and 
 
 ## 0.7.0 (2026-12-27)
 
+- Security: `tf update` could run a file named `pip.py` or `tensorfactory.py` from the folder you were in. That file ran as
+  you, so it could do anything you can, such as read your saved API key. If you ran `tf update` in a folder you don't trust,
+  revoke your key at https://tensorfactory.ai/settings/keys. This affects versions 0.4.1 to 0.6.0 from PyPI on macOS and
+  Linux, installed with pip, uv or pipx. Copies from npm, the curl installer and Windows are not affected. Your old version
+  still runs this update, so start it from your home folder: `cd ~ && tf update`.
 - New: the menu that opens with `tf` has your sandboxes. "Start a sandbox" says the price per hour and asks first. "My
   sandboxes" opens, stops or deletes one.
 - New: `tf sandbox settings` shows what a new sandbox gets without options, and its price per hour.
