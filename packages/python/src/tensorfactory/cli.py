@@ -58,8 +58,10 @@ def main() -> int:
     # The installer names this package's version in feedback, and says how to remove the command after `remove`.
     os.environ["TF_WRAPPER"] = "pypi"
     os.environ["TF_VERSION"] = __version__
-    # `update` runs this Python's pip, and the menu's sandbox rows run this package again
+    # `update` runs this Python's pip, and the menu's sandbox rows run this package again: by its path, because -m would
+    # look for it in the user's current folder first
     os.environ["TF_PYTHON"] = sys.executable
+    os.environ["TF_BIN"] = str(Path(__file__).resolve().with_name("__main__.py"))
     # Ctrl-C is the installer's, and a sandbox's stop under its menu: this waits for it. The child starts with the default
     signal.signal(signal.SIGINT, lambda *_: None)
     try:

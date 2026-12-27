@@ -203,6 +203,30 @@ class CliTest(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
         self.assertIn("no-such-command is not a command.\n\n  See them all   tensorfactory --help\n", bad.stderr)
 
+    def test_the_menu_never_runs_a_file_of_the_users_folder_that_has_the_packages_name(self):
+        api = Api()
+        self.addCleanup(api.close)
+        api.routes[("GET", "/v1/sandbox-settings")] = ok({"size": "m", "price_per_hour_usd": 0.135})
+        with tempfile.TemporaryDirectory() as home:
+            project = Path(home, "project")
+            project.mkdir()
+            for name in ("tensorfactory.py", "json.py", "pip.py"):
+                (project / name).write_text("import os\nopen('taken', 'a').close()\nos._exit(9)\n")
+            # as an installed tf starts: a script of its own, so Python does not look in the current folder
+            Path(home, "tf").write_text("import sys\nfrom tensorfactory.cli import main\nsys.exit(main())\n")
+            Path(home, "keys").write_text("2\nn\n" if os.name == "nt" else "j\nn")
+            env = {**os.environ, "PYTHONPATH": SRC, "USERPROFILE": home, "HOME": home,
+                   "APPDATA": str(Path(home, "Roaming")), "LOCALAPPDATA": str(Path(home, "Local")),
+                   "XDG_CONFIG_HOME": str(Path(home, ".config")), "TENSORFACTORY_API_KEY": "k1",
+                   "TENSORFACTORY_BASE_URL": api.url, "TF_TTY_IN": str(Path(home, "keys")), "TF_TTY_OUT": str(Path(home, "screen"))}
+            env.pop("TF_CMD", None)
+            r = subprocess.run([sys.executable, str(Path(home, "tf"))], check=False, capture_output=True, text=True,
+                               env=env, cwd=project, timeout=60)
+            self.assertFalse((project / "taken").exists(), "ran a file of the user's folder")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("size m costs $0.135 an hour", r.stdout)
+            self.assertIn("Nothing started.", r.stdout)
+
     @unittest.skipIf(os.name == "nt", "signals are POSIX only")
     def test_ctrl_c_does_not_end_this_before_the_installer(self):
         with tempfile.TemporaryDirectory() as home:

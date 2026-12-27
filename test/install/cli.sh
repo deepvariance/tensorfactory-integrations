@@ -772,7 +772,16 @@ check "update: the menu shows the version" grep -q 'Check for updates.*you have 
 update_home '<html>' 0.4.9
 check "update: a strange answer is no version" fails update
 check "update: says to check the connection" says "Couldn't look for updates"
-unset TF_WRAPPER TF_VERSION TF_CMD
+# pip: a stand-in for Python writes down where it ran. python -m looks in the current folder first, so never the user's
+update_home 0.5.0 0.5.0; SCRIPT=$HOME/site-packages/tensorfactory/install.sh
+mkdir -p "${SCRIPT%/*}"; cp "$ROOT/install.sh" "$SCRIPT"
+# shellcheck disable=SC2016  # expanded when it runs
+printf '#!/bin/sh\ncase $* in "-m pip"*) pwd > "$HOME/pip-ran-in" ;; "$HOME/main.py --version") echo "tensorfactory 0.5.0" ;; esac\n' > "$HOME/bin/py"
+chmod +x "$HOME/bin/py"; TF_WRAPPER=pypi TF_PYTHON=$HOME/bin/py TF_BIN=$HOME/main.py; export TF_PYTHON TF_BIN
+tf update --yes
+check "update: pip updates it, and the package says its version by its own path" says 'Updated to 0.5.0'
+check "update: pip runs in a folder of its own, not in the user's" grep -q '/tensorfactory\.[^/]*$' "$HOME/pip-ran-in"
+unset TF_WRAPPER TF_VERSION TF_CMD TF_PYTHON TF_BIN
 update_home 0.5.0 0.5.0; tf update
 check "update: the script on its own says where to get it" says "doesn't update itself"
 SCRIPT=$ROOT/install.sh

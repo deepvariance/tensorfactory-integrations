@@ -24,7 +24,8 @@ SANDBOX_URL=https://tensorfactory.ai/settings/sandbox-configuration
 TAB=$(printf '\t')
 ME=${TF_CMD:-install.sh}   # how hints name this command (the npm and Python wrappers set tensorfactory)
 # The npm and Python wrappers set TF_WRAPPER (npm or pypi) and TF_VERSION: feedback names the version, remove says how
-# to remove the command itself. TF_NODE and TF_BIN, or TF_PYTHON, start that same copy again (sandbox_cmd).
+# to remove the command itself. TF_BIN, with TF_NODE or TF_PYTHON, starts that same copy again. Never python -m from the
+# user's current folder: Python looks there first, and a file in it could take the package's name.
 ISSUES_URL=https://github.com/deepvariance/tensorfactory-integrations/issues/new
 SUPPORT_EMAIL=support@tensorfactory.ai
 
@@ -1970,7 +1971,7 @@ update_way() {
     pypi:*/uv/tools/*) HOW='uv tool install tensorfactory@latest' ;;
     pypi:*/pipx/venvs/*) HOW='pipx upgrade tensorfactory' ;;
     pypi:*/archive-v0/*|pypi:*/uv/cache/*) RERUN='uvx tensorfactory@latest' ;;
-    pypi:*/site-packages/*|pypi:*/dist-packages/*) HOW="${TF_PYTHON:-python3} -m pip install --upgrade tensorfactory" ;;
+    pypi:*/site-packages/*|pypi:*/dist-packages/*) HOW="$TF_PYTHON -m pip install --upgrade tensorfactory" ;;
   esac
 }
 # check_updates: asks the registry this command came from for its newest version, and installs it on a yes. No key is sent.
@@ -1990,12 +1991,12 @@ check_updates() {
   if [ -z "$HOW" ]; then say "Update it with the tool you installed it with."; return 0; fi
   if [ -z "$YES" ] && ! { can_ask && ask_yes "Update now?"; }; then say "Update with: $HOW"; return 0; fi
   case $HOW in
-    *' -m pip '*) "${TF_PYTHON:-python3}" -m pip install --upgrade tensorfactory ;;
+    *' -m pip '*) (cd "$TMP" && "$TF_PYTHON" -m pip install --upgrade tensorfactory) ;;
     *) $HOW ;;
   esac > "$TMP/update" 2>&1 || :
   # the package itself says what it is now: an installer can finish and still have kept the old one
   if [ "$TF_WRAPPER" = npm ]; then now=$(jq -r .version "$here/package.json" 2>/dev/null) || now=''
-  else now=$("${TF_PYTHON:-python3}" -m tensorfactory --version 2>/dev/null) || now=''; fi
+  else now=$("$TF_PYTHON" "$TF_BIN" --version 2>/dev/null) || now=''; fi
   if [ "${now#tensorfactory }" = "$latest" ]; then say "$(tick) Updated to $latest."; return 0; fi
   tail -5 "$TMP/update"; say "$(cross) Couldn't update. Run: $HOW"; return 1
 }
@@ -2006,7 +2007,7 @@ check_updates() {
 sandbox_cmd() {
   case $TF_WRAPPER in
     npm) "$TF_NODE" "$TF_BIN" sandbox "$@" ;;
-    pypi) "$TF_PYTHON" -m tensorfactory sandbox "$@" ;;
+    pypi) "$TF_PYTHON" "$TF_BIN" sandbox "$@" ;;
   esac
 }
 # read_sandbox <command>: its JSON answer in $TMP/sandbox.json, or the command's own words for what is wrong

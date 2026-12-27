@@ -372,8 +372,9 @@ function Show-Feedback {
 
 # The menu's way to tf sandbox, for the npm and Python commands only: the same copy that opened the menu runs it.
 function Invoke-Sandbox([string[]]$Words) {
-    if ($env:TF_WRAPPER -eq 'npm') { & $env:TF_NODE $env:TF_BIN sandbox @Words }
-    else { & $env:TF_PYTHON -m tensorfactory sandbox @Words }
+    # By its path. python -m would look for the package in the user's current folder first.
+    $runtime = if ($env:TF_WRAPPER -eq 'npm') { $env:TF_NODE } else { $env:TF_PYTHON }
+    & $runtime $env:TF_BIN sandbox @Words
     $script:exitCode = $LASTEXITCODE
 }
 
