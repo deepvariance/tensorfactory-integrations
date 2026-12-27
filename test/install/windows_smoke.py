@@ -339,6 +339,8 @@ def check_setup(profile):
         out = profile.expect_refusal(word, expected=2)
         assert f'{word} is not a command.' in out and line in out, ascii(out)
     assert "I don't know the tool 'opencod'" in profile.expect_refusal('setup', 'opencod', expected=2)
+    for two in ('uninstall remove', 'setup status', 'remove feedback', 'opencode cline'):
+        assert f'{two} is not a command.' in profile.expect_refusal(two, '--yes', expected=2)
     assert 'Set up TensorFactory' in menu and MODEL in menu
     seed_configs(profile)
     credentials = [profile.home / TARGETS['cline'], profile.home / '.cline/data/secrets.json',
@@ -748,7 +750,8 @@ price = {{}} if 'no-price' in sys.argv[0] else {{'price_per_hour_usd': 0.135}}
 if words == ['settings', '--json']: print(json.dumps({{'size': 'm', **price}}))
 if words == ['list', '--json']: print(json.dumps({{'sandboxes': [
     {{'id': 'sbx_1', 'name': 'my box', 'status': 'running', 'price_per_hour_usd': 0.135}},
-    {{'id': 'sbx_2', 'name': None, 'status': 'stopped', 'price_per_hour_usd': 0.068}}]}}))
+    {{'id': 'sbx_2', 'name': None, 'status': 'stopped', 'price_per_hour_usd': 0.068}},
+    {{'id': 'sbx_3', 'name': 'old', 'status': 'running'}}]}}))
 if words[:2] == ['run', '--size']: sys.exit(7)
 ''', encoding='utf-8')
     no_price = root / 'no-price.py'
@@ -758,7 +761,14 @@ if words[:2] == ['run', '--size']: sys.exit(7)
     assert "didn't say what a sandbox costs, so nothing was started" in out, ascii(out)
     assert asked.read_text() == 'settings --json|', asked.read_text()
     profile.env['TF_BIN'] = str(box)
+    if os.name == 'nt':   # the Python package says what can open a terminal here, before it asks anything
+        asked.unlink()
+        profile.env.update(TF_WRAPPER='pypi', TF_PYTHON=sys.executable)
+        assert 'Start it?' not in answer('2\n') and asked.read_text() == 'run|', asked.read_text()
+        profile.env['TF_WRAPPER'] = 'npm'
+        del profile.env['TF_PYTHON']
     for keys, code, words, says in (
+            ('3\n3\n1\n', 0, 'list --json|run --in sbx_3|', '3) old (running)'),
             ('2\ny\n', 7, 'settings --json|run --size m|', 'of size m costs $0.135 an hour while it runs'),
             ('2\nn\n', 0, 'settings --json|', 'Nothing started.'),
             ('3\n1\n1\n', 0, 'list --json|run --in sbx_1|', '1) my box (running, $0.135 an hour)'),

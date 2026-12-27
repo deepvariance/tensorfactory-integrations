@@ -10,7 +10,6 @@ All notable changes to the PyPI package `tensorfactory` (the Python client, and 
 - Changed: set up tools with `tf setup <tool>` and undo it with `tf uninstall <tool>`. `tf <tool>` still works.
 - Changed: a word that is no command says so and names the closest one. `tf auth` points to `tf login`.
 - Changed: sandbox messages put each command on a line of its own, so you can copy it.
-- Fixed: after a pip install, `tf update` could run a file named `pip.py` or `tensorfactory.py` from the folder you were in.
 
 ## 0.6.0 (2026-12-25)
 

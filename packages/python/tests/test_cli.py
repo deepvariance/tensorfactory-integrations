@@ -206,7 +206,7 @@ class CliTest(unittest.TestCase):
     def test_the_menu_never_runs_a_file_of_the_users_folder_that_has_the_packages_name(self):
         api = Api()
         self.addCleanup(api.close)
-        api.routes[("GET", "/v1/sandbox-settings")] = ok({"size": "m", "price_per_hour_usd": 0.135})
+        api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": []})
         with tempfile.TemporaryDirectory() as home:
             project = Path(home, "project")
             project.mkdir()
@@ -214,7 +214,7 @@ class CliTest(unittest.TestCase):
                 (project / name).write_text("import os\nopen('taken', 'a').close()\nos._exit(9)\n")
             # as an installed tf starts: a script of its own, so Python does not look in the current folder
             Path(home, "tf").write_text("import sys\nfrom tensorfactory.cli import main\nsys.exit(main())\n")
-            Path(home, "keys").write_text("2\nn\n" if os.name == "nt" else "j\nn")
+            Path(home, "keys").write_text("3\n" if os.name == "nt" else "jj\n")  # My sandboxes
             env = {**os.environ, "PYTHONPATH": SRC, "USERPROFILE": home, "HOME": home,
                    "APPDATA": str(Path(home, "Roaming")), "LOCALAPPDATA": str(Path(home, "Local")),
                    "XDG_CONFIG_HOME": str(Path(home, ".config")), "TENSORFACTORY_API_KEY": "k1",
@@ -224,8 +224,7 @@ class CliTest(unittest.TestCase):
                                env=env, cwd=project, timeout=60)
             self.assertFalse((project / "taken").exists(), "ran a file of the user's folder")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("size m costs $0.135 an hour", r.stdout)
-            self.assertIn("Nothing started.", r.stdout)
+            self.assertIn("You have no sandboxes.", r.stdout)
 
     @unittest.skipIf(os.name == "nt", "signals are POSIX only")
     def test_ctrl_c_does_not_end_this_before_the_installer(self):

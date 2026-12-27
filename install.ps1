@@ -386,9 +386,12 @@ function Read-Sandbox([string]$Name) {
 
 # Starts the size whose price it said, also when the default is changed on the page meanwhile.
 function Start-Sandbox {
+    # The Python package can't open a terminal on Windows. Its command says what can, and starts nothing.
+    if ($env:TF_WRAPPER -eq 'pypi' -and $onWindows) { Invoke-Sandbox 'run'; return }
     $mine = Read-Sandbox 'settings'
-    if (!$mine.size -or !$mine.price_per_hour_usd) { Fail "TensorFactory didn't say what a sandbox costs, so nothing was started." }
-    Say "A new sandbox of size $($mine.size) costs `$$($mine.price_per_hour_usd) an hour while it runs, and nothing while it is stopped."
+    $usd = $mine.price_per_hour_usd
+    if (!$mine.size -or "$usd" -notmatch '^\d+(\.\d+)?$') { Fail "TensorFactory didn't say what a sandbox costs, so nothing was started." }
+    Say "A new sandbox of size $($mine.size) costs `$$usd an hour while it runs, and nothing while it is stopped."
     Say 'Model calls are charged as usual. Choose its size and what it opens at'
     Say 'https://tensorfactory.ai/settings/sandbox-configuration'
     if ((Ask 'Start it? [Y/n] ') -notin '','y','yes') { Say 'Nothing started.'; return }
@@ -400,7 +403,8 @@ function Show-Sandboxes {
     if (!$boxes.Count) { Say 'You have no sandboxes.'; return }
     $rows = @($boxes | ForEach-Object {
         $label = if ($_.name) { $_.name } else { $_.id }
-        if ($_.status -eq 'running') { "$label (running, `$$($_.price_per_hour_usd) an hour)" }
+        $cost = if ($_.price_per_hour_usd) { ", `$$($_.price_per_hour_usd) an hour" }
+        if ($_.status -eq 'running') { "$label (running$cost)" }
         elseif ($_.status -eq 'stopped') { "$label (stopped, costs nothing)" }
         else { "$label ($($_.status))" }
     })
@@ -408,7 +412,8 @@ function Show-Sandboxes {
     $label = if ($box.name) { $box.name } else { $box.id }
     $todo = [ordered]@{}
     if ($box.status -eq 'running') { $todo.open = 'Open it (OpenCode in your terminal)'; $todo.stop = 'Stop it (it costs nothing while stopped)' }
-    if ($box.status -eq 'stopped') { $todo.open = "Open it (starts it again, `$$($box.price_per_hour_usd) an hour)" }
+    $cost = if ($box.price_per_hour_usd) { ", `$$($box.price_per_hour_usd) an hour" }
+    if ($box.status -eq 'stopped') { $todo.open = "Open it (starts it again$cost)" }
     $todo.delete = 'Delete it (its files are deleted too)'
     $pick = @($todo.Keys)[(Choose $label @($todo.Values))-1]
     # The commands get its id: a name can hold spaces.

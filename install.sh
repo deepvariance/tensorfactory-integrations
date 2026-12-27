@@ -94,6 +94,11 @@ EOF
 
 # ---------- arguments ----------
 COMMANDS='setup status models speedtest doctor login uninstall remove feedback update'
+# known <list> <word>: one whole name of the list. A quoted "uninstall remove" is no name, though the list holds both.
+known() {
+  case $2 in ''|*[!a-z]*) return 1 ;; esac
+  case " $1 " in *" $2 "*) ;; *) return 1 ;; esac
+}
 # closest <word>: the command or tool spelled most like it (one letter off, two in a longer word), or nothing
 closest() {
   # shellcheck disable=SC2086  # the lists split into their words
@@ -112,7 +117,7 @@ unknown_command() {
     auth|signin|sign-in) label='Sign in' near=login ;;
     install|add) near=setup ;;
     upgrade) near=update ;;
-    *) near=$(closest "$1"); case " $TOOLS " in *" $near "*) near="setup $near" ;; esac ;;
+    *) near=$(closest "$1"); if known "$TOOLS" "$near"; then near="setup $near"; fi ;;
   esac
   [ -n "$near" ] || { label='See them all' near=--help; }
   bad_usage "$1 is not a command.
@@ -128,16 +133,18 @@ while [ $# -gt 0 ]; do
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) bad_usage "unknown option $1 (try --help)" ;;
-    *) case " $COMMANDS " in *" $1 "*)
+    *) if known "$COMMANDS" "$1"; then
          [ -z "$CMD" ] || bad_usage "one command at a time, please"
-         CMD=$1; shift; continue ;; esac
-       case " $TOOLS " in *" $1 "*) ;; *)
+         CMD=$1
+       elif known "$TOOLS" "$1"; then
+         known "$TOOL_LIST" "$1" || TOOL_LIST="${TOOL_LIST:+$TOOL_LIST }$1"
+       else
          case $CMD:$TOOL_LIST in
            :) unknown_command "$1" ;;
            setup:*|uninstall:*|:*) bad_usage "I don't know the tool '$1'. Pick one of: $TOOLS" ;;
            *) bad_usage "$CMD takes no other words (got '$1')" ;;
-         esac ;; esac
-       case " $TOOL_LIST " in *" $1 "*) ;; *) TOOL_LIST="${TOOL_LIST:+$TOOL_LIST }$1" ;; esac ;;
+         esac
+       fi ;;
   esac
   shift
 done
@@ -2031,24 +2038,26 @@ start_sandbox() {
 # my_sandboxes: pick one of the account's sandboxes, then what to do with it. The commands get its id: a name can hold spaces
 my_sandboxes() {
   read_sandbox list || return 1
-  jq -r '.sandboxes[] | [.id, .status, .price_per_hour_usd, .name // .id] | @tsv' "$TMP/sandbox.json" > "$TMP/sandboxes.tsv"
+  # - for no price: read takes two tabs in a row as one
+  jq -r '.sandboxes[] | [.id, .status, (.price_per_hour_usd | if type == "number" then ", $\(.) an hour" else "-" end), .name // .id] | @tsv' \
+    "$TMP/sandbox.json" > "$TMP/sandboxes.tsv"
   [ -s "$TMP/sandboxes.tsv" ] || { say 'You have no sandboxes.'; return 0; }
   menu_reset
-  while IFS="$TAB" read -r id state usd name; do
+  while IFS="$TAB" read -r id state cost name; do
     name=$(printf '%.34s' "$name")   # a row that wraps would break the menu's redraw
     case $state in
-      running) menu_add "$name" "running, \$$usd an hour" '' '' ;;
+      running) menu_add "$name" "running${cost#-}" '' '' ;;
       stopped) menu_add "$name" 'stopped, costs nothing' '' '' ;;
       *) menu_add "$name" "$state" '' '' ;;
     esac
   done < "$TMP/sandboxes.tsv"
   menu single 'Which sandbox?' || exit 1
   sed -n "${PICKS}p" "$TMP/sandboxes.tsv" > "$TMP/sandbox.tsv"
-  IFS="$TAB" read -r id state usd name < "$TMP/sandbox.tsv"
+  IFS="$TAB" read -r id state cost name < "$TMP/sandbox.tsv"
   menu_reset; acts=''
   case $state in
     running) menu_add 'Open it' 'OpenCode in your terminal' '' ''; menu_add 'Stop it' 'it costs nothing while stopped' '' ''; acts='open stop ' ;;
-    stopped) menu_add 'Open it' "starts it again, \$$usd an hour" '' ''; acts='open ' ;;
+    stopped) menu_add 'Open it' "starts it again${cost#-}" '' ''; acts='open ' ;;
   esac
   menu_add 'Delete it' 'its files are deleted too' '' ''; acts=${acts}delete
   menu single "$name" || exit 1

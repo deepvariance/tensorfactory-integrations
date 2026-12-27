@@ -814,10 +814,18 @@ check "sandbox: a start exits as the command does" [ "$(code_of)" = 7 ]
 check "sandbox: a start says the price first" says 'of size m costs $0.135 an hour while it runs'
 check "sandbox: a yes starts the size it said, though the default changed meanwhile" ran 'settings --json
 run --size m'
-box_home; keys 'j\ny'; echo '{"on_exit":"stop","open":"opencode","size":"m","idle_timeout_s":300}' > "$HOME/settings.json"
-check "sandbox: no price fails" fails
-check "sandbox: no price says so" says "didn't say what a sandbox costs, so nothing was started"
-check "sandbox: no price starts nothing" ran 'settings --json'
+for price in '' ',"price_per_hour_usd":null' ',"price_per_hour_usd":"free"'; do
+  box_home; keys 'j\ny'; echo "{\"on_exit\":\"stop\",\"open\":\"opencode\",\"size\":\"m\",\"idle_timeout_s\":300$price}" > "$HOME/settings.json"
+  check "sandbox: no price ($price) exits 1" [ "$(code_of)" = 1 ]
+  check "sandbox: no price ($price) says so" says "didn't say what a sandbox costs, so nothing was started"
+  check "sandbox: no price ($price) starts nothing" ran 'settings --json'
+done
+box_home; echo '{"sandboxes":[{"id":"sbx_1","name":"my box","status":"running"},{"id":"sbx_2","name":"old","status":"stopped","price_per_hour_usd":null}]}' > "$HOME/list.json"
+keys 'jj\nj\n\n'; tf
+check "sandbox: one without a price is listed without one" grep -q 'my box  *running$' "$HOME/tty-out"
+check "sandbox: and opens, by its id" ran 'list --json
+run --in sbx_2'
+check "sandbox: no empty price is shown" not_in 'an hour' "$HOME/tty-out"
 box_home; keys 'j\nn'; tf
 check "sandbox: a no starts nothing" ran 'settings --json'
 check "sandbox: a no says so" says 'Nothing started'
@@ -876,6 +884,13 @@ near upgrade 'Did you mean   install.sh update'
 near sandbox 'See them all   install.sh --help'
 near constantinople 'See them all   install.sh --help'
 check "words: nothing changed" nothing_left
+# two names in one quoted word are no name, though they stand side by side in our lists
+fake_tool opencode
+for two in 'uninstall remove' 'setup status' 'remove feedback' 'opencode cline'; do
+  check "words: \"$two\" --yes exits 2" [ "$(code_of "$two" --yes)" = 2 ]
+  check "words: \"$two\" is not a command" says "^tensorfactory: $two is not a command"
+  check "words: \"$two\" sets up nothing" nothing_left
+done
 check "words: one after a command that takes none exits 2" [ "$(code_of login github)" = 2 ]
 check "words: and says so" says "login takes no other words (got 'github')"
 tf setup opencode codex --model deepseek/deepseek-v4.1-flash
