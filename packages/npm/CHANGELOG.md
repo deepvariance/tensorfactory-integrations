@@ -2,6 +2,10 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.7.1 (2026-12-27)
+
+- Fixed: on Windows, "Start a sandbox" and "My sandboxes" in the menu could take 20 seconds or more to open.
+
 ## 0.7.0 (2026-12-27)
 
 - New: the menu that opens with `tf` has your sandboxes. "Start a sandbox" says the price per hour and asks first. "My

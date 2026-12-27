@@ -804,7 +804,10 @@ def check_update(profile, root, origin):
     modules = root / 'npm global/node_modules'
     package = modules / 'tensorfactory'
     package.mkdir(parents=True)
-    shutil.copy2(ROOT / 'install.ps1', package)
+    # For a cmdlet that install.ps1 does not import, Windows PowerShell looks through every module on the computer, 20 s on
+    # the CI machine. In this copy it finds none, so a missing import fails here.
+    strict = b"$PSModuleAutoLoadingPreference = 'None'\n" if Path(SHELL[0]).name.lower() == 'powershell.exe' else b''
+    (package / 'install.ps1').write_bytes(strict + (ROOT / 'install.ps1').read_bytes())
     shutil.copytree(ROOT / 'windows', package / 'windows')
     manifest = package / 'package.json'
     manifest.write_text('{"version":"0.4.1"}', encoding='utf-8')
