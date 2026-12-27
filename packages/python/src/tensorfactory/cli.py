@@ -1,4 +1,4 @@
-"""`tensorfactory [tools or command] [options]`, also installed as `tf`: `sandbox ...` and `--version` are answered
+"""`tensorfactory [command] [options]`, also installed as `tf`: `sandbox ...` and `--version` are answered
 here in Python (sandbox.py, API calls only, so they work on Windows too). Everything else runs the TensorFactory
 installer for this platform, passing every argument through, and exits with its status.
 `--help` adds the commands the installer does not know (HELP_TAIL), as the npm
@@ -8,6 +8,7 @@ package does.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -57,7 +58,10 @@ def main() -> int:
     # The installer names this package's version in feedback, and says how to remove the command after `remove`.
     os.environ["TF_WRAPPER"] = "pypi"
     os.environ["TF_VERSION"] = __version__
-    os.environ["TF_PYTHON"] = sys.executable  # `update` runs this Python's pip
+    # `update` runs this Python's pip, and the menu's sandbox rows run this package again
+    os.environ["TF_PYTHON"] = sys.executable
+    # Ctrl-C is the installer's, and a sandbox's stop under its menu: this waits for it. The child starts with the default
+    signal.signal(signal.SIGINT, lambda *_: None)
     try:
         code = subprocess.call([*command, str(script()), *argv])
     except OSError as e:

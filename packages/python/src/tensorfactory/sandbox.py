@@ -24,6 +24,7 @@ from . import attach
 from .client import (DEFAULT_BASE_URL, ID_RE, KEY_RE, USER_AGENT, TensorFactory, TensorFactoryError, _origin,
                      _tools_wait, saved_key, shell_quote)
 
+SETTINGS_URL = "https://tensorfactory.ai/settings/sandbox-configuration"
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # What a command takes as an id. Any other word is a sandbox's name (find): the API refuses names that start with sbx_.
 SANDBOX_ID = re.compile(r"sbx_[A-Za-z0-9_-]{1,124}")
@@ -85,9 +86,23 @@ def usage_error(message: str) -> Exit:
     return Exit(2, f"{message}\nSee: {me()} sandbox --help")
 
 
+def steps(*pairs: tuple[str, str]) -> str:
+    """What to run next, under a message: each (what, command) on a line of its own, so a command can be copied whole."""
+    width = max(len(what) for what, _ in pairs)
+    return "\n\n" + "\n".join(f"  {what:<{width}}   {command}" for what, command in pairs)
+
+
 def sign_in() -> str:
     """Name the login command that saves a key for future sandbox requests."""
-    return f"Run: {me()} login"
+    return steps(("Sign in", f"{me()} login"))
+
+
+def idle_time(s: dict[str, Any]) -> str:
+    """A sandbox's idle time as people say it: 5 minutes, or 90 seconds."""
+    n = s.get("idle_timeout_s")
+    if not isinstance(n, int) or n % 60:
+        return f"{clean(n)} seconds"
+    return "1 minute" if n == 60 else f"{n // 60} minutes"
 
 
 def help_text() -> str:
@@ -98,7 +113,7 @@ A microVM with OpenCode inside. By default it reaches only TensorFactory's API a
 For now --allow takes GitHub, PyPI and npm hosts, listed at https://tensorfactory.ai/docs/guides/sandboxes/
 
   {n} sandbox run                 A new sandbox, with OpenCode open in your terminal. Leaving it stops the sandbox.
-                                 Choose your own defaults at https://tensorfactory.ai/settings/sandbox-defaults
+                                 Choose your own defaults at {SETTINGS_URL}
   {n} sandbox run job.py          Run a file or a program in a new sandbox, then delete it
   {n} sandbox run --bg opencode   Start a program in the background and leave it running
   {n} sandbox attach sleepy-otter Go into that program. Ctrl-B, then D, leaves it running
@@ -112,7 +127,7 @@ Commands:
       --open omp|pi|shell    Open this in place of OpenCode
       --bg                   Start the program in the background. attach shows it
       --in <name>            Use a sandbox you have. One that runs already is left running
-      --keep                 At the end, stop the new sandbox in place of deleting it: its files stay
+      --keep                 At the end, stop the new sandbox in place of deleting it
       --rm                   When you leave it, delete the new sandbox in place of stopping it. The files of ssh and
                              attach in other terminals go too
       --name <name>          Your own name. Without it a new sandbox gets a random one
@@ -130,9 +145,11 @@ Commands:
   create [options]       Make a sandbox and open it, as run does. In a script, or with --open none or --json,
                          it only prints it
   list, get <name>       Your sandboxes, or one of them
-  stop, resume <name>    A stopped sandbox is not charged. Its files stay, and a program in the background goes on
-                         after a resume. attach, ssh and run --in resume it first
+  stop, resume <name>    A stopped sandbox is not charged. Its files stay until it is deleted, which can be 7 days
+                         after it was made. A program in the background goes on after a resume. attach, ssh and
+                         run --in resume it first
   rm <name>              Delete it
+  settings               What a new sandbox gets without options, and its price
 
 <name> is a sandbox's name or its id. Every command but run, attach and ssh takes --json to print the API's answer unchanged.
 
@@ -158,9 +175,9 @@ def connect() -> TensorFactory:
             raise Exit(1, f"{e.message}.") from None
     key = key.strip()
     if not key:
-        raise Exit(1, f"Not signed in. {sign_in()}")
+        raise Exit(1, f"Not signed in.{sign_in()}")
     if not KEY_RE.fullmatch(key):
-        raise Exit(1, f"The API key has characters a key cannot have. {sign_in()}")
+        raise Exit(1, f"The API key has characters a key cannot have.{sign_in()}")
     try:
         client = TensorFactory(api_key=key, base_url=os.environ.get("TENSORFACTORY_BASE_URL") or DEFAULT_BASE_URL)
     except TensorFactoryError as e:
@@ -304,7 +321,7 @@ def find(ctx: dict[str, Any], word: str) -> dict[str, Any]:
         ids = " or ".join(clean(s.get("id")) for s in hits)
         raise Exit(1, f"{len(hits)} sandboxes are named {clean(word)}. Use an id: {ids}")
     if not hits:
-        raise Exit(1, f"You have no sandbox named {clean(word)}. See them: {me()} sandbox list")
+        raise Exit(1, f"You have no sandbox named {clean(word)}.{steps(('See them', f'{me()} sandbox list'))}")
     return checked(hits[0])
 
 
@@ -386,7 +403,7 @@ def is_terminal() -> bool:
 
 
 def npm_line(command: str) -> str:
-    return f"A live terminal from Windows needs the npm package: npx tensorfactory sandbox {command}"
+    return f"A live terminal from Windows needs the npm package.{steps(('Run', f'npx tensorfactory sandbox {command}'))}"
 
 
 def plan(words: list[str]) -> dict[str, Any] | None:
@@ -431,7 +448,8 @@ def outcome(s: dict[str, Any], result: tuple[str, Any] | None) -> int:
     """The exit code of a finished session as the API sent it (-1: none), or the Exit for an error from the API or a
     lost connection."""
     if result is None or result[0] == "closed":
-        raise Exit(1, f"Connection lost. The sandbox may still be running: {me()} sandbox ssh {label(s)}")
+        raise Exit(1, "Connection lost. The sandbox may still be running."
+                      f"{steps(('Go back to it', f'{me()} sandbox ssh {label(s)}'))}")
     if result[0] == "error":
         raise Exit(1, clean(result[1]))
     return result[1] if isinstance(result[1], int) and not isinstance(result[1], bool) else -1
@@ -474,7 +492,8 @@ def within(seconds: float, work: Callable[[], Any]) -> Any:
 def stop_soon(ctx: dict[str, Any], s: dict[str, Any], again: str) -> bool:
     """Stops a sandbox and says how that went, without waiting more than STOP_S for the answer. `again` is the command
     that opens it again. Answers False when it may still run, or when it and its files are lost."""
-    n, it = me(), label(s)
+    it = label(s)
+    stop_it = steps(("Stop it", f"{me()} sandbox stop {it}"))
     stopping = False
     try:
         now = within(STOP_S, lambda: call(ctx, "POST", f"/sandboxes/{s['id']}/stop", None, STOP_S)[1])
@@ -485,13 +504,13 @@ def stop_soon(ctx: dict[str, Any], s: dict[str, Any], again: str) -> bool:
             now = None
         # without an answer to this either, the stop may never have reached the API
         if e.late and not now:
-            say(f"Sandbox {it} may still be running: {e.message} Stop it: {n} sandbox stop {it}\n")
+            say(f"Sandbox {it} may still be running: {e.message}{stop_it}\n")
             return False
         status = (now or {}).get("status")
         stopping = e.late and status == "running"
         # somebody may have stopped it already, which also ends the connection
         if not stopping and status not in ("stopped", "failed", "deleted"):
-            say(f"Couldn't stop sandbox {it}: {e.message} Stop it: {n} sandbox stop {it}\n")
+            say(f"Couldn't stop sandbox {it}: {e.message}{stop_it}\n")
             return False
     status = now.get("status") if isinstance(now, dict) else None
     if status == "deleted":
@@ -501,16 +520,17 @@ def stop_soon(ctx: dict[str, Any], s: dict[str, Any], again: str) -> bool:
         say(f"Sandbox {it} is lost, and its files with it.\n")
         return False
     say((f"Stopping sandbox {it}. This can take a minute." if stopping else f"Stopped sandbox {it}.")
-        + f" It is not charged while stopped, and its files stay. Open it: {again}. Delete it: {n} sandbox rm {it}"
-        + (f". If this stop fails, the sandbox stops when it is idle for {clean(s.get('idle_timeout_s'))} s." if stopping
-           else "") + "\n")
+        + steps(("Open it", again), ("Delete it", f"{me()} sandbox rm {it}"))
+        + "\n\nIt costs nothing while stopped.\n"
+          "Its files stay until it is deleted, which can be 7 days after it was made.\n"
+        + (f"If the stop fails, it stops by itself after {idle_time(s)} idle.\n" if stopping else ""))
     return True
 
 
 def charged(s: dict[str, Any], runs: str) -> str:
     """For a sandbox this command started: that it `runs` and is charged, when it stops by itself and how to stop it."""
-    return (f"Sandbox {label(s)} {runs} and is charged until it is idle for {clean(s.get('idle_timeout_s'))} s. "
-            f"Stop it now: {me()} sandbox stop {label(s)}\n")
+    return (f"Sandbox {label(s)} {runs} and is charged until it is idle for {idle_time(s)}."
+            f"{steps(('Stop it now', f'{me()} sandbox stop {label(s)}'))}\n")
 
 
 def look(ctx: dict[str, Any], s: dict[str, Any], timeout: float = 10) -> dict[str, Any] | None:
@@ -660,10 +680,11 @@ def background(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int
         return code
     n, it = me(), label(s)
     sys.stdout.write(f"{clean(s.get('name') or s['id'])}\n")
-    say(f"""{what} runs in the background in sandbox {it}.
-Go into it:       {n} sandbox attach {it}   (Ctrl-B, then D, leaves it running)
-Stop the sandbox: {n} sandbox stop {it}
-It costs {price(s.get('price_per_hour_usd'))} until it stops: when you stop it, or after {clean(s.get('idle_timeout_s'))} s with nobody connected.
+    todo = steps(("Go into it", f"{n} sandbox attach {it}"), ("Stop the sandbox", f"{n} sandbox stop {it}"))
+    say(f"""{what} runs in the background in sandbox {it}.{todo}
+
+In it, Ctrl-B, then D, leaves the program running.
+It costs {price(s.get('price_per_hour_usd'))} until it stops: when you stop it, or after {idle_time(s)} with nobody connected.
 The program pauses then, and goes on when you attach again.
 """)
     return None
@@ -682,13 +703,12 @@ def open_terminal(ctx: dict[str, Any], s: dict[str, Any], words: list[str], agai
     frame = {"type": "start", "command": words[0], "args": words[1:], "tty": True, "term": term}
     result = attach.terminal(ws, frame, os.path.basename(words[0]) in AGENTS)
     n = me()
-    idle = f"idle for {clean(s.get('idle_timeout_s'))} s. "
-    following = f"Stop it now: {n} sandbox stop {label(s)}. Open it again: {n} sandbox {again} {label(s)}"
-    back = f"Sandbox {label(s)} runs until it is {idle}{following}"
+    following = steps(("Stop it now", f"{n} sandbox stop {label(s)}"), ("Open it again", f"{n} sandbox {again} {label(s)}"))
+    back = f"Sandbox {label(s)} runs until it is idle for {idle_time(s)}.{following}"
     if result is not None and result[0] == "error":
         ctx["started"] = None  # said here
         # it may be the sandbox that ended, so this does not say that it runs
-        raise Exit(1, f"{clean(result[1])}\nA sandbox stops when it is {idle}{following}")
+        raise Exit(1, f"{clean(result[1])}\nA sandbox stops when it is idle for {idle_time(s)}.{following}")
     raw = outcome(s, result)
     code = exit_code(raw)
     if not leave:
@@ -708,8 +728,8 @@ def remove(ctx: dict[str, Any], s: dict[str, Any]) -> bool:
             say(f"Sandbox {label(s)} was deleted meanwhile.\n")
             return True
         what = f"Sandbox {label(s)} may still be there" if e.late else f"Couldn't delete sandbox {label(s)}"
-        say(f"{what}: {e.message} It may still run, and is charged until it is idle for {clean(s.get('idle_timeout_s'))} s. "
-            f"Delete it: {me()} sandbox rm {label(s)}\n")
+        say(f"{what}: {e.message}\nIt may still run, and is charged until it is idle for {idle_time(s)}."
+            f"{steps(('Delete it', f'{me()} sandbox rm {label(s)}'))}\n")
         return False
     say(f"Deleted sandbox {label(s)} and its files.\n")
     return True
@@ -772,7 +792,7 @@ def with_tool(body: dict[str, Any], harness: str | None) -> dict[str, Any]:
 
 
 def starting() -> str:
-    return f"The sandbox may still be starting. Check it with: {me()} sandbox list"
+    return f"The sandbox may still be starting.{steps(('Check it', f'{me()} sandbox list'))}"
 
 
 def make(ctx: dict[str, Any], body: dict[str, Any]) -> tuple[str, Any]:
@@ -791,7 +811,8 @@ def opened(ctx: dict[str, Any], s: dict[str, Any], harness: str, rm: bool = Fals
 def open_stopped(ctx: dict[str, Any], s: dict[str, Any], harness: str, rm: bool = False) -> int:
     """Opens `harness` in a sandbox that this command started, and stops the sandbox when the user leaves it. With `rm` it
     deletes it, but only when the program is known to have ended by itself."""
-    then = "the sandbox and its files are deleted. To keep them: --keep" if rm else "the sandbox stops and its files stay."
+    then = ("the sandbox and its files are deleted. To keep them: --keep" if rm
+            else "the sandbox stops. Its files stay until it is deleted.")
     sys.stderr.write(f"Opening {NAMES[harness]}. When you leave it, {then}\n")
     again = f"{me()} sandbox run --in {label(s)}{'' if harness == 'opencode' else f' --open {harness}'}"
 
@@ -826,7 +847,8 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
         raise usage_error("run takes no --json.")
     words = args[cut + 1:] if args[cut:cut + 1] == ["--"] else args[cut:]
     if words and SANDBOX_ID.fullmatch(words[0]):
-        raise usage_error(f"To use a sandbox you have: {me()} sandbox run --in {words[0]} <file or program>")
+        raise usage_error(f"{words[0]} is a sandbox, not a program."
+                          f"{steps(('Run in it', f'{me()} sandbox run --in {words[0]} <file or program>'))}\n")
     harness = values.get("open")
     if len(words) == 1 and words[0] in AGENTS and not values.get("bg") and harness is None and is_terminal():
         harness, words = words[0], []
@@ -841,13 +863,15 @@ def cmd_run(ctx: dict[str, Any], args: list[str]) -> int | str:
     if not words and values.get("bg"):
         raise usage_error("--bg needs a file or a program to start.")
     if not words and not is_terminal():
-        raise usage_error(f"Without a terminal, run needs a file or a program: {me()} sandbox run job.py")
+        raise usage_error("Without a terminal, run needs a file or a program."
+                          f"{steps(('For example', f'{me()} sandbox run job.py'))}\n")
     extra = next((k for k in (*MAKE, "keep", "rm") if k != "open" and k in values), None) if "in" in values else None
     if extra:
         raise usage_error(f"--in uses a sandbox you have, so it takes no --{extra}.")
     p = plan(words) if words else None
     if words and not p:
-        raise Exit(2, f"run takes a file or a program. To give OpenCode a task: {me()} sandbox run --keep opencode run '<task>'")
+        task = f"{me()} sandbox run --keep opencode run '<task>'"
+        raise Exit(2, f"run takes a file or a program.{steps(('Give OpenCode a task', task))}")
     if not p and not attach.LIVE:
         raise Exit(1, npm_line(f"run --open {harness}" if harness not in (None, "opencode") else "run"))
     body = made_of(values)
@@ -886,8 +910,8 @@ def cmd_create(ctx: dict[str, Any], args: list[str]) -> int | str:
     if values.get("help"):
         return help_text()
     if positionals:
-        raise usage_error(f"create takes options only (got '{clean(positionals[0])}'). "
-                          f"To run something: {me()} sandbox run <file or program>")
+        raise usage_error(f"create takes options only (got '{clean(positionals[0])}')."
+                          f"{steps(('Run something', f'{me()} sandbox run <file or program>'))}\n")
     harness = values.get("open")
     if harness is not None and harness not in HARNESSES:
         raise usage_error(f"--open takes opencode, omp, pi, shell or none (got '{clean(harness)}').")
@@ -938,7 +962,8 @@ def cmd_exec(ctx: dict[str, Any], args: list[str]) -> int | str:
     if "--" not in args:
         if parse(args, options)[0].get("help"):
             return help_text()
-        raise usage_error("exec needs the command after '--', for example: exec <name> -- uname -a")
+        raise usage_error("exec needs the command after '--'."
+                          f"{steps(('For example', f'{me()} sandbox exec <name> -- uname -a'))}\n")
     cut = args.index("--")
     values, positionals = parse(args[:cut], options)
     if values.get("help"):
@@ -979,7 +1004,8 @@ def cmd_ssh(ctx: dict[str, Any], args: list[str]) -> int | str:
     if not words:
         raise usage_error("ssh needs a program after '--'.")
     if not is_terminal():
-        raise usage_error(f"ssh needs a terminal. Without one: {me()} sandbox run --in {shell_quote(clean(name))} <file or program>")
+        there = f"{me()} sandbox run --in {shell_quote(clean(name))} <file or program>"
+        raise usage_error(f"ssh needs a terminal.{steps(('Without one', there))}\n")
     if not attach.LIVE:
         raise Exit(1, npm_line(f"ssh {shell_quote(clean(name))}"))
     ctx["client"] = connect()
@@ -1001,6 +1027,26 @@ def change(command: str, method: str, suffix: str) -> Callable[[dict[str, Any], 
     return run
 
 
+def cmd_settings(ctx: dict[str, Any], args: list[str]) -> int | str:
+    values, positionals = parse(args, {})
+    if values.get("help"):
+        return help_text()
+    if positionals:
+        raise usage_error(f"settings takes no arguments. Change them at {SETTINGS_URL}")
+    ctx["client"] = connect()
+
+    def human(j: Any) -> str:
+        s = j if isinstance(j, dict) else {}
+        return rows([("opens", NAMES.get(s.get("open"), clean(s.get("open")))),
+                     ("when you leave", "deleted" if s.get("on_exit") == "delete" else "stopped"),
+                     ("size", clean(s.get("size"))),
+                     ("price", price(s.get("price_per_hour_usd"))),
+                     ("idle stop", idle_time(s))]) + f"\nChange them at {SETTINGS_URL}\n"
+
+    emit(ctx, *call(ctx, "GET", "/sandbox-settings"), human)
+    return 0
+
+
 COMMANDS = {
     "run": cmd_run,
     "attach": cmd_attach,
@@ -1012,6 +1058,7 @@ COMMANDS = {
     "stop": change("stop", "POST", "/stop"),
     "resume": change("resume", "POST", "/resume"),
     "rm": change("rm", "DELETE", ""),
+    "settings": cmd_settings,
 }
 
 

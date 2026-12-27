@@ -20,9 +20,11 @@ BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL
 END_MARK='<<< tensorfactory'
 UA='TensorFactory-installer/2'   # the User-Agent of every request this script makes
 KEYS_URL=https://tensorfactory.ai/settings/keys   # the API keys page, where a key is made or revoked
+SANDBOX_URL=https://tensorfactory.ai/settings/sandbox-configuration
+TAB=$(printf '\t')
 ME=${TF_CMD:-install.sh}   # how hints name this command (the npm and Python wrappers set tensorfactory)
 # The npm and Python wrappers set TF_WRAPPER (npm or pypi) and TF_VERSION: feedback names the version, remove says how
-# to remove the command itself.
+# to remove the command itself. TF_NODE and TF_BIN, or TF_PYTHON, start that same copy again (sandbox_cmd).
 ISSUES_URL=https://github.com/deepvariance/tensorfactory-integrations/issues/new
 SUPPORT_EMAIL=support@tensorfactory.ai
 
@@ -69,9 +71,9 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
 
   $ME                          open the menu (needs a terminal)
   $ME setup                    pick the tools to set up
-  $ME <tool>... [--model <id>] set up these tools
-  $ME --yes                    set up every tool found on this computer, without asking
-  $ME <tool> --uninstall       put that tool's files back the way they were
+  $ME setup <tool>...          set up these tools (--model <id>: the model to start with)
+  $ME setup --yes              set up every tool found on this computer, without asking
+  $ME uninstall <tool>...      put these tools' files back the way they were
   $ME uninstall                take TensorFactory out of every tool
   $ME remove                   remove everything this command put on this computer, the saved key too
   $ME status                   show where TensorFactory is set up
@@ -90,6 +92,32 @@ EOF
 }
 
 # ---------- arguments ----------
+COMMANDS='setup status models speedtest doctor login uninstall remove feedback update'
+# closest <word>: the command or tool spelled most like it (one letter off, two in a longer word), or nothing
+closest() {
+  # shellcheck disable=SC2086  # the lists split into their words
+  printf '%s\n' $COMMANDS ${TF_WRAPPER:+sandbox} $TOOLS | awk -v w="$1" '
+    function least(a, b) { return a < b ? a : b }
+    BEGIN { m = length(w); best = 99; for (j = 0; j <= m; j++) d[0, j] = j }
+    { n = length($1)
+      for (i = 1; i <= n; i++) { d[i, 0] = i; for (j = 1; j <= m; j++)
+        d[i, j] = least(least(d[i - 1, j], d[i, j - 1]) + 1, d[i - 1, j - 1] + (substr($1, i, 1) != substr(w, j, 1))) }
+      if (d[n, m] < best) { best = d[n, m]; name = $1 } }
+    END { if (best <= (m > 4 ? 2 : 1)) print name }'
+}
+unknown_command() {
+  label='Did you mean'
+  case $1 in
+    auth|signin|sign-in) label='Sign in' near=login ;;
+    install|add) near=setup ;;
+    upgrade) near=update ;;
+    *) near=$(closest "$1"); case " $TOOLS " in *" $near "*) near="setup $near" ;; esac ;;
+  esac
+  [ -n "$near" ] || { label='See them all' near=--help; }
+  bad_usage "$1 is not a command.
+
+  $label   $ME $near"
+}
 TOOL_LIST='' MODE=install MODEL='' YES='' CMD=''
 while [ $# -gt 0 ]; do
   case $1 in
@@ -99,14 +127,21 @@ while [ $# -gt 0 ]; do
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) bad_usage "unknown option $1 (try --help)" ;;
-    status|doctor|login|uninstall|setup|models|speedtest|remove|feedback|update)
-      [ -z "$CMD" ] || bad_usage "one command at a time, please"; CMD=$1 ;;
-    *) case " $TOOLS " in *" $1 "*) ;; *) bad_usage "I don't know '$1' yet. Pick one of: $TOOLS" ;; esac
+    *) case " $COMMANDS " in *" $1 "*)
+         [ -z "$CMD" ] || bad_usage "one command at a time, please"
+         CMD=$1; shift; continue ;; esac
+       case " $TOOLS " in *" $1 "*) ;; *)
+         case $CMD:$TOOL_LIST in
+           :) unknown_command "$1" ;;
+           setup:*|uninstall:*|:*) bad_usage "I don't know the tool '$1'. Pick one of: $TOOLS" ;;
+           *) bad_usage "$CMD takes no other words (got '$1')" ;;
+         esac ;; esac
        case " $TOOL_LIST " in *" $1 "*) ;; *) TOOL_LIST="${TOOL_LIST:+$TOOL_LIST }$1" ;; esac ;;
   esac
   shift
 done
-[ -z "$CMD" ] || [ -z "$TOOL_LIST" ] || [ "$CMD" = uninstall ] || bad_usage "$CMD takes no tool names"
+case $CMD in ''|setup|uninstall) ;; *) [ -z "$TOOL_LIST" ] || bad_usage "$CMD takes no tool names" ;; esac
+[ "$MODE:$CMD" != uninstall:setup ] || bad_usage "setup and --uninstall don't go together. To take it out: $ME uninstall <tool>"
 ASKED=$MODEL   # the --model given, if any
 
 TOOL='' STATE='' MANIFEST=''
@@ -1353,7 +1388,7 @@ tool_hints() {
   [ "$TOOL" != droid ] || say "Pick one in Droid under Custom Models in /model."
   [ "$TOOL" != omp ] || say "The first time, oh-my-pi sends a few short test requests to learn how the model's thinking switches on and off."
   [ "$TOOL" != crush ] || say "If you once picked a model inside Crush, it may still start with that one: pick TensorFactory in Crush's model list."
-  [ -n "${WIZARD:-}" ] || say "Undo: $ME $TOOL --uninstall"
+  [ -n "${WIZARD:-}" ] || say "Undo: $ME uninstall $TOOL"
 }
 # picked_model: the start model the tool's own settings name now, when it is one of ours: a pick with /model is saved there
 picked_model() {
@@ -1554,7 +1589,7 @@ doctor() {
       MODEL=''; pick_model
       try_tool "$t" > /dev/null
       if [ "$RC" -eq 0 ]; then say "  $(tick) $(name_of "$t") set up again with $(setup_model "$t")"; problems=$((problems - 1))
-      else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: $ME $t"; fi
+      else say "  $(cross) $(name_of "$t"): setting it up again failed. Run: $ME setup $t"; fi
     fi
   done
   if [ "$problems" -eq 0 ]; then say "All good."; return 0; fi
@@ -1965,6 +2000,64 @@ check_updates() {
   tail -5 "$TMP/update"; say "$(cross) Couldn't update. Run: $HOW"; return 1
 }
 
+# ---------- sandboxes ----------
+# The menu's way to tf sandbox (lib/sandbox.js, sandbox.py), for the npm and Python commands only: this script has no
+# sandbox commands of its own. sandbox_cmd runs the same copy that opened the menu.
+sandbox_cmd() {
+  case $TF_WRAPPER in
+    npm) "$TF_NODE" "$TF_BIN" sandbox "$@" ;;
+    pypi) "$TF_PYTHON" -m tensorfactory sandbox "$@" ;;
+  esac
+}
+# read_sandbox <command>: its JSON answer in $TMP/sandbox.json, or the command's own words for what is wrong
+read_sandbox() {
+  have jq || die "jq is needed for the sandboxes in this menu. Without it: $ME sandbox --help"
+  if sandbox_cmd "$1" --json > "$TMP/sandbox.json"; then return 0; fi
+  jq -r '.error.message' "$TMP/sandbox.json" >&2
+  return 1
+}
+start_sandbox() {
+  read_sandbox settings || return 1
+  say "A new sandbox costs $(bold "\$$(jq -r .price_per_hour_usd "$TMP/sandbox.json") an hour") while it runs, and nothing while it is stopped."
+  say "Model calls are charged as usual. Choose its size and what it opens at"
+  say "$SANDBOX_URL"
+  ask_yes 'Start it?' || { say 'Nothing started.'; return 0; }
+  sandbox_cmd run
+}
+# my_sandboxes: pick one of the account's sandboxes, then what to do with it. The commands get its id: a name can hold spaces
+my_sandboxes() {
+  read_sandbox list || return 1
+  jq -r '.sandboxes[] | [.id, .status, .price_per_hour_usd, .name // .id] | @tsv' "$TMP/sandbox.json" > "$TMP/sandboxes.tsv"
+  [ -s "$TMP/sandboxes.tsv" ] || { say 'You have no sandboxes.'; return 0; }
+  menu_reset
+  while IFS="$TAB" read -r id state usd name; do
+    case $state in
+      running) menu_add "$name" "running, \$$usd an hour" '' '' ;;
+      stopped) menu_add "$name" 'stopped, costs nothing' '' '' ;;
+      *) menu_add "$name" "$state" '' '' ;;
+    esac
+  done < "$TMP/sandboxes.tsv"
+  menu single 'Which sandbox?' || exit 1
+  sed -n "${PICKS}p" "$TMP/sandboxes.tsv" > "$TMP/sandbox.tsv"
+  IFS="$TAB" read -r id state usd name < "$TMP/sandbox.tsv"
+  menu_reset; acts=''
+  case $state in
+    running) menu_add 'Open it' 'OpenCode in your terminal' '' ''; menu_add 'Stop it' 'it costs nothing while stopped' '' ''; acts='open stop ' ;;
+    stopped) menu_add 'Open it' "it starts again and costs \$$usd an hour while it runs" '' ''; acts='open ' ;;
+  esac
+  menu_add 'Delete it' 'its files are deleted too' '' ''; acts=${acts}delete
+  menu single "$name" || exit 1
+  say ''
+  case $(echo "$acts" | cut -d' ' -f"$PICKS") in
+    open) sandbox_cmd run --in "$id" ;;
+    stop) say "Stopping $name. This can take a minute."
+          sandbox_cmd stop "$id" || return 1
+          say 'Its files stay until it is deleted, which can be 7 days after it was made.' ;;
+    delete) ask_no "Delete $name and its files?" || { say 'Kept it.'; return 0; }
+            sandbox_cmd rm "$id" ;;
+  esac
+}
+
 # ---------- the menu ----------
 # show_main_menu: what to do, when the command runs on a terminal with nothing else asked
 show_main_menu() {
@@ -1974,6 +2067,12 @@ show_main_menu() {
   if [ "$n" -gt 0 ]; then setup_note="set up in $n now"; else setup_note='pick your coding tools'; fi
   menu_reset
   menu_add 'Set up TensorFactory in my tools' "$setup_note" '' ''
+  acts='wizard'
+  if [ -n "${TF_WRAPPER:-}" ]; then
+    menu_add 'Start a sandbox' 'a computer of its own for a coding agent, billed while it runs' '' ''
+    menu_add 'My sandboxes' 'open, stop or delete one' '' ''
+    acts="$acts start_sandbox my_sandboxes"
+  fi
   menu_add 'Service and model status' 'which models are up, their prices and speed' '' ''
   menu_add 'Speed test a model' 'first token and tokens per second' '' ''
   menu_add 'Check and repair my setup' '' '' ''
@@ -1981,18 +2080,10 @@ show_main_menu() {
   menu_add 'Remove TensorFactory completely' 'every tool, the saved key and our records' '' ''
   menu_add 'Send feedback' 'a problem or an idea' '' ''
   [ -z "${TF_WRAPPER:-}" ] || menu_add 'Check for updates' "you have $TF_VERSION" '' ''
+  acts="$acts show_models run_speedtest doctor take_out_tools remove_everything send_feedback check_updates"
   menu single 'What would you like to do?' || exit 1
   say ''
-  case $PICKS in
-    1) wizard ;;
-    2) show_models ;;
-    3) run_speedtest ;;
-    4) doctor ;;
-    5) take_out_tools ;;
-    6) remove_everything ;;
-    7) send_feedback ;;
-    8) check_updates ;;
-  esac
+  "$(echo "$acts" | cut -d' ' -f"$PICKS")"
 }
 
 # ---------- main ----------
@@ -2010,8 +2101,8 @@ case $CMD in
   feedback) send_feedback; exit $? ;;
   update) check_updates; exit $? ;;
   setup)
-    if [ -z "$YES" ]; then
-      can_ask || die "setup needs a terminal. Name the tools instead ($ME <tool>...), or add --yes to set up the ones found here."
+    if [ -z "$YES$TOOL_LIST" ]; then
+      can_ask || die "setup needs a terminal. Name the tools instead ($ME setup <tool>...), or add --yes to set up the ones found here."
       safe "the URL" "$BASE_URL"; wizard; exit $?
     fi ;;
   login)
@@ -2054,7 +2145,7 @@ fi
 if [ -z "$TOOL_LIST" ]; then
   if [ -n "$YES" ]; then
     TOOL_LIST=$(found_not_set_up)
-    [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: $ME <tool>"
+    [ -n "$TOOL_LIST" ] || die "I found no tool here that isn't set up already. Name one: $ME setup <tool>"
     say "Found: $TOOL_LIST"
   elif can_ask; then
     safe "the URL" "$BASE_URL"; show_main_menu; exit $?

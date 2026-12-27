@@ -2,10 +2,12 @@ import contextlib
 import io
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 from pathlib import Path
@@ -62,7 +64,7 @@ class SandboxTest(unittest.TestCase):
             code, _, err = self.run_cli("create")
             self.assertEqual(code, 1)
             self.assertEqual([c.kwargs["timeout"] for c in transport.call_args_list], [120])
-            self.assertIn("The sandbox may still be starting. Check it with: tf sandbox list\n", err)
+            self.assertIn("The sandbox may still be starting.\n\n  Check it   tf sandbox list\n", err)
             code, _, err = self.run_cli("list")
             self.assertEqual(code, 1)
             self.assertIn("timed out", err)
@@ -130,7 +132,7 @@ class SandboxTest(unittest.TestCase):
         del os.environ["TENSORFACTORY_API_KEY"]
         code, _, err = self.run_cli("list")
         self.assertEqual(code, 1)
-        self.assertEqual(err, "Not signed in. Run: tf login\n")
+        self.assertEqual(err, "Not signed in.\n\n  Sign in   tf login\n")
         code, out, _ = self.run_cli("list", "--json")
         self.assertEqual(json.loads(out)["error"]["type"], "cli")
 
@@ -147,6 +149,15 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.run_cli("stop", "sbx_1")[:2], (0, "sbx_1  stopped\n"))
         self.api.routes[("DELETE", "/v1/sandboxes/sbx_1")] = ok({})  # an empty object is an answer, as in npm
         self.assertEqual(self.run_cli("rm", "sbx_1")[:2], (0, "-  -\n"))
+
+    def test_settings_says_what_a_new_sandbox_gets_and_its_price(self):
+        mine = {"on_exit": "delete", "open": "pi", "size": "s", "idle_timeout_s": 60, "price_per_hour_usd": 0.068}
+        self.api.routes[("GET", "/v1/sandbox-settings")] = ok(mine)
+        code, out, _ = self.run_cli("settings")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"^opens +pi\nwhen you leave +deleted\nsize +s\nprice +\$0\.068 an hour\nidle stop +1 minute\n\nChange")
+        self.api.routes[("GET", "/v1/sandbox-settings")] = ok({**mine, "idle_timeout_s": 90})
+        self.assertRegex(self.run_cli("settings")[1], r"idle stop +90 seconds\n")
 
     def test_help_works_signed_out(self):
         del os.environ["TENSORFACTORY_API_KEY"]
@@ -188,9 +199,23 @@ class CliTest(unittest.TestCase):
         self.assertEqual(ok_.returncode, 0, ok_.stderr)
         self.assertIn("status", ok_.stdout)
         self.assertIn("tensorfactory sandbox --help", ok_.stdout)
-        bad = self.run_module("no-such-tool")
+        bad = self.run_module("no-such-command")
         self.assertEqual(bad.returncode, 2)
-        self.assertIn("Unknown command" if os.name == "nt" else "no-such-tool", bad.stderr)
+        self.assertIn("no-such-command is not a command.\n\n  See them all   tensorfactory --help\n", bad.stderr)
+
+    @unittest.skipIf(os.name == "nt", "signals are POSIX only")
+    def test_ctrl_c_does_not_end_this_before_the_installer(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, "sh").write_text("#!/bin/bash\necho ready\nread -r -t 10 line\nexit 5\n")
+            Path(home, "sh").chmod(0o755)
+            env = {**os.environ, "PYTHONPATH": SRC, "PATH": f"{home}:{os.environ['PATH']}"}
+            with subprocess.Popen([sys.executable, "-m", "tensorfactory"], env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE) as p:
+                self.assertEqual(p.stdout.readline(), b"ready\n")
+                p.send_signal(signal.SIGINT)
+                time.sleep(0.2)
+                p.communicate(b"go on\n")
+            self.assertEqual(p.returncode, 5)
 
     @unittest.skipIf(os.name == "nt", "POSIX uninstall instructions")
     def test_remove_says_how_to_remove_the_python_command(self):

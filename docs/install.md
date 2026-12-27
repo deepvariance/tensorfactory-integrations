@@ -11,7 +11,7 @@ Install the Windows versions of the tools you want to configure first. Close the
 them afterwards. For example, to set up OpenCode and check it:
 
 ```powershell
-.\install.ps1 opencode
+.\install.ps1 setup opencode
 .\install.ps1 status
 .\install.ps1 doctor
 ```
@@ -21,8 +21,8 @@ Choose one route:
 
 | Run once | Install the command | Check your setups |
 |---|---|---|
-| `npx.cmd tensorfactory opencode` | `npm.cmd install -g tensorfactory` | `tf.cmd status` or `tensorfactory.cmd status` |
-| `uvx tensorfactory opencode` | `py -m pip install tensorfactory` | `tf.exe status` or `tensorfactory.exe status` |
+| `npx.cmd tensorfactory setup opencode` | `npm.cmd install -g tensorfactory` | `tf.cmd status` or `tensorfactory.cmd status` |
+| `uvx tensorfactory setup opencode` | `py -m pip install tensorfactory` | `tf.exe status` or `tensorfactory.exe status` |
 
 Use the long name if another tool owns `tf`. Only the packages include `sandbox`. The curl command below is
 for macOS and Linux, not Windows.
@@ -52,7 +52,7 @@ Zed uses `%APPDATA%\Zed\settings.json`. Goose uses `%APPDATA%\Block\goose\config
 `%LOCALAPPDATA%\hermes` by default and needs Git Bash for its own terminal tool. If you use custom paths
 or profiles, select the same ones you use when starting the client. See [each tool's guide](../GUIDES.md).
 
-Run `.\install.ps1 opencode --uninstall` for one tool, `.\install.ps1 uninstall` for all tools, or
+Run `.\install.ps1 uninstall opencode` for one tool, `.\install.ps1 uninstall` for all tools, or
 `.\install.ps1 remove` to delete the saved key and setup records too. Without a terminal, removal requires
 `--yes`. If the installer reports a damaged record, keep `installs\<tool>\backup` and restore `manifest.json`,
 `manifest.sha256` and the backups from the same setup. Don't delete your backups to clear the error.
@@ -60,7 +60,7 @@ Run `.\install.ps1 opencode --uninstall` for one tool, `.\install.ps1 uninstall`
 ## macOS and Linux
 
 ```sh
-curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- [command or tools] [options]
+curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- [command] [options]
 ```
 
 `tensorfactory.ai/install.sh` serves the copy at the commit TensorFactory pins, so it can lag behind `main`. Each
@@ -72,13 +72,13 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 
 | Run it with | It does |
 |---|---|
-| nothing | opens a menu of everything below (needs a terminal) |
+| nothing | opens a menu of everything below (needs a terminal). In the npm and Python commands it has your sandboxes too |
 | `setup` | asks which tools to set up |
-| `opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`, `omp`, `hermes`, `openclaw`, `droid`, `claude` |
+| `setup opencode cline ...` | sets up these tools: `opencode`, `cline`, `kilo`, `zed`, `goose`, `aider`, `pi`, `interpreter`, `codex`, `qwen`, `crush`, `omp`, `hermes`, `openclaw`, `droid`, `claude` |
 | the same command again | brings in models we added since. Add `--model <id>` to change the model a tool starts with |
-| `--yes` | sets up every tool it finds, without asking (for scripts and CI) |
+| `setup --yes` | sets up every tool it finds, without asking (for scripts and CI) |
 | `--model <id>` | starts with this model instead of the default. Every tool with a model list still gets all the others |
-| `<tool> --uninstall` | takes TensorFactory out of that tool |
+| `uninstall opencode ...` | takes TensorFactory out of these tools |
 | `uninstall` | does that for every tool |
 | `remove` | takes TensorFactory out of every tool and deletes the saved key and its records. It asks first, or add `--yes` |
 | `status` | shows where TensorFactory is set up |

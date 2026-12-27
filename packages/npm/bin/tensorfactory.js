@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * tensorfactory [tools or command] [options], also installed as `tf` and run as `npx tensorfactory`: `sandbox ...`
+ * tensorfactory [command] [options], also installed as `tf` and run as `npx tensorfactory`: `sandbox ...`
  * is handled here in Node (lib/sandbox.js, API calls only, so it works on Windows too), and so is `--version`.
  * Everything else runs the platform installer with the original arguments and exits with its status.
  * `--help` adds the commands the installer
@@ -17,6 +17,9 @@ const cmd = process.env.TF_CMD;
 // The installer names this package's version in feedback, and says how to remove the command after `remove`.
 process.env.TF_WRAPPER = 'npm';
 process.env.TF_VERSION = require('../package.json').version;
+// The menu's sandbox rows run this package again.
+process.env.TF_NODE = process.execPath;
+process.env.TF_BIN = __filename;
 
 /** What --help adds under the installer's usage: the commands only this package has */
 const HELP_TAIL = `
@@ -43,6 +46,8 @@ if (argv[0] === '--version' || argv[0] === '-V') {
   const args = windows
     ? ['-NoLogo', '-NoProfile', '-File', path.join(source, 'install.ps1'), ...argv]
     : [path.join(source, 'install.sh'), ...argv];
+  // Ctrl-C is the installer's, and a sandbox's stop under its menu: this waits for it.
+  process.on('SIGINT', () => {});
   const run = spawnSync(executable, args, { stdio: 'inherit' });
   if (run.error) {
     console.error(`tensorfactory: couldn't start ${executable}: ${run.error.message}`);

@@ -39,11 +39,11 @@ Check it with `tf --version` after a global install, or with `npx tensorfactory 
 Windows setup requires version 0.4.0 or later. In PowerShell, choose either the one-time command or the global install:
 
 ```powershell
-npx.cmd tensorfactory opencode
+npx.cmd tensorfactory setup opencode
 
 npm.cmd install -g tensorfactory
 tf.cmd status
-tensorfactory.cmd opencode --uninstall
+tensorfactory.cmd uninstall opencode
 ```
 
 Setup uses Windows PowerShell 5.1. Your Windows settings must allow local scripts. If your policy blocks them,
@@ -65,12 +65,12 @@ The examples below use `tf`. Without a global install, use `npx tensorfactory` i
 ## Set up your coding tools
 
 ```sh
-tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback, updates
+tf                      # opens the menu: set up, sandboxes, model status, speed test, check, take out, remove, feedback, updates
 tf setup                # asks which tools to set up
-tf opencode aider       # sets up the tools you name
+tf setup opencode aider # sets up the tools you name
 tf status               # shows where TensorFactory is set up
 tf doctor               # checks every setup, makes one test call and offers to repair it
-tf uninstall            # takes TensorFactory out of your tools
+tf uninstall opencode   # takes TensorFactory out of that tool, or out of every tool when you name none
 tf remove               # also deletes the saved key and setup records
 ```
 
@@ -90,7 +90,7 @@ tf update               # looks for a new version and installs it
 Works with OpenCode, Cline, Kilo Code, Zed, Goose, Aider, Pi, Open Interpreter, Codex CLI, Qwen Code, Crush, oh-my-pi,
 Hermes Agent, OpenClaw, Factory Droid and Claude Code. Ten of them have a recorded test run, listed in the
 [guides](https://github.com/deepvariance/tensorfactory-integrations/blob/main/GUIDES.md). Add `--model <id>` to start
-with a model you choose, or `--yes` to set up every tool it finds without asking.
+with a model you choose. `tf setup --yes` sets up every tool it finds without asking.
 
 ## Sandboxes
 
@@ -115,8 +115,8 @@ A sandbox gets a random name like `sleepy-otter` unless you give one with `--nam
 
 | Command | What it does |
 |---|---|
-| `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell`. When you leave it, the sandbox stops and its files stay. `--rm` deletes it instead. Your own defaults are at https://tensorfactory.ai/settings/sandbox-defaults |
-| `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). The sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the program is killed, and with `--keep`, it is stopped instead, so its files stay. You get the program's output and exit code, and it reads your stdin when that is not a terminal |
+| `run [options]` | Makes a sandbox and opens OpenCode in your terminal, or what `--open` names: `omp`, `pi` or `shell`. When you leave it, the sandbox stops. `--rm` deletes it instead. Your own defaults are at https://tensorfactory.ai/settings/sandbox-configuration |
+| `run [options] <file or program> [args]...` | Runs a program in a new sandbox, or a local file it uploads to `/workspace` first (up to 50 MB). The sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the program is killed, and with `--keep`, it is stopped instead. You get the program's output and exit code, and it reads your stdin when that is not a terminal |
 | `run --bg [options] <file or program> [args]...` | Starts the program in the background, prints the sandbox's name and leaves it running |
 | `run --in <name> ...` | The same in a sandbox you have. Without a program it opens OpenCode there again. A sandbox that was running already is left running |
 | `attach <name>` | Goes into the program `run --bg` started. Ctrl-B, then D, leaves it running, and so does Ctrl-Z in a coding agent |
@@ -124,7 +124,8 @@ A sandbox gets a random name like `sleepy-otter` unless you give one with `--nam
 | `exec <name> [--cwd <path>] [--timeout <s>] -- <command>` | Runs one command and exits with its exit code |
 | `create [options]` | Makes a sandbox and opens it, as `run` does. In a script, or with `--open none` or `--json`, it only prints it |
 | `list`, `get <name>` | Your sandboxes, running ones first, or one of them |
-| `stop <name>`, `resume <name>`, `rm <name>` | Stops it, starts it again, deletes it |
+| `stop <name>`, `resume <name>`, `rm <name>` | Stops it, starts it again, deletes it. A stopped sandbox keeps its files until it is deleted, which can be 7 days after it was made |
+| `settings` | What a new sandbox gets without options, and its price per hour |
 
 The options for a new sandbox are `--name <name>`, `--size s`, `m` or `l`, `--allow <host>` (repeat it for more),
 `--idle <seconds>`, `--tools trivy,gitleaks` for security tools and `--model <id>` for OpenCode's first model. They go

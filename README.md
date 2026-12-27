@@ -79,7 +79,7 @@ on Windows) unless you set `XDG_CONFIG_HOME`. Keep that file and your setup back
 ## Check or undo
 
 On Windows, run `.\install.ps1 status` to see your setups, `.\install.ps1 doctor` to check them or
-`.\install.ps1 opencode --uninstall` to undo one. `.\install.ps1 remove` asks before undoing all setups and
+`.\install.ps1 uninstall opencode` to undo one. `.\install.ps1 remove` asks before undoing all setups and
 deleting the saved key and records.
 
 On macOS and Linux, run the curl command with `sh -s -- doctor` at the end to check every setup and repair it, or `sh -s -- uninstall` to
@@ -109,9 +109,11 @@ tf sandbox rm sleepy-otter
 ```
 
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
-stops and its files stay. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead.
-Choose your own defaults at https://tensorfactory.ai/settings/sandbox-defaults. With `run job.py` the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
-program is killed, and with `--keep`, it is stopped instead, so its files stay.
+stops. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead. A stopped sandbox
+keeps its files until it is deleted, which can be 7 days after it was made. Choose your own defaults at
+https://tensorfactory.ai/settings/sandbox-configuration, and see them with `tf sandbox settings`. With `run job.py` the
+sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
+program is killed, and with `--keep`, it is stopped instead.
 
 `tf` is also a common alias for Terraform. If yours is taken, `tensorfactory sandbox` is the same command.
 `tf sandbox --help` lists every option. The sandbox commands need only Node and are tested on Windows in CI. The

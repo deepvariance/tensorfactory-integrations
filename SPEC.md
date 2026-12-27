@@ -37,8 +37,8 @@ a single spot to update. The appendices are **append-only logs**: add to them, d
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.6.0** (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.6.0** |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.7.0** (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.7.0** |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -250,14 +250,30 @@ live sandboxes or CPU cores), 429 `rate_limited` with `retry_after_s` (too many 
 
 **Commands.** Each but `run`, `attach` and `ssh` takes `--json`, which prints the API's answer unchanged. `<name>` is a
 sandbox's name or its id. A word that starts with `sbx_` is an id and goes into the path as it is. Any other word is
-looked up in `GET /sandboxes`, and only the id found there reaches a path: none is `You have no sandbox named <name>. See
-them: tf sandbox list`, more than one is `N sandboxes are named <name>. Use an id: <id> or <id>`, both exit 1. One with
+looked up in `GET /sandboxes`, and only the id found there reaches a path: none is `You have no sandbox named <name>.`,
+more than one is `N sandboxes are named <name>. Use an id: <id> or <id>`, both exit 1. One with
 status `failed` only counts when no other has the name. Messages
 name a sandbox by its name, or by its id when it has none, quoted for a shell.
 
+A message never holds a command inside a sentence. What to run next follows after an empty line, each command on a line of
+its own behind a short label (`steps`), so it can be copied:
+
+```
+Stopping sandbox sleepy-otter. This can take a minute.
+
+  Open it     tf sandbox run --in sleepy-otter
+  Delete it   tf sandbox rm sleepy-otter
+
+It costs nothing while stopped.
+Its files stay until it is deleted, which can be 7 days after it was made.
+If the stop fails, it stops by itself after 5 minutes idle.
+```
+
+An idle time is said in minutes, or in seconds when it is no whole number of them (`idleTime`).
+
 | Command | Request |
 |---|---|
-| `run [options] [--open opencode\|omp\|pi\|shell]` | Needs a terminal on stdin and stdout, else exit 2. `POST /sandboxes` with exactly the options given (`--size`, `--model`, `--name`, `--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every other default. Before it, `GET /sandbox-settings` (5 s, skipped when `--open` and one of `--keep` and `--rm` are given): `open` counts without `--open`, `on_exit: delete` without `--keep`. No answer, or a value this version does not know, means `opencode` and `stop`. Prints the name and the price, then `Opening OpenCode. When you leave it, the sandbox stops and its files stay.`, and opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). When the harness ends, the sandbox is `POST .../stop` (see "The end of a run"). With `--rm` or `on_exit: delete` it is `DELETE`d, but only for the raw exit codes 0 to 128, and the line before says `When you leave it, the sandbox and its files are deleted. To keep them: --keep`. After any other end it says `Not deleting sandbox <name>, because the program ended with code <n>.` and stops it. The end of our own terminal is a SIGHUP, also when the shell ignores that signal: it never deletes. A `DELETE` gets 30 s, then `Sandbox <name> may still be there`. `run opencode`, `run omp` and `run pi` with no more words do the same in a terminal |
+| `run [options] [--open opencode\|omp\|pi\|shell]` | Needs a terminal on stdin and stdout, else exit 2. `POST /sandboxes` with exactly the options given (`--size`, `--model`, `--name`, `--allow` → `allow_hosts`, `--idle` → `idle_timeout_s`, `--tools` → `tools`, split at commas), so the API owns every other default. Before it, `GET /sandbox-settings` (5 s, skipped when `--open` and one of `--keep` and `--rm` are given): `open` counts without `--open`, `on_exit: delete` without `--keep`. No answer, or a value this version does not know, means `opencode` and `stop`. Prints the name and the price, then `Opening OpenCode. When you leave it, the sandbox stops. Its files stay until it is deleted.`, and opens the harness with a tty (`opencode`, `omp`, `pi`, or `bash -l` for `shell`; `omp` and `pi` are added to `tools`). When the harness ends, the sandbox is `POST .../stop` (see "The end of a run"). With `--rm` or `on_exit: delete` it is `DELETE`d, but only for the raw exit codes 0 to 128, and the line before says `When you leave it, the sandbox and its files are deleted. To keep them: --keep`. After any other end it says `Not deleting sandbox <name>, because the program ended with code <n>.` and stops it. The end of our own terminal is a SIGHUP, also when the shell ignores that signal: it never deletes. A `DELETE` gets 30 s, then `Sandbox <name> may still be there`. `run opencode`, `run omp` and `run pi` with no more words do the same in a terminal |
 | `run [options] <file or program> [args]...` | Creates a sandbox, prints `Created sandbox <name>. It is deleted when the program ends. To keep it: --keep` on stderr, attaches with `tty: false` (the remote stdout and stderr go to ours, our stdin goes on when it is not a terminal, else `close_stdin` at once), then `DELETE`s the sandbox and says so on stderr, but only when the program is known to have ended by itself (an exit code of 0 to 128 as the API sent it) or never started. For any other or no exit code (killed), after a signal, a closed output, a lost connection or any error, and with `--keep`, it is `POST .../stop` instead, so no work is lost, and stderr names the `ssh` and `rm` commands for it. A sandbox that somebody stopped meanwhile counts as stopped, and one that is gone gives `Sandbox <name> was deleted meanwhile.` Exits with the remote exit code. A first word `omp` or `pi` is added to `tools` |
 | `run --bg [options] <file or program> [args]...` | Creates a sandbox (`idle_timeout_s` 3600 unless `--idle` is given), starts the program in tmux and leaves both running, see below. When the program never started or has already failed, the sandbox is deleted (`--keep`: stopped). In every other case that does not leave it running, exit code 0 within a second too, it is stopped |
 | `run --in <name> ...` | The same three forms in a sandbox the user has, resumed first as ssh does. It takes no option that makes a sandbox, `--keep` nor `--rm` (exit 2), and never deletes one. Without a program it stops a sandbox that it had to resume when the harness ends. Otherwise it stops nothing, and a sandbox it resumed is named at the end |
@@ -267,6 +283,7 @@ name a sandbox by its name, or by its id when it has none, quoted for a shell.
 | `list`, `get <name>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
 | `exec <name> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
 | `stop <name>`, `resume <name>`, `rm <name>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
+| `settings` | `GET /sandbox-settings`: what a new sandbox gets without options, and `price_per_hour_usd` for that size |
 
 `run` reads its own options up to the first word that is not one, or `--`. That word and all after it belong to the
 program. An id there (0.4's `run <id> ...`) is exit 2 and names `--in`. The first word, or the second when the first is
@@ -275,8 +292,8 @@ program. An id there (0.4's `run <id> ...`) is exit 2 and names `--in`. The firs
 checked (else `Couldn't upload <file> to <path> (exit N).`, exit 1). Then it runs with the interpreter named, or by its
 extension (`.py` python3, `.js` `.mjs` `.cjs` node, `.sh` bash), or else as
 `sh -c 'chmod +x "$0" && exec "$0" "$@"' <path> [args]`. A first word with a space in it that is not a file is a prompt:
-exit 2 with `run takes a file or a program. To give OpenCode a task: tf sandbox run --keep opencode run '<task>'`, before any
-request.
+exit 2 with `run takes a file or a program.` and how to give OpenCode a task (`tf sandbox run --keep opencode run '<task>'`),
+before any request.
 
 `--bg` sends one script through `exec` (`BACKGROUND` in both packages, a test holds them equal). It starts the program
 in tmux's session `bg`, in `/workspace`, each program in a window of its own that stays when the program ends, so its
@@ -290,24 +307,23 @@ not keep its sandbox awake: at `idle_timeout_s` with nobody connected the sandbo
 on after a resume, which `attach` does.
 
 The end of a run: a stop takes the API 20 to 35 s, and it finishes one whose caller has left, so `run` and `create` wait 3 s
-in all for its answer (Python in a thread, as its client's timeout starts again for each address). In time they print `Stopped
-sandbox <name>.` with how to open and delete it. Without one they read the sandbox once, for at most 3 s more. It still
-runs: `Stopping sandbox <name>. This can take a minute.`, and at the end `If this stop fails, the sandbox stops when it is idle
-for N s.` No answer to that either, so the stop may never have arrived: `Sandbox <name> may still be running: <message> Stop
-it: tf sandbox stop <name>`. A refusal comes well within the 3 s: `Couldn't stop sandbox <name>: <message> Stop it: tf sandbox
-stop <name>`. A status `failed`: `Sandbox <name> is lost, and its files with it.` These three exit with 1 when the program's
-code was 0. SIGINT, SIGTERM and SIGHUP do nothing meanwhile, since a second quick Ctrl-C arrives here.
+in all for its answer (Python in a thread, as its client's timeout starts again for each address). In time they print the
+message above with `Stopped sandbox <name>.` and without its last line. Without one they read the sandbox once, for at most
+3 s more. It still runs: the message above. No answer to that either, so the stop may never have arrived: `Sandbox <name> may
+still be running: <message>` and how to stop it. A refusal comes well within the 3 s: `Couldn't stop sandbox <name>:
+<message>` and how to stop it. A status `failed`: `Sandbox <name> is lost, and its files with it.` These three exit with 1
+when the program's code was 0. SIGINT, SIGTERM and SIGHUP do nothing meanwhile, since a second quick Ctrl-C arrives here.
 
 Ctrl-Z would make OpenCode, omp and pi close their screen and pause themselves, and no shell in the sandbox could wake them.
 In `ssh`, `run` and `create` the key (`0x1a`, or its Kitty and xterm forms) is taken out of what is typed to a program with one
 of these names, beside other keys and mouse reports too, but never out of a bracketed paste.
 In tmux's session `bg` it detaches from them, as Ctrl-B, then D, does. Every other program gets it.
 
-After ssh, attach or a harness in a sandbox that ran already: `Sandbox <name> runs until it is idle for N s. Stop it now: tf sandbox stop <name>.
-Open it again: tf sandbox ssh <name>` (`attach` after attach) on stderr, and the exit code is the program's. An `error`
-frame prints its message (in a live terminal followed by that line, which then begins `A sandbox stops when it is idle for N s.`, as the sandbox itself
-may have ended) and exits 1. A connection that ends without `exit` or `error` prints
-`Connection lost. The sandbox may still be running: tf sandbox ssh <name>` and exits 1.
+After ssh, attach or a harness in a sandbox that ran already: `Sandbox <name> runs until it is idle for N minutes.`, how to stop
+it now and how to open it again (`ssh`, or `attach` after attach) on stderr, and the exit code is the program's. An `error`
+frame prints its message (in a live terminal followed by the same, which then begins `A sandbox stops when it is idle for N
+minutes.`, as the sandbox itself may have ended) and exits 1. A connection that ends without `exit` or `error` prints
+`Connection lost. The sandbox may still be running.` and how to go back to it, and exits 1.
 
 SIGINT, SIGTERM and SIGHUP in `run <file or program>` close the connection, which ends the program, and exit with 128
 plus the signal's number. In a new sandbox, with `--bg` too, it catches them from before the create call until the stop
@@ -316,11 +332,11 @@ has gone, and a second signal does not end that. A connection that is still open
 does the same and exits 1. Python leaves a signal ignored that it was started with ignored (nohup).
 
 A sandbox that a command created or resumed and leaves running is named on stderr: `Sandbox <name> runs and is
-charged until it is idle for N s. Stop it now: tf sandbox stop <name>`. `run --in` says it at the end, also after a signal,
+charged until it is idle for N minutes.` and how to stop it now. `run --in` says it at the end, also after a signal,
 and every command after a failure, once `GET /sandboxes/{id}` does not say that it is not running (`may still run` when
 there is no answer), and when a signal comes while the terminal opens. A signal during the resume says it with `may still
 run`. A signal during the create of `create` or `run` without a program prints `The sandbox may still be
-starting. Check it with: tf sandbox list`. Each exits with 128 plus the signal's number.
+starting.` and how to check it. Each exits with 128 plus the signal's number.
 
 The live terminal puts our terminal in raw mode, so every key, Ctrl-C too, goes to the program in the sandbox. It sends
 a `resize` on each window change (Node: stdout `resize`; Python: SIGWINCH), and restores the terminal on a normal end,
@@ -440,16 +456,24 @@ first, so a broken one leaves nothing at `path`.
 
 ### 4.8 The installer's menu and commands
 
+Tools are named after `setup` and `uninstall` only. A first word that is no command is `<word> is not a command.` with the
+closest command (`closest`, one letter off, two in a word of five or more; `auth` is `login`) or `--help`, exit 2. A known
+tool as the first word (`tf opencode`) and `--uninstall` still work, as published notes use them, and are shown nowhere.
+`uninstall` with no names takes TensorFactory out of every tool, and deletes the key only when setup saved it. `remove`
+does the same and always deletes the saved key and our records.
+
 `tf` with no arguments on a terminal opens a menu (`install.sh` `show_main_menu`); each row is also a command, so nothing
 needs the menu:
 
 | Row | Command | What it does |
 |---|---|---|
 | Set up TensorFactory in my tools | `setup` | the guided setup, as `tf` alone did up to npm 0.2.5 and PyPI 0.2.1 |
+| Start a sandbox | `sandbox run` | says the price per hour (`sandbox settings --json`), asks, then runs it. Not in the script on its own, which has no sandbox commands. The wrappers set `TF_NODE` and `TF_BIN`, or `TF_PYTHON`, so the menu starts the same copy again |
+| My sandboxes | `sandbox list`, `run --in`, `stop`, `rm` | a list to pick from, then open, stop or delete it by its id. A delete asks first. Not in the script on its own |
 | Service and model status | `models` | times `GET /models` (it needs no key) and lists every model: kind, price, context, recent record |
 | Speed test a model | `speedtest [--model <id>]` | three streamed replies of up to 128 tokens, timed |
 | Check and repair my setup | `doctor` | checks the key, models, setup records and files; offers to repair each broken setup (`--yes` accepts) |
-| Take TensorFactory out of some tools | `<tool> --uninstall` | a ticked list of the tools set up |
+| Take TensorFactory out of some tools | `uninstall <tool>...` | a ticked list of the tools set up |
 | Remove TensorFactory completely | `remove [--yes]` | every tool, the saved key, `~/.config/tensorfactory` |
 | Send feedback | `feedback` | a filled-in GitHub issue or email, for the user to send |
 | Check for updates | `update` | asks npm or PyPI for the newest version, then updates with what installed it (npm, uv, pipx or pip) after a yes. Not in the script on its own |

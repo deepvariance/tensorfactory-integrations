@@ -23,9 +23,9 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
 
   $cmd                          open the menu (needs a terminal)
   $cmd setup                    pick the tools to set up
-  $cmd <tool>... [--model <id>] set up these tools
-  $cmd --yes                    set up every tool found here without asking
-  $cmd <tool> --uninstall       undo setup for one tool
+  $cmd setup <tool>...          set up these tools (--model <id>: the model to start with)
+  $cmd setup --yes              set up every tool found here without asking
+  $cmd uninstall <tool>...      undo setup for these tools
   $cmd uninstall                take TensorFactory out of every tool
   $cmd remove                   remove setups, records and the saved key
   $cmd status                   show the saved key location and tool status
@@ -219,7 +219,7 @@ function Invoke-Setup([string[]]$Names, [string]$Id, [switch]$Guided) {
     if (!$Names.Count) {
         if ($yes) {
             $Names = @($tools.Keys | Where-Object { !$records.ContainsKey($_) -and (Test-Tool $_) })
-            if (!$Names.Count) { Fail "No new tools found. Name one: $cmd <tool>" }
+            if (!$Names.Count) { Fail "No new tools found. Name one: $cmd setup <tool>" }
             Say "Found: $($Names -join ' ')"
         } else {
             if (!(Can-Ask)) { Fail "setup needs a terminal. Name the tools or add --yes." }
@@ -285,8 +285,8 @@ function Invoke-Setup([string[]]$Names, [string]$Id, [switch]$Guided) {
     Finish-Changes
     foreach ($name in $pending) {
         $got = $lists[$name]
-        if ($null -eq $got -or $got.Count -eq 1) { Say "$($tools[$name]) set up with $($starts[$name]). Undo: $cmd $name --uninstall" }
-        else { Say "$($tools[$name]) set up with $($got.Count) models, starts with $($starts[$name]). Undo: $cmd $name --uninstall" }
+        if ($null -eq $got -or $got.Count -eq 1) { Say "$($tools[$name]) set up with $($starts[$name]). Undo: $cmd uninstall $name" }
+        else { Say "$($tools[$name]) set up with $($got.Count) models, starts with $($starts[$name]). Undo: $cmd uninstall $name" }
     }
     if ($pending -contains 'claude') {
         Say 'Claude Code now uses TensorFactory and your credit, not your Claude plan or Anthropic key. Pick a model with /model.'
@@ -370,6 +370,88 @@ function Show-Feedback {
     Say "TensorFactory $env:TF_VERSION on Windows. Tools: $($records.Keys -join ', ')."
 }
 
+# The menu's way to tf sandbox, for the npm and Python commands only: the same copy that opened the menu runs it.
+function Invoke-Sandbox([string[]]$Words) {
+    if ($env:TF_WRAPPER -eq 'npm') { & $env:TF_NODE $env:TF_BIN sandbox @Words }
+    else { & $env:TF_PYTHON -m tensorfactory sandbox @Words }
+    $script:exitCode = $LASTEXITCODE
+}
+
+function Read-Sandbox([string]$Name) {
+    $answer = Invoke-Sandbox $Name,'--json' | Out-String | ConvertFrom-Json
+    if ($exitCode) { Fail $answer.error.message }
+    return $answer
+}
+
+function Start-Sandbox {
+    $mine = Read-Sandbox 'settings'
+    Say "A new sandbox costs `$$($mine.price_per_hour_usd) an hour while it runs, and nothing while it is stopped."
+    Say 'Model calls are charged as usual. Choose its size and what it opens at'
+    Say 'https://tensorfactory.ai/settings/sandbox-configuration'
+    if ((Ask 'Start it? [Y/n] ') -notin '','y','yes') { Say 'Nothing started.'; return }
+    Invoke-Sandbox 'run'
+}
+
+function Show-Sandboxes {
+    $boxes = @((Read-Sandbox 'list').sandboxes)
+    if (!$boxes.Count) { Say 'You have no sandboxes.'; return }
+    $rows = @($boxes | ForEach-Object {
+        $label = if ($_.name) { $_.name } else { $_.id }
+        if ($_.status -eq 'running') { "$label (running, `$$($_.price_per_hour_usd) an hour)" }
+        elseif ($_.status -eq 'stopped') { "$label (stopped, costs nothing)" }
+        else { "$label ($($_.status))" }
+    })
+    $box = $boxes[(Choose 'Which sandbox?' $rows)-1]
+    $label = if ($box.name) { $box.name } else { $box.id }
+    $todo = [ordered]@{}
+    if ($box.status -eq 'running') { $todo.open = 'Open it (OpenCode in your terminal)'; $todo.stop = 'Stop it (it costs nothing while stopped)' }
+    if ($box.status -eq 'stopped') { $todo.open = "Open it (it starts again and costs `$$($box.price_per_hour_usd) an hour while it runs)" }
+    $todo.delete = 'Delete it (its files are deleted too)'
+    $pick = @($todo.Keys)[(Choose $label @($todo.Values))-1]
+    # The commands get its id: a name can hold spaces.
+    if ($pick -eq 'open') { Invoke-Sandbox 'run','--in',$box.id }
+    elseif ($pick -eq 'stop') {
+        Say "Stopping $label. This can take a minute."
+        Invoke-Sandbox 'stop',$box.id
+        if (!$exitCode) { Say 'Its files stay until it is deleted, which can be 7 days after it was made.' }
+    }
+    elseif ((Ask "Delete $label and its files? [y/N] ") -in 'y','yes') { Invoke-Sandbox 'rm',$box.id }
+    else { Say 'Kept it.' }
+}
+
+# The command or tool spelled most like a word (one letter off, two in a longer word), or nothing.
+function Get-Closest([string]$Word, [string[]]$Names) {
+    $best = 99; $near = ''
+    foreach ($name in $Names) {
+        $row = @(0..$Word.Length)
+        for ($i = 1; $i -le $name.Length; $i++) {
+            $last = $row; $row = @($i)
+            for ($j = 1; $j -le $Word.Length; $j++) {
+                $swap = $last[$j-1] + [int]($name[$i-1] -ne $Word[$j-1])
+                $row += [Math]::Min([Math]::Min($last[$j], $row[$j-1]) + 1, $swap)
+            }
+        }
+        if ($row[$Word.Length] -lt $best) { $best = $row[$Word.Length]; $near = $name }
+    }
+    $most = if ($Word.Length -gt 4) { 2 } else { 1 }
+    if ($best -le $most) { return $near }
+}
+
+function Stop-UnknownCommand([string]$Word) {
+    $label = 'Did you mean'
+    if ($Word -in 'auth','signin','sign-in') { $label = 'Sign in'; $near = 'login' }
+    elseif ($Word -in 'install','add') { $near = 'setup' }
+    elseif ($Word -eq 'upgrade') { $near = 'update' }
+    else {
+        $all = @($commands) + @($tools.Keys)
+        if ($env:TF_WRAPPER) { $all += 'sandbox' }
+        $near = Get-Closest $Word.ToLowerInvariant() $all
+        if ($near -and $tools.Contains($near)) { $near = "setup $near" }
+    }
+    if (!$near) { $label = 'See them all'; $near = '--help' }
+    Usage-Error "$Word is not a command.`n`n  $label   $cmd $near"
+}
+
 function Invoke-Installer {
     $command = ''; $names = @(); $id = ''; $undo = $false
     $commands = @('setup','status','models','doctor','speedtest','feedback','login','remove','uninstall','update')
@@ -386,7 +468,13 @@ function Invoke-Installer {
             $command = $arg.ToLowerInvariant()
         } elseif ($tools.Contains($arg)) {
             if ($arg -notin $names) { $names += $arg.ToLowerInvariant() }
-        } else { Usage-Error 'Unknown command, tool or option (try --help).' }
+        } elseif ($arg.StartsWith('-')) {
+            Usage-Error "Unknown option $arg (try --help)."
+        } elseif (!$command -and !$names.Count) {
+            Stop-UnknownCommand $arg
+        } elseif ($command -in '','setup','uninstall') {
+            Usage-Error "I don't know the tool '$arg'. Pick one of: $($tools.Keys -join ' ')"
+        } else { Usage-Error "$command takes no other words (got '$arg')." }
     }
     if ($undo) {
         if ($command -and $command -ne 'uninstall') { Usage-Error 'Use --uninstall with tool names, not another command.' }
@@ -419,10 +507,18 @@ function Invoke-Installer {
     $ownerFile = Join-Path $tfDir '.key-made-by-installer'
     $fromMenu = !$command -and !$names.Count -and !$yes
     if ($fromMenu) {
-        $rows = @('Set up TensorFactory in my tools','Service and model status','Speed test a model','Check and repair my setup','Take TensorFactory out of some tools','Remove TensorFactory completely','Send feedback')
-        if ($env:TF_WRAPPER -in 'npm','pypi') { $rows += "Check for updates (you have $env:TF_VERSION)" }
-        $pick = Choose 'TensorFactory: What would you like to do?' $rows
-        $command = @('setup','models','speedtest','doctor','uninstall','remove','feedback','update')[$pick-1]
+        $wrapped = $env:TF_WRAPPER -in 'npm','pypi'
+        $rows = @('Set up TensorFactory in my tools'); $does = @('setup')
+        if ($wrapped) {
+            $rows += 'Start a sandbox (a computer of its own for a coding agent, billed while it runs)','My sandboxes (open, stop or delete one)'
+            $does += 'sandbox','sandboxes'
+        }
+        $rows += 'Service and model status','Speed test a model','Check and repair my setup','Take TensorFactory out of some tools','Remove TensorFactory completely','Send feedback'
+        $does += 'models','speedtest','doctor','uninstall','remove','feedback','update'
+        if ($wrapped) { $rows += "Check for updates (you have $env:TF_VERSION)" }
+        $command = $does[(Choose 'TensorFactory: What would you like to do?' $rows)-1]
+        if ($command -eq 'sandbox') { Start-Sandbox; return }
+        if ($command -eq 'sandboxes') { Show-Sandboxes; return }
         if ($command -eq 'models') { Show-Models; return }
         if ($command -eq 'update') { Invoke-Update; return }
     }

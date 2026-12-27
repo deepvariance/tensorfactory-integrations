@@ -332,6 +332,13 @@ def check_setup(profile):
     assert MODEL in models and 'p95 6.5 s, 98.9% worked' in models and 'p95 2.25 s, 100% worked' in models, ascii(models)
     menu = profile.terminal('2\nqwen\n')
     assert 'Check for updates' not in menu, 'The source script offers to update itself'
+    assert 'sandbox' not in menu, 'The source script offers sandboxes, and has no command for them'
+    for word, line in (('auth', 'Sign in   .\\install.ps1 login'), ('logni', 'Did you mean   .\\install.ps1 login'),
+                       ('opencod', 'Did you mean   .\\install.ps1 setup opencode'),
+                       ('constantinople', 'See them all   .\\install.ps1 --help')):
+        out = profile.expect_refusal(word, expected=2)
+        assert f'{word} is not a command.' in out and line in out, ascii(out)
+    assert "I don't know the tool 'opencod'" in profile.expect_refusal('setup', 'opencod', expected=2)
     assert 'Set up TensorFactory' in menu and MODEL in menu
     seed_configs(profile)
     credentials = [profile.home / TARGETS['cline'], profile.home / '.cline/data/secrets.json',
@@ -360,7 +367,7 @@ def check_setup(profile):
     original = snapshot(profile.home)
     args = (*TARGETS, '--yes', '--model', MODEL)
     output = profile.run(*args)
-    assert 'Undo: .\\install.ps1 opencode --uninstall' in output and 'Undo: tf ' not in output, ascii(output)
+    assert 'Undo: .\\install.ps1 uninstall opencode' in output and 'Undo: tf ' not in output, ascii(output)
     for line in (f'OpenCode set up with 4 models, starts with {MODEL}.', f'Cline set up with {MODEL}.',
                  f'Hermes Agent set up with {MODEL}.', f'Factory Droid set up with 3 models, starts with {MODEL}.',
                  f'Claude Code set up with 3 models, starts with {MODEL}.'):
@@ -730,6 +737,33 @@ def check_login(profile):
     assert not profile.state.exists()
 
 
+def check_sandbox_menu(profile, root, answer):
+    """The menu's sandbox rows run the package again: a stand-in answers and writes down what it was asked."""
+    asked = root / 'asked'
+    box = root / 'box.py'
+    box.write_text(f'''import json, sys
+words = sys.argv[2:]
+with open({str(asked)!r}, 'a') as f: f.write(' '.join(words) + '|')
+if words == ['settings', '--json']: print(json.dumps({{'price_per_hour_usd': 0.135}}))
+if words == ['list', '--json']: print(json.dumps({{'sandboxes': [
+    {{'id': 'sbx_1', 'name': 'my box', 'status': 'running', 'price_per_hour_usd': 0.135}},
+    {{'id': 'sbx_2', 'name': None, 'status': 'stopped', 'price_per_hour_usd': 0.068}}]}}))
+if words == ['run']: sys.exit(7)
+''', encoding='utf-8')
+    profile.env.update(TF_NODE=sys.executable, TF_BIN=str(box))
+    for keys, code, words, says in (
+            ('2\ny\n', 7, 'settings --json|run|', 'costs $0.135 an hour while it runs'),
+            ('2\nn\n', 0, 'settings --json|', 'Nothing started.'),
+            ('3\n1\n1\n', 0, 'list --json|run --in sbx_1|', '1) my box (running, $0.135 an hour)'),
+            ('3\n1\n2\n', 0, 'list --json|stop sbx_1|', 'until it is deleted, which can be 7 days after it was made'),
+            ('3\n2\n1\n', 0, 'list --json|run --in sbx_2|', 'starts again and costs $0.068 an hour'),
+            ('3\n2\n2\ny\n', 0, 'list --json|rm sbx_2|', 'Delete sbx_2 and its files? [y/N]'),
+            ('3\n2\n2\n\n', 0, 'list --json|', 'Kept it.')):
+        asked.unlink(missing_ok=True)
+        out = answer(keys, expected=code)
+        assert says in out and asked.read_text() == words, ascii((keys, out, asked.read_text()))
+
+
 def fake_npm(folder, log, root, package, fail=False):
     """npm on PATH that records its arguments, names root as its global folder and installs 0.5.0 (or fails)."""
     for old in folder.glob('npm*'):
@@ -781,8 +815,9 @@ def check_update(profile, root, origin):
         for newest in ('0.4.1', '0.4.0'):
             FixtureApi.newest = newest
             assert 'You have the newest version, 0.4.1.' in profile.run('update', command=command, key='')
-        menu = answer('8\n')
-        assert '8) Check for updates (you have 0.4.1)' in menu and 'You have the newest version, 0.4.1.' in menu, ascii(menu)
+        menu = answer('10\n')
+        assert '10) Check for updates (you have 0.4.1)' in menu and 'You have the newest version, 0.4.1.' in menu, ascii(menu)
+        check_sandbox_menu(profile, root, answer)
         FixtureApi.newest = '0.5.0'
         # No terminal and no --yes, then a declined question: the command to run, nothing installed.
         out = profile.run('update', command=command, key='')

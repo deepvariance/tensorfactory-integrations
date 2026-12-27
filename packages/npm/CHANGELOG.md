@@ -2,6 +2,15 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.7.0 (2026-12-27)
+
+- New: the menu that opens with `tf` has your sandboxes. "Start a sandbox" says the price per hour and asks first. "My
+  sandboxes" opens, stops or deletes one.
+- New: `tf sandbox settings` shows what a new sandbox gets without options, and its price per hour.
+- Changed: set up tools with `tf setup <tool>` and undo it with `tf uninstall <tool>`. `tf <tool>` still works.
+- Changed: a word that is no command says so and names the closest one. `tf auth` points to `tf login`.
+- Changed: sandbox messages put each command on a line of its own, so you can copy it.
+
 ## 0.6.0 (2026-12-25)
 
 - New: your own defaults for sandboxes, at https://tensorfactory.ai/settings/sandbox-defaults. You choose what `tf sandbox run`

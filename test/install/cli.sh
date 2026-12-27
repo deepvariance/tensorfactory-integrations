@@ -766,7 +766,7 @@ check "update: declined says how" says 'Update with: npm install -g tensorfactor
 mv "$HOME/global/tensorfactory" "$HOME/elsewhere"; SCRIPT=$HOME/elsewhere/install.sh; tf update --yes
 check "update: another package manager's copy is left alone" says 'Update it with the tool you installed it with'
 check "update: npm not run for it" absent "$HOME/npm-ran"
-d='\033[B'; update_home 0.4.9 0.4.9; keys "$d$d$d$d$d$d$d\n"; tf
+d='\033[B'; update_home 0.4.9 0.4.9; keys "$d$d$d$d$d$d$d$d$d\n"; tf
 check "update: last row of the menu" says 'You have the newest version, 0.4.9'
 check "update: the menu shows the version" grep -q 'Check for updates.*you have 0.4.9' "$HOME/tty-out"
 update_home '<html>' 0.4.9
@@ -776,6 +776,98 @@ unset TF_WRAPPER TF_VERSION TF_CMD
 update_home 0.5.0 0.5.0; tf update
 check "update: the script on its own says where to get it" says "doesn't update itself"
 SCRIPT=$ROOT/install.sh
+
+# sandboxes: two rows of the menu, in the npm and Python commands. A stand-in for tf sandbox answers, and writes down
+# what it was asked in $HOME/ran
+# shellcheck disable=SC2016  # $0.135 is a price
+sandbox_rows() {
+box_home() {
+  cli_home; TF_BIN=$HOME/box; export TF_BIN
+  cat > "$HOME/box" <<'EOF'
+shift; echo "$*" >> "$HOME/ran"
+case $* in
+  'settings --json') cat "$HOME/settings.json"; ! grep -q error "$HOME/settings.json" ;;
+  'list --json') cat "$HOME/list.json" ;;
+  run) exit 7 ;;
+esac
+EOF
+  echo '{"on_exit":"stop","open":"opencode","size":"m","idle_timeout_s":300,"price_per_hour_usd":0.135}' > "$HOME/settings.json"
+  echo '{"sandboxes":[{"id":"sbx_1","name":"my box","status":"running","price_per_hour_usd":0.135},
+    {"id":"sbx_2","name":null,"status":"stopped","price_per_hour_usd":0.068},{"id":"sbx_3","name":"gone","status":"failed","price_per_hour_usd":0.135}]}' > "$HOME/list.json"
+}
+ran() { [ "$(cat "$HOME/ran")" = "$1" ]; }
+TF_WRAPPER=npm TF_VERSION=0.4.9 TF_CMD=tf TF_NODE=sh; export TF_WRAPPER TF_VERSION TF_CMD TF_NODE
+box_home; keys 'j\ny'
+check "sandbox: a start exits as the command does" [ "$(code_of)" = 7 ]
+check "sandbox: a start says the price first" says 'costs $0.135 an hour while it runs'
+check "sandbox: a yes starts it" ran 'settings --json
+run'
+box_home; keys 'j\nn'; tf
+check "sandbox: a no starts nothing" ran 'settings --json'
+check "sandbox: a no says so" says 'Nothing started'
+box_home; keys 'j\ny'; printf '%s\n' '{"error":{"type":"cli","message":"Not signed in.\n\n  Sign in   tf login"}}' > "$HOME/settings.json"
+check "sandbox: not signed in fails" fails
+check "sandbox: not signed in has the command's words" says '  Sign in   tf login'
+check "sandbox: not signed in starts nothing" ran 'settings --json'
+box_home; keys 'jj\n\n\n'; tf
+check "sandbox: the list shows what runs and its price" grep -q 'my box .*running, $0.135 an hour' "$HOME/tty-out"
+check "sandbox: the list shows what is stopped" grep -q 'sbx_2 .*stopped, costs nothing' "$HOME/tty-out"
+check "sandbox: open goes into the one picked, by its id" ran 'list --json
+run --in sbx_1'
+box_home; keys 'jj\nj\n\n'; tf
+check "sandbox: opening a stopped one says its price" grep -q 'starts again and costs $0.068 an hour' "$HOME/tty-out"
+check "sandbox: a stopped one can't be stopped" not_in 'Stop it' "$HOME/tty-out"
+check "sandbox: a stopped one opens" ran 'list --json
+run --in sbx_2'
+box_home; keys 'jj\n\nj\n'; tf
+check "sandbox: stop stops it" ran 'list --json
+stop sbx_1'
+check "sandbox: stop says until when the files stay" says 'until it is deleted, which can be 7 days after it was made'
+box_home; keys 'jj\njj\n\n'; tf
+check "sandbox: a failed one can only be deleted, never without a terminal" ran 'list --json'
+box_home; keys 'jj\n\njj\ny'; on_pty
+check "sandbox: delete deletes it after a yes" ran 'list --json
+rm sbx_1'
+box_home; keys 'jj\n\njj\n\n'; on_pty
+check "sandbox: Enter does not delete" ran 'list --json'
+box_home; echo '{"sandboxes":[]}' > "$HOME/list.json"; keys 'jj\n'; tf
+check "sandbox: none says so" says 'You have no sandboxes'
+unset TF_WRAPPER TF_VERSION TF_CMD TF_NODE TF_BIN
+}
+sandbox_rows
+cli_home; keys 'q'
+check "sandbox: the script on its own opens its menu" fails
+check "sandbox: and has none in it" not_in 'andbox' "$HOME/tty-out"
+
+# setup <tool>, uninstall <tool>, and words it does not know
+cli_home; tf setup opencode crush
+check "setup <tool>: sets up the tools named" jq_is "$CONF/$OC" .model tensorfactory/qwen/qwen4-35b-a3b
+check "setup <tool>: says how to undo it" says 'Undo: install.sh uninstall opencode'
+check "setup <tool>: refuses --uninstall" fails setup opencode --uninstall
+check "setup <tool>: and says what to run" says 'install.sh uninstall <tool>'
+tf uninstall opencode
+check "uninstall <tool>: takes that one out" absent "$CONF/$OC"
+check "uninstall <tool>: leaves the other" grep -q 'provider add tensorfactory' "$CONF/crush/crushrc"
+cli_home
+near() { check "words: $1 exits 2" [ "$(code_of "$1")" = 2 ]; check "words: $1 says $2" says "^  $2\$"; }
+near auth 'Sign in   install.sh login'
+check "words: it is no command, and never a tool" says '^tensorfactory: auth is not a command\.$'
+near logni 'Did you mean   install.sh login'
+near stats 'Did you mean   install.sh status'
+near opencod 'Did you mean   install.sh setup opencode'
+near upgrade 'Did you mean   install.sh update'
+near sandbox 'See them all   install.sh --help'
+near constantinople 'See them all   install.sh --help'
+check "words: nothing changed" nothing_left
+check "words: one after a command that takes none exits 2" [ "$(code_of login github)" = 2 ]
+check "words: and says so" says "login takes no other words (got 'github')"
+tf setup opencode codex --model deepseek/deepseek-v4.1-flash
+check "setup <tool>: --model counts for every tool named" jq_is "$CONF/$OC" .model tensorfactory/deepseek/deepseek-v4.1-flash
+check "setup <tool>: also in the one that holds one model" grep -q '^model = "deepseek/deepseek-v4.1-flash"' "$HOME/.codex/config.toml"
+check "words: an unknown tool fails" fails setup opencod
+check "words: it is an unknown tool" says "I don't know the tool 'opencod'. Pick one of: opencode "
+tf --help
+check "words: --help shows no bare tool name" not_in 'install.sh <tool>' "$HOME/out"
 
 # feedback: written here, opened filled in, never sent from here
 cli_home; keys '\nIt hangs on step 2\n\n'

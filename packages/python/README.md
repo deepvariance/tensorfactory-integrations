@@ -137,13 +137,14 @@ model. Every file it changes is backed up first. After `pip install tensorfactor
 `tensorfactory`, if `tf` is taken on your computer):
 
 ```sh
-tf                      # opens the menu: set up, model status, speed test, check, take out, remove, feedback, updates
+tf                      # opens the menu: set up, sandboxes, model status, speed test, check, take out, remove, feedback, updates
 tf setup                # asks which tools to set up
+tf setup opencode aider # sets up the tools you name
 tf status               # shows where TensorFactory is set up
 tf models               # is the API up, and each model's price, context and recent record
 tf speedtest            # times 3 short replies from a model: first token and tokens per second
 tf doctor               # checks every setup, makes one test call and offers to repair it
-tf uninstall            # takes TensorFactory out of your tools
+tf uninstall opencode   # takes TensorFactory out of that tool, or out of every tool when you name none
 tf remove               # also deletes the saved key and setup records
 tf feedback             # prepares a draft for you to send
 tf update               # looks for a new version and installs it
@@ -155,9 +156,11 @@ tf sandbox ssh sleepy-otter      # another terminal in the same sandbox
 ```
 
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
-stops and its files stay. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead.
-Choose your own defaults at https://tensorfactory.ai/settings/sandbox-defaults. With `run job.py` the sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
-program is killed, and with `--keep`, it is stopped instead, so its files stay.
+stops. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead. A stopped sandbox
+keeps its files until it is deleted, which can be 7 days after it was made. Choose your own defaults at
+https://tensorfactory.ai/settings/sandbox-configuration, and see them with `tf sandbox settings`. With `run job.py` the
+sandbox is deleted when the program ends by itself, also when it fails. After Ctrl-C or a lost connection, or when the
+program is killed, and with `--keep`, it is stopped instead.
 `tf sandbox --help` lists the rest.
 
 In every model list you can type part of a name to narrow it down.
@@ -166,11 +169,11 @@ On macOS and Linux, setup runs in a POSIX shell. Windows setup requires version 
 In PowerShell, choose either `uvx` or a pip install:
 
 ```powershell
-uvx tensorfactory opencode
+uvx tensorfactory setup opencode
 
 py -m pip install tensorfactory
 tf.exe status
-tensorfactory.exe opencode --uninstall
+tensorfactory.exe uninstall opencode
 ```
 
 Windows setup needs Windows PowerShell 5.1 and permission to run local scripts. If your policy blocks them,
