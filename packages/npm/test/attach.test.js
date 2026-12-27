@@ -119,8 +119,15 @@ class Conn {
 
 const CREATED = `Created sandbox ${ID}. It is deleted when the program ends. To keep it: --keep\n`;
 const DELETED = `Deleted sandbox ${ID} and its files.\n`;
-const STOPPED = `Stopped sandbox ${ID}. It is not charged while stopped, and its files stay. Open it: tensorfactory sandbox ssh ${ID}. Delete it: tensorfactory sandbox rm ${ID}\n`;
-const LEFT = `Sandbox ${ID} runs and is charged until it is idle for 300 s. Stop it now: tensorfactory sandbox stop ${ID}\n`;
+const STOPPED = `Stopped sandbox ${ID}.
+
+  Open it     tensorfactory sandbox ssh ${ID}
+  Delete it   tensorfactory sandbox rm ${ID}
+
+It costs nothing while stopped.
+Its files stay until it is deleted, which can be 7 days after it was made.
+`;
+const LEFT = `Sandbox ${ID} runs and is charged until it is idle for 5 minutes.\n\n  Stop it now   tensorfactory sandbox stop ${ID}\n`;
 
 /** Collects stdin frames until close_stdin, then calls done(bytes). Each frame is taken at once, as a quick program would. */
 function readStdin(conn, done) {
@@ -347,13 +354,13 @@ test('an HTTP error on the upgrade shows the API message without the key, and a 
 test('the prompt form is refused before any call', async () => {
   const r = await cli(['sandbox', 'run', '--in', ID, 'Review the code in /workspace']);
   assert.equal(r.status, 2);
-  assert.equal(r.stderr, "run takes a file or a program. To give OpenCode a task: tensorfactory sandbox run --keep opencode run '<task>'\n");
+  assert.equal(r.stderr, "run takes a file or a program.\n\n  Give OpenCode a task   tensorfactory sandbox run --keep opencode run '<task>'\n");
   assert.equal(seen.length, 0);
 });
 
 test('run refuses before any call what it cannot do, and says what to type', async () => {
   for (const [args, message] of [
-    [[], /^Without a terminal, run needs a file or a program: tensorfactory sandbox run job\.py\n/],
+    [[], /^Without a terminal, run needs a file or a program\.\n\n {2}For example {3}tensorfactory sandbox run job\.py\n\nSee: tensorfactory sandbox --help\n$/],
     [['--bg'], /^--bg needs a file or a program to start\./],
     [['--open', 'omp', 'job.py'], /^run takes --open or a program, not both\./],
     [['--open', 'none'], /^--open takes opencode, omp, pi or shell/],
@@ -364,14 +371,14 @@ test('run refuses before any call what it cannot do, and says what to type', asy
     [['--bg', '--rm', 'true'], /^--bg leaves the program running, so it takes no --rm\./],
     [['--in', 'sleepy-otter', '--size', 's', 'true'], /^--in uses a sandbox you have, so it takes no --size\./],
     [['--sise', 's', 'true'], /--sise/],
-    [[ID, 'job.py'], new RegExp(`^To use a sandbox you have: tensorfactory sandbox run --in ${ID} <file or program>\n`)],
+    [[ID, 'job.py'], new RegExp(`^${ID} is a sandbox, not a program\\.\n\n  Run in it   tensorfactory sandbox run --in ${ID} <file or program>\n`)],
   ]) {
     const r = await cli(['sandbox', 'run', ...args]);
     assert.equal(r.status, 2, args.join(' '));
     assert.match(r.stderr, message);
   }
   const r = await cli(['sandbox', 'create', '--', 'job.py']);
-  assert.deepEqual([r.status, r.stderr.split('\n')[0]], [2, "create takes options only (got 'job.py'). To run something: tensorfactory sandbox run <file or program>"]);
+  assert.deepEqual([r.status, r.stderr.split('\n').slice(0, 3)], [2, ["create takes options only (got 'job.py').", '', '  Run something   tensorfactory sandbox run <file or program>']]);
   assert.equal(seen.length, 0);
 });
 
@@ -391,7 +398,7 @@ test('a command takes a name: found in the list, shown in place of the id, and o
     'GET /v1/sandboxes', `DELETE /v1/sandboxes/${other.id}`,
   ]);
   r = await cli(['sandbox', 'get', 'sleepy-ottre']);
-  assert.deepEqual([r.status, r.stderr], [1, 'You have no sandbox named sleepy-ottre. See them: tensorfactory sandbox list\n']);
+  assert.deepEqual([r.status, r.stderr], [1, 'You have no sandbox named sleepy-ottre.\n\n  See them   tensorfactory sandbox list\n']);
   reply = () => [200, { sandboxes: [OTTER, { ...other, name: 'sleepy-otter' }] }];
   seen = [];
   r = await cli(['sandbox', 'rm', 'sleepy-otter']);
@@ -413,7 +420,7 @@ test('run --bg: the program starts by a command, its name alone on stdout, an ho
   };
   let r = await cli(['sandbox', 'run', '--bg', '--size', 's', 'job.py', '--size', '9'], { cwd: dir });
   assert.deepEqual([r.status, r.stdout], [0, 'sleepy-otter\n'], r.stderr);
-  assert.match(r.stderr, /^job\.py runs in the background in sandbox sleepy-otter\.\nGo into it: +tensorfactory sandbox attach sleepy-otter +\(Ctrl-B, then D, leaves it running\)\nStop the sandbox: tensorfactory sandbox stop sleepy-otter\nIt costs \$0\.135 an hour until it stops: when you stop it, or after 3600 s with nobody connected\.\n/);
+  assert.match(r.stderr, /^job\.py runs in the background in sandbox sleepy-otter\.\n\n {2}Go into it {9}tensorfactory sandbox attach sleepy-otter\n {2}Stop the sandbox {3}tensorfactory sandbox stop sleepy-otter\n\nIn it, Ctrl-B, then D, leaves the program running\.\nIt costs \$0\.135 an hour until it stops: when you stop it, or after 60 minutes with nobody connected\.\n/);
   assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['POST/v1/sandboxes', 'UPGRADE/attach', 'POST/exec']);
   assert.deepEqual(seen[0].body, { size: 's', idle_timeout_s: 3600 });
   assert.match(seen[2].body.command, / sh python3 \/workspace\/job\.py --size 9$/);
@@ -511,7 +518,7 @@ test('run --bg --in a stopped sandbox: Ctrl-C says that the sandbox it resumed r
     return new Promise((resolve) => setTimeout(resolve, 200, [200, { exit_code: 0, stdout: '', stderr: '' }]));
   };
   const r = await cli(['sandbox', 'run', '--in', ID, '--bg', 'sleep', '60'], { spawned: (c) => (child = c) });
-  assert.deepEqual([r.status, r.stdout, r.stderr], [130, '', `Sandbox ${ID} is stopped. Resuming it.\nSandbox ${ID} runs and is charged until it is idle for 300 s. Stop it now: tensorfactory sandbox stop ${ID}\n`]);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [130, '', `Sandbox ${ID} is stopped. Resuming it.\n${LEFT}`]);
 });
 
 test('the script of --bg and attach against a real tmux: starts, reports an early end with its output, keeps every program', { skip: spawnSync('tmux', ['-V']).status !== 0 }, async () => {
@@ -553,7 +560,7 @@ test('a lost connection says the sandbox may still run, and exits 1', async () =
   const r = await cli(['sandbox', 'run', '--in', ID, 'sleep', '100']);
   assert.equal(r.status, 1);
   assert.equal(r.stdout, 'half');
-  assert.equal(r.stderr, `Connection lost. The sandbox may still be running: tensorfactory sandbox ssh ${ID}\n`);
+  assert.equal(r.stderr, `Connection lost. The sandbox may still be running.\n\n  Go back to it   tensorfactory sandbox ssh ${ID}\n`);
 });
 
 test('a quiet program is kept alive by pings, and a server that answers none of them is a lost connection', async () => {
@@ -805,7 +812,7 @@ test('Ctrl-C while a plain create waits says how to find the sandbox; in run it 
     return later([201, BOX]);
   };
   let r = await cli(['sandbox', 'create'], { spawned });
-  assert.deepEqual([r.status, r.stdout, r.stderr], [130, '', 'The sandbox may still be starting. Check it with: tensorfactory sandbox list\n']);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [130, '', 'The sandbox may still be starting.\n\n  Check it   tensorfactory sandbox list\n']);
   // while the resume waits, while the connection opens, and while the program runs
   const resuming = `Sandbox ${ID} is stopped. Resuming it.\n`;
   for (const when of ['resume', 'opening', 'run']) {
@@ -876,14 +883,14 @@ test('run in a new sandbox stops it after a lost connection too', async () => {
   program = (conn) => conn.socket.destroy();
   const r = await cli(['sandbox', 'run', 'true']);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^Created sandbox .*\nConnection lost\..*\nStopped sandbox /);
+  assert.match(r.stderr, /^Created sandbox .*\nConnection lost\.[^]*\nStopped sandbox /);
   assert.equal(seen.at(-1).url, `/v1/sandboxes/${ID}/stop`);
 });
 
 test('ssh needs a terminal, and --json goes with neither ssh nor run', async () => {
   let r = await cli(['sandbox', 'ssh', ID]);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, new RegExp(`^ssh needs a terminal\\. Without one: tensorfactory sandbox run --in ${ID} <file or program>`));
+  assert.match(r.stderr, new RegExp(`^ssh needs a terminal\\.\n\n  Without one   tensorfactory sandbox run --in ${ID} <file or program>\n`));
   r = await cli(['sandbox', 'attach', ID]);
   assert.deepEqual([r.status, r.stderr.split('\n')[0]], [2, 'attach needs a terminal.']);
   r = await cli(['sandbox', 'run', '--json', 'true']);
@@ -982,7 +989,7 @@ test('ssh in a real terminal: raw mode, size and resize, Ctrl-C reaches the prog
   assert.match(r.stdout, /\[raw mode on\]/);
   assert.match(r.stdout, /ctrl-c reached/);
   assert.match(r.stdout, /exit=0/);
-  assert.match(r.stdout, new RegExp(`Sandbox ${ID} runs until it is idle for 300 s\\. Stop it now: tensorfactory sandbox stop ${ID}\\. Open it again: tensorfactory sandbox ssh ${ID}`));
+  assert.ok(r.stdout.replace(/\r/g, '').includes(`Sandbox ${ID} runs until it is idle for 5 minutes.\n\n  Stop it now     tensorfactory sandbox stop ${ID}\n  Open it again   tensorfactory sandbox ssh ${ID}\nexit=0`), r.stdout);
   const frames = sessions[0].frames;
   assert.deepEqual(frames[0], { type: 'start', command: 'bash', args: ['-l'], tty: true, term: 'xterm-256color', rows: 24, cols: 80 });
   assert.ok(seenStdin.some((b) => b.length === 1 && b[0] === 3), 'the Ctrl-C key went at once, in a frame of its own');
@@ -994,7 +1001,7 @@ test('ssh in a real terminal: raw mode, size and resize, Ctrl-C reaches the prog
 test('create in a terminal that cannot open it says that the sandbox runs, is charged, and how to stop it', { skip: posix.skip || !python }, async () => {
   reply = (q) => (q.method === 'UPGRADE' ? [404, { error: { type: 'not_found', message: 'No such endpoint.' } }] : q.method === 'POST' ? [201, BOX] : [200, q.url.endsWith(ID) ? BOX : { sandboxes: [BOX] }]);
   const r = await sshInPty(['create']);
-  assert.match(r.stdout, new RegExp(`No such endpoint\\.\\r?\\nSandbox ${ID} runs and is charged until it is idle for 300 s\\. Stop it now: tensorfactory sandbox stop ${ID}\\r?\\nexit=1`));
+  assert.ok(r.stdout.replace(/\r/g, '').includes(`No such endpoint.\n${LEFT}exit=1`), r.stdout);
 });
 
 test('run in a terminal opens OpenCode in a new sandbox, and leaving it stops the sandbox', { skip: posix.skip || !python }, async () => {
@@ -1005,15 +1012,15 @@ test('run in a terminal opens OpenCode in a new sandbox, and leaving it stops th
     conn.exit(0);
   };
   const r = await sshInPty(['run'], 'nobody types');
-  assert.match(r.stdout, /name +sleepy-otter\r?\nprice +\$0\.135 an hour\r?\nOpening OpenCode\. When you leave it, the sandbox stops and its files stay\.\r?\n/);
-  assert.match(r.stdout, /Stopped sandbox sleepy-otter\. It is not charged while stopped, and its files stay\. Open it: tensorfactory sandbox run --in sleepy-otter\. Delete it: tensorfactory sandbox rm sleepy-otter\r?\nexit=0/);
+  assert.match(r.stdout, /name +sleepy-otter\r?\nprice +\$0\.135 an hour\r?\nOpening OpenCode\. When you leave it, the sandbox stops\. Its files stay until it is deleted\.\r?\n/);
+  assert.ok(r.stdout.replace(/\r/g, '').includes(`${STOPPED.replace(`ssh ${ID}`, 'run --in sleepy-otter').replaceAll(ID, 'sleepy-otter')}exit=0`), r.stdout);
   assert.equal(starts()[0].command, 'opencode');
   assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['GET/v1/sandbox-settings', 'POST/v1/sandboxes', 'UPGRADE/attach', 'POST/stop']);
   assert.deepEqual(seen[1].body, {});
   const pi = await sshInPty(['run', 'pi'], 'nobody types', 'xterm-ghostty');
   assert.deepEqual([starts()[1].command, starts()[1].tty, starts()[1].term], ['pi', true, 'xterm-256color']);
   assert.deepEqual(seen[5].body, { tools: ['pi'] });
-  assert.match(pi.stdout, /Open it: tensorfactory sandbox run --in sleepy-otter --open pi\./);
+  assert.match(pi.stdout, / {2}Open it {5}tensorfactory sandbox run --in sleepy-otter --open pi\r?\n/);
 });
 
 test("the account's settings choose what run opens and whether leaving deletes, and an option typed wins", { skip: posix.skip || !python }, async () => {
@@ -1044,7 +1051,7 @@ test("the account's settings choose what run opens and whether leaving deletes, 
   assert.deepEqual([made[0], made[2]], ['pi', 'POST/stop'], 'create follows what opens, and never deletes');
   const answer = reply;
   reply = (q) => (q.method === 'DELETE' ? [503, { error: { type: 'x', message: 'Not now.' } }] : answer(q));
-  assert.match((await left(['run']))[3], /Couldn't delete sandbox sleepy-otter: Not now\. It may still run, and is charged until it is idle for 300 s\. Delete it: tensorfactory sandbox rm sleepy-otter\nexit=1/);
+  assert.match((await left(['run']))[3], /Couldn't delete sandbox sleepy-otter: Not now\.\nIt may still run, and is charged until it is idle for 5 minutes\.\n\n {2}Delete it {3}tensorfactory sandbox rm sleepy-otter\nexit=1/);
   reply = answer;
   settings = [200, { ...settings[1], on_exit: 'stop', open: 'opencode' }];
   assert.equal((await left(['run', '--rm']))[2], 'DELETE');
@@ -1098,15 +1105,15 @@ test('leaving OpenCode does not wait for a slow stop, and says when a stop was r
   };
   const began = Date.now();
   // OpenCode is gone when the first Ctrl-C arrives here, as with the second of two quick ones
-  let r = await sshInPty(['run'], 'its files stay.');
+  let r = await sshInPty(['run'], 'until it is deleted.');
   assert.ok(Date.now() - began < 5500, 'back before the stop is answered');
-  assert.match(r.stdout, /\^CStopping sandbox sleepy-otter\. This can take a minute\. It is not charged while stopped, [^]* rm sleepy-otter\. If this stop fails, the sandbox stops when it is idle for 300 s\.\r?\nexit=0/);
+  assert.match(r.stdout, /\^CStopping sandbox sleepy-otter\. This can take a minute\.\r?\n\r?\n {2}Open it {5}tensorfactory [^]* rm sleepy-otter\r?\n[^]*after it was made\.\r?\nIf the stop fails, it stops by itself after 5 minutes idle\.\r?\nexit=0/);
   get = () => [200, { ...OTTER, status: 'stopped' }];
   r = await sshInPty(['run'], 'nobody types');
-  assert.match(r.stdout, /Stopped sandbox sleepy-otter\. [^]*rm sleepy-otter\r?\nexit=0/);
+  assert.match(r.stdout, /Stopped sandbox sleepy-otter\.\r?\n[^]*after it was made\.\r?\nexit=0/);
   get = slow; // the network is gone: nothing says that the stop was ever asked for
   r = await sshInPty(['run'], 'nobody types');
-  assert.match(r.stdout, /Sandbox sleepy-otter may still be running: Couldn't reach [^\r\n]*: no answer in 3 s\. Stop it: tensorfactory sandbox stop sleepy-otter\r?\nexit=1/);
+  assert.match(r.stdout, /Sandbox sleepy-otter may still be running: Couldn't reach [^\r\n]*: no answer in 3 s\.\r?\n\r?\n {2}Stop it {3}tensorfactory sandbox stop sleepy-otter\r?\nexit=1/);
   assert.doesNotMatch(r.stdout, /Stopping|Stopped/);
   get = () => [200, OTTER];
   stop = () => [200, { ...OTTER, status: 'failed', error: 'lost' }];
@@ -1114,7 +1121,7 @@ test('leaving OpenCode does not wait for a slow stop, and says when a stop was r
   assert.match(r.stdout, /Sandbox sleepy-otter is lost, and its files with it\.\r?\nexit=1/);
   stop = () => [503, { error: { type: 'sandbox_unavailable', message: 'Not right now.' } }];
   r = await sshInPty(['run'], 'nobody types');
-  assert.match(r.stdout, /Couldn't stop sandbox sleepy-otter: Not right now\. Stop it: tensorfactory sandbox stop sleepy-otter\r?\nexit=1/);
+  assert.match(r.stdout, /Couldn't stop sandbox sleepy-otter: Not right now\.\r?\n\r?\n {2}Stop it {3}tensorfactory sandbox stop sleepy-otter\r?\nexit=1/);
 });
 
 test('run --in opens OpenCode and stops the sandbox after it only when it had to resume it', { skip: posix.skip || !python }, async () => {
@@ -1125,7 +1132,7 @@ test('run --in opens OpenCode and stops the sandbox after it only when it had to
     conn.exit(0);
   };
   let r = await sshInPty(['run', '--in', 'sleepy-otter'], 'nobody types');
-  assert.match(r.stdout, /Sandbox sleepy-otter runs until it is idle for 300 s\./);
+  assert.match(r.stdout, /Sandbox sleepy-otter runs until it is idle for 5 minutes\./);
   assert.ok(!seen.some((q) => q.url.endsWith('/stop')));
   status = 'stopped';
   r = await sshInPty(['run', '--in', 'sleepy-otter'], 'nobody types');
@@ -1174,14 +1181,14 @@ test('attach resumes a stopped sandbox and goes into the program that --bg start
     conn.exit(0);
   };
   const r = await sshInPty(['attach', 'sleepy-otter'], 'nobody types');
-  assert.match(r.stdout, /Sandbox sleepy-otter is stopped\. Resuming it\.\r?\n[^]*Open it again: tensorfactory sandbox attach sleepy-otter\r?\nexit=0/);
+  assert.match(r.stdout, /Sandbox sleepy-otter is stopped\. Resuming it\.\r?\n[^]*Open it again {3}tensorfactory sandbox attach sleepy-otter\r?\nexit=0/);
   assert.match(starts()[0].args[1], /exec tmux -u attach -t =bg$/);
   assert.deepEqual(seen.map((q) => q.method + q.url.split(ID).at(-1)), ['GET/v1/sandboxes', 'POST/resume', 'UPGRADE/attach']);
 });
 
 test('Ctrl-C while create opens the terminal says that the sandbox runs and how to stop it', { skip: posix.skip || !python }, async () => {
   reply = (q) => (q.method === 'UPGRADE' ? [0] : [201, BOX]);
-  const r = await sshInPty(['create'], 'its files stay.');
+  const r = await sshInPty(['create'], 'until it is deleted.');
   assert.ok(r.stdout.replace(/\r/g, '').endsWith(`${LEFT}exit=130\n`), r.stdout);
 });
 
@@ -1192,7 +1199,7 @@ test('a cut connection in a live terminal undoes what the program did to the scr
     setTimeout(() => conn.socket.destroy(), 300);
   };
   const r = await sshInPty(['ssh', ID], 'nobody types');
-  assert.match(r.stdout, /Connection lost\..*\r?\nexit=1/);
+  assert.match(r.stdout, /Connection lost\.[^]*\r?\nexit=1/);
   assert.ok(r.stdout.indexOf(RESET) > 0 && r.stdout.indexOf(RESET) < r.stdout.indexOf('Connection lost'), 'before the message');
   assert.ok(r.restored);
 });
@@ -1209,7 +1216,7 @@ test('a live terminal the API ends for idleness says how to open it again, after
   };
   const r = await sshInPty(['ssh', ID], 'nobody types');
   assert.equal(r.status, 0, r.stdout);
-  assert.match(r.stdout, new RegExp(`${message}\\r?\\nA sandbox stops when it is idle for 300 s\\. Stop it now: tensorfactory sandbox stop ${ID}\\. Open it again: tensorfactory sandbox ssh ${ID}\\r?\\nexit=1`));
+  assert.ok(r.stdout.replace(/\r/g, '').includes(`${message}\nA sandbox stops when it is idle for 5 minutes.\n\n  Stop it now     tensorfactory sandbox stop ${ID}\n  Open it again   tensorfactory sandbox ssh ${ID}\nexit=1`), r.stdout);
   assert.ok(r.restored, 'the terminal is put back first');
   assert.ok(r.stdout.indexOf(RESET) > 0 && r.stdout.indexOf(RESET) < r.stdout.indexOf(message), 'and so is the screen');
 });

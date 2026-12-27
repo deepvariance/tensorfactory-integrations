@@ -28,10 +28,16 @@ ATTACH = f"/v1/sandboxes/{SID}/attach"
 OTTER = {**BOX, "name": "sleepy-otter"}
 CREATED = f"Created sandbox {SID}. It is deleted when the program ends. To keep it: --keep\n"
 DELETED = f"Deleted sandbox {SID} and its files.\n"
-STOPPED = (f"Stopped sandbox {SID}. It is not charged while stopped, and its files stay. Open it: "
-           f"tensorfactory sandbox ssh {SID}. Delete it: tensorfactory sandbox rm {SID}\n")
-LEFT = (f"Sandbox {SID} runs and is charged until it is idle for 300 s. "
-        f"Stop it now: tensorfactory sandbox stop {SID}\n")
+STOPPED = f"""Stopped sandbox {SID}.
+
+  Open it     tensorfactory sandbox ssh {SID}
+  Delete it   tensorfactory sandbox rm {SID}
+
+It costs nothing while stopped.
+Its files stay until it is deleted, which can be 7 days after it was made.
+"""
+LEFT = (f"Sandbox {SID} runs and is charged until it is idle for 5 minutes.\n\n"
+        f"  Stop it now   tensorfactory sandbox stop {SID}\n")
 RESET = "\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
 
 
@@ -212,12 +218,13 @@ class AttachTest(unittest.TestCase):
 
     def test_the_prompt_form_is_refused_before_any_call(self):
         self.assertEqual(self.cli("run", "--in", SID, "Review the code in /workspace"), (2, b"", (
-            "run takes a file or a program. To give OpenCode a task: tensorfactory sandbox run --keep opencode run '<task>'\n")))
+            "run takes a file or a program.\n\n  Give OpenCode a task   tensorfactory sandbox run --keep opencode run '<task>'\n")))
         self.assertEqual(self.api.seen, [])
 
     def test_run_refuses_before_any_call_what_it_cannot_do(self):
         for args, message in (
-                ([], "Without a terminal, run needs a file or a program: tensorfactory sandbox run job.py\n"),
+                ([], "Without a terminal, run needs a file or a program.\n\n  For example   tensorfactory sandbox run job.py\n\n"
+                     "See: tensorfactory sandbox --help\n"),
                 (["--bg"], "--bg needs a file or a program to start."),
                 (["--open", "omp", "job.py"], "run takes --open or a program, not both."),
                 (["--open", "none"], "--open takes opencode, omp, pi or shell"),
@@ -227,13 +234,14 @@ class AttachTest(unittest.TestCase):
                 (["--in", "sleepy-otter", "--rm", "true"], "--in uses a sandbox you have, so it takes no --rm."),
                 (["--in", "sleepy-otter", "--size", "s", "true"], "--in uses a sandbox you have, so it takes no --size."),
                 (["--sise", "s", "true"], "Unknown option '--sise'."),
-                ([SID, "job.py"], f"To use a sandbox you have: tensorfactory sandbox run --in {SID} <file or program>\n")):
+                ([SID, "job.py"], f"{SID} is a sandbox, not a program.\n\n"
+                                  f"  Run in it   tensorfactory sandbox run --in {SID} <file or program>\n")):
             code, _, err = self.cli("run", *args)
             self.assertEqual(code, 2, args)
             self.assertTrue(err.startswith(message), err)
         code, _, err = self.cli("create", "--", "job.py")
-        self.assertEqual((code, err.split("\n")[0]), (2, "create takes options only (got 'job.py'). To run something: "
-                                                         "tensorfactory sandbox run <file or program>"))
+        self.assertEqual((code, err.split("\n")[:3]), (2, [
+            "create takes options only (got 'job.py').", "", "  Run something   tensorfactory sandbox run <file or program>"]))
         self.assertEqual(self.api.seen, [])
 
     def test_a_command_takes_a_name_and_only_the_id_reaches_a_url(self):
@@ -248,7 +256,7 @@ class AttachTest(unittest.TestCase):
         self.assertEqual(self.calls(), ["GET /v1/sandboxes", f"POST /v1/sandboxes/{SID}/stop", "GET /v1/sandboxes",
                                         f"GET {ATTACH}", "GET /v1/sandboxes", f"DELETE /v1/sandboxes/{other['id']}"])
         self.assertEqual(self.cli("get", "sleepy-ottre"), (
-            1, b"", "You have no sandbox named sleepy-ottre. See them: tensorfactory sandbox list\n"))
+            1, b"", "You have no sandbox named sleepy-ottre.\n\n  See them   tensorfactory sandbox list\n"))
         self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [OTTER, {**other, "name": "sleepy-otter"}]})
         self.assertEqual(self.cli("rm", "sleepy-otter"), (
             1, b"", f"2 sandboxes are named sleepy-otter. Use an id: {SID} or {other['id']}\n"))
@@ -273,8 +281,9 @@ class AttachTest(unittest.TestCase):
         code, out, err = self.cli("run", "--bg", "--size", "s", "job.py", "--size", "9", cwd=d)
         self.assertEqual((code, out.split()), (0, [b"sleepy-otter"]), err)
         self.assertIn("job.py runs in the background in sandbox sleepy-otter.\n", err)
-        self.assertIn("tensorfactory sandbox attach sleepy-otter   (Ctrl-B, then D, leaves it running)\n", err)
-        self.assertIn("It costs $0.135 an hour until it stops: when you stop it, or after 3600 s with nobody", err)
+        self.assertIn("  Go into it         tensorfactory sandbox attach sleepy-otter\n"
+                      "  Stop the sandbox   tensorfactory sandbox stop sleepy-otter\n\n", err)
+        self.assertIn("It costs $0.135 an hour until it stops: when you stop it, or after 60 minutes with nobody", err)
         self.assertEqual(self.calls(), ["POST /v1/sandboxes", f"GET {ATTACH}", f"POST /v1/sandboxes/{SID}/exec"])
         self.assertEqual(body_json(self.api.seen[0]), {"size": "s", "idle_timeout_s": 3600})
         self.assertTrue(body_json(self.api.seen[2])["command"].endswith(" sh python3 /workspace/job.py --size 9"))
@@ -379,7 +388,7 @@ class AttachTest(unittest.TestCase):
             conn.drop()
         self.api.sockets[ATTACH] = program
         self.assertEqual(self.cli("run", "--in", SID, "sleep", "100"), (1, b"half", (
-            f"Connection lost. The sandbox may still be running: tensorfactory sandbox ssh {SID}\n")))
+            f"Connection lost. The sandbox may still be running.\n\n  Go back to it   tensorfactory sandbox ssh {SID}\n")))
 
     def test_pings_keep_a_quiet_program_alive_and_a_silent_server_is_a_lost_connection(self):
         def quiet(deaf):
@@ -621,7 +630,7 @@ class AttachTest(unittest.TestCase):
     def test_ctrl_c_says_how_to_find_a_created_sandbox_and_that_a_resumed_one_runs_on(self):
         self.api.routes[("POST", "/v1/sandboxes")] = lambda req: self.interrupt(req, (201, {}, BOX))
         self.assertEqual(self.signalled("create"), (
-            130, "The sandbox may still be starting. Check it with: tensorfactory sandbox list\n"))
+            130, "The sandbox may still be starting.\n\n  Check it   tensorfactory sandbox list\n"))
         resume = ("POST", f"/v1/sandboxes/{SID}/resume")
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
         for when in ("resume", "opening", "run"):
@@ -704,13 +713,14 @@ class AttachTest(unittest.TestCase):
         self.api.sockets[ATTACH] = lambda conn, start: conn.drop()
         code, _, err = self.cli("run", "true")
         self.assertEqual(code, 1)
-        self.assertRegex(err, r"^Created sandbox .*\nConnection lost\..*\nStopped sandbox ")
+        self.assertRegex(err, r"^Created sandbox .*\nConnection lost\.(.*\n)+Stopped sandbox ")
         self.assertEqual(self.calls()[-1], f"POST /v1/sandboxes/{SID}/stop")
 
     def test_ssh_needs_a_terminal_and_json_goes_with_neither(self):
         code, _, err = self.cli("ssh", SID)
         self.assertEqual(code, 2)
-        self.assertTrue(err.startswith(f"ssh needs a terminal. Without one: tensorfactory sandbox run --in {SID} "), err)
+        self.assertTrue(err.startswith(
+            f"ssh needs a terminal.\n\n  Without one   tensorfactory sandbox run --in {SID} <file or program>\n"), err)
         self.assertEqual(self.cli("run", "--json", "true")[0], 2)
         self.assertTrue(self.cli("attach", SID)[2].startswith("attach needs a terminal."))
         self.assertEqual(self.api.seen, [])
@@ -728,7 +738,7 @@ class AttachTest(unittest.TestCase):
                 mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             ssh = sandbox.main(["ssh", SID])
             create = sandbox.main(["create"])
-        line = f"A live terminal from Windows needs the npm package: npx tensorfactory sandbox ssh {SID}\n"
+        line = f"A live terminal from Windows needs the npm package.\n\n  Run   npx tensorfactory sandbox ssh {SID}\n"
         self.assertEqual((ssh, create), (1, 0))
         self.assertIn(f"id         {SID}\n", out.getvalue())
         note = f"tensorfactory: note: TENSORFACTORY_BASE_URL is {self.api.url}, so your API key is sent there.\n"
@@ -810,8 +820,9 @@ class AttachTest(unittest.TestCase):
         self.assertTrue(raw, "raw mode while the program runs")
         self.assertIn("ctrl-c reached", text)
         self.assertIn("exit=0", text)
-        self.assertIn(f"Sandbox {SID} runs until it is idle for 300 s. Stop it now: tensorfactory sandbox stop {SID}. "
-                      f"Open it again: tensorfactory sandbox ssh {SID}", text)
+        self.assertIn(f"Sandbox {SID} runs until it is idle for 5 minutes.\n\n"
+                      f"  Stop it now     tensorfactory sandbox stop {SID}\n"
+                      f"  Open it again   tensorfactory sandbox ssh {SID}\nexit=0", text.replace("\r", ""))
         frames = self.api.conns[0].frames
         self.assertEqual(frames[0], {"type": "start", "command": "bash", "args": ["-l"], "tty": True,
                                      "term": "xterm-256color", "rows": 24, "cols": 80})
@@ -839,10 +850,10 @@ class AttachTest(unittest.TestCase):
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
         self.assertIn("name   sleepy-otter\nprice  $0.135 an hour\n"
-                      "Opening OpenCode. When you leave it, the sandbox stops and its files stay.\n", text.replace("\r", ""))
-        self.assertIn("Stopped sandbox sleepy-otter. It is not charged while stopped, and its files stay. Open it: "
-                      "tensorfactory sandbox run --in sleepy-otter. Delete it: tensorfactory sandbox rm sleepy-otter\nexit=0",
+                      "Opening OpenCode. When you leave it, the sandbox stops. Its files stay until it is deleted.\n",
                       text.replace("\r", ""))
+        stopped = STOPPED.replace(f"ssh {SID}", "run --in sleepy-otter").replace(SID, "sleepy-otter")
+        self.assertIn(f"{stopped}exit=0", text.replace("\r", ""))
         self.assertEqual(self.api.conns[0].frames[0]["command"], "opencode")
         self.assertEqual(self.calls()[0], "GET /v1/sandbox-settings")
         self.assertEqual(body_json(self.api.seen[1]), {})
@@ -851,12 +862,12 @@ class AttachTest(unittest.TestCase):
         frame = self.api.conns.pop().frames[0]
         self.assertEqual((frame["command"], frame["tty"], frame["term"]), ("pi", True, "xterm-256color"))
         self.assertEqual(body_json(self.api.seen[5]), {"tools": ["pi"]})
-        self.assertIn("Open it: tensorfactory sandbox run --in sleepy-otter --open pi.", text)
+        self.assertIn("  Open it     tensorfactory sandbox run --in sleepy-otter --open pi\n", text.replace("\r", ""))
         self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**OTTER, "status": "stopped"}]})
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(OTTER)
         _, text, _, _ = self.ssh_in_pty("attach", "sleepy-otter", type_at=b"nobody types")
         self.assertIn("Sandbox sleepy-otter is stopped. Resuming it.\n", text.replace("\r", ""))
-        self.assertIn("Open it again: tensorfactory sandbox attach sleepy-otter\nexit=0", text.replace("\r", ""))
+        self.assertIn("  Open it again   tensorfactory sandbox attach sleepy-otter\nexit=0", text.replace("\r", ""))
         self.assertTrue(self.api.conns[1].frames[0]["args"][1].endswith("exec tmux -u attach -t =bg"))
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
@@ -893,8 +904,8 @@ class AttachTest(unittest.TestCase):
         self.assertEqual(left("run", "--open", "opencode")[:3], ("opencode", {}, delete))
         self.assertEqual(left("create")[::2], ("pi", stop), "create follows what opens, and never deletes")
         self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({"error": {"type": "x", "message": "Not now."}}, 503)
-        self.assertIn("Couldn't delete sandbox sleepy-otter: Not now. It may still run, and is charged until it is idle for 300 s. "
-                      "Delete it: tensorfactory sandbox rm sleepy-otter\nexit=1", left("run")[3])
+        self.assertIn("Couldn't delete sandbox sleepy-otter: Not now.\nIt may still run, and is charged until it is idle for "
+                      "5 minutes.\n\n  Delete it   tensorfactory sandbox rm sleepy-otter\nexit=1", left("run")[3])
         self.api.routes[("DELETE", f"/v1/sandboxes/{SID}")] = ok({**OTTER, "status": "deleted"})
         self.api.routes[settings] = ok({**mine, "on_exit": "stop", "open": "opencode"})
         self.assertEqual(left("run", "--rm")[2], delete)
@@ -948,18 +959,18 @@ class AttachTest(unittest.TestCase):
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = slow
         began = time.time()
         # OpenCode is gone when the first Ctrl-C arrives here, as with the second of two quick ones
-        _, text, _, _ = self.ssh_in_pty("run", type_at=b"its files stay.")
+        _, text, _, _ = self.ssh_in_pty("run", type_at=b"until it is deleted.")
         self.assertLess(time.time() - began, 5.5, "back before the stop is answered")
-        self.assertRegex(text, r"\^CStopping sandbox sleepy-otter\. This can take a minute\. .* rm sleepy-otter\. "
-                               r"If this stop fails, the sandbox stops when it is idle for 300 s\.\r?\nexit=0")
+        self.assertRegex(text.replace("\r", ""), r"\^CStopping sandbox sleepy-otter\. This can take a minute\.\n\n  Open it (.*\n)+"
+                                                 r"If the stop fails, it stops by itself after 5 minutes idle\.\nexit=0")
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**OTTER, "status": "stopped"})
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
-        self.assertRegex(text, r"Stopped sandbox sleepy-otter\. .* rm sleepy-otter\r?\nexit=0")
+        self.assertRegex(text.replace("\r", ""), r"Stopped sandbox sleepy-otter\.\n(.*\n)+.*after it was made\.\nexit=0")
         # the network is gone: nothing says that the stop was ever asked for
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = slow
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
-        self.assertRegex(text, r"Sandbox sleepy-otter may still be running: .* Stop it: tensorfactory sandbox stop "
-                               r"sleepy-otter\r?\nexit=1")
+        self.assertRegex(text.replace("\r", ""), r"Sandbox sleepy-otter may still be running: .*\n\n"
+                                                 r"  Stop it   tensorfactory sandbox stop sleepy-otter\nexit=1")
         self.assertNotRegex(text, "Stopping|Stopped")
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok(OTTER)
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "failed", "error": "lost"})
@@ -967,7 +978,7 @@ class AttachTest(unittest.TestCase):
         self.assertRegex(text, r"Sandbox sleepy-otter is lost, and its files with it\.\r?\nexit=1")
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({"error": {"type": "x", "message": "Not now."}}, 503)
         _, text, _, _ = self.ssh_in_pty("run", type_at=b"nobody types")
-        self.assertIn("Couldn't stop sandbox sleepy-otter: Not now. Stop it: tensorfactory sandbox stop sleepy-otter\nexit=1",
+        self.assertIn("Couldn't stop sandbox sleepy-otter: Not now.\n\n  Stop it   tensorfactory sandbox stop sleepy-otter\nexit=1",
                       text.replace("\r", ""))
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
@@ -978,7 +989,7 @@ class AttachTest(unittest.TestCase):
         self.api.sockets[ATTACH] = program
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(OTTER)
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**OTTER, "status": "stopped"})
-        for status, want in (("running", "Sandbox sleepy-otter runs until it is idle for 300 s."),
+        for status, want in (("running", "Sandbox sleepy-otter runs until it is idle for 5 minutes."),
                              ("stopped", "Stopped sandbox sleepy-otter.")):
             self.api.routes[("GET", "/v1/sandboxes")] = ok({"sandboxes": [{**OTTER, "status": status}]})
             _, text, _, _ = self.ssh_in_pty("run", "--in", "sleepy-otter", type_at=b"nobody types")
@@ -1037,7 +1048,7 @@ class AttachTest(unittest.TestCase):
         self.api.sockets.clear()
         self.api.routes[("GET", ATTACH)] = hang
         self.api.routes[("POST", "/v1/sandboxes")] = ok(BOX, 201)
-        _, text, _, _ = self.ssh_in_pty("create", type_at=b"its files stay.")
+        _, text, _, _ = self.ssh_in_pty("create", type_at=b"until it is deleted.")
         self.assertTrue(text.replace("\r", "").endswith(f"{LEFT}exit=130\n"), text)
 
     @unittest.skipIf(os.name == "nt", "a pty is POSIX only")
@@ -1049,7 +1060,7 @@ class AttachTest(unittest.TestCase):
             conn.drop()
         self.api.sockets[ATTACH] = program
         _, text, _, restored = self.ssh_in_pty(type_at=b"nobody types")
-        self.assertRegex(text, r"Connection lost\..*\r?\nexit=1")
+        self.assertRegex(text.replace("\r", ""), r"Connection lost\.(.*\n)+exit=1")
         self.assertTrue(0 < text.find(RESET) < text.find("Connection lost"), "before the message")
         self.assertTrue(restored)
 
@@ -1066,9 +1077,9 @@ class AttachTest(unittest.TestCase):
         self.api.sockets[ATTACH] = program
         status, text, _, restored = self.ssh_in_pty(type_at=b"nobody types")
         self.assertEqual(status, 0, text)
-        self.assertRegex(text, re.escape(message) + r"\r?\n" + re.escape(
-            f"A sandbox stops when it is idle for 300 s. Stop it now: tensorfactory sandbox stop {SID}. "
-            f"Open it again: tensorfactory sandbox ssh {SID}") + r"\r?\nexit=1")
+        self.assertIn(f"{message}\nA sandbox stops when it is idle for 5 minutes.\n\n"
+                      f"  Stop it now     tensorfactory sandbox stop {SID}\n"
+                      f"  Open it again   tensorfactory sandbox ssh {SID}\nexit=1", text.replace("\r", ""))
         self.assertTrue(restored, "the terminal is put back first")
         self.assertTrue(0 < text.find(RESET) < text.find(message), "and so is the screen")
 

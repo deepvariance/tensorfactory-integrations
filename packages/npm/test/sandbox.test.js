@@ -156,7 +156,7 @@ test('exec keeps each word one argument, so a word cannot start a second command
 test('no key: says how to sign in, exits 1, calls nothing', async () => {
   const r = await cli(['sandbox', 'list'], { TENSORFACTORY_API_KEY: '' });
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'Not signed in. Run: tensorfactory login\n');
+  assert.equal(r.stderr, 'Not signed in.\n\n  Sign in   tensorfactory login\n');
   assert.equal(seen.length, 0);
 });
 
@@ -285,5 +285,17 @@ test('create that gets no answer says the sandbox may still be starting', async 
   const r = await cli(['sandbox', 'create'], { TF_TEST_NO_ANSWER: '1' }, ['-r', recordTimeout]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /timeout-ms 120000/);
-  assert.match(r.stderr, /may still be starting\. Check it with: tensorfactory sandbox list/);
+  assert.match(r.stderr, /may still be starting\.\n\n {2}Check it {3}tensorfactory sandbox list\n/);
+});
+
+test('settings says what a new sandbox gets, its price, and an idle time in minutes or seconds', async () => {
+  const mine = { on_exit: 'delete', open: 'pi', size: 's', idle_timeout_s: 60, price_per_hour_usd: 0.068 };
+  reply = () => [200, mine];
+  let r = await cli(['sandbox', 'settings']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(seen[0].url, '/v1/sandbox-settings');
+  assert.match(r.stdout, /^opens +pi\nwhen you leave +deleted\nsize +s\nprice +\$0\.068 an hour\nidle stop +1 minute\n\nChange them at https:/);
+  mine.idle_timeout_s = 90;
+  r = await cli(['sandbox', 'settings']);
+  assert.match(r.stdout, /idle stop +90 seconds\n/);
 });

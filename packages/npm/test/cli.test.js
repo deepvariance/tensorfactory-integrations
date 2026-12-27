@@ -1,7 +1,8 @@
 'use strict';
 const { test, after } = require('node:test');
 const assert = require('node:assert');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { once } = require('node:events');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -50,10 +51,26 @@ test('remove says how to remove the npm command itself', posix, () => {
   assert.match(r.stdout, /npm uninstall -g tensorfactory/);
 });
 
-test('returns install.sh exit status: 2 for a tool it does not know', posix, () => {
-  const r = run(bin, ['no-such-tool']);
+test('returns the installer\'s exit status: 2 for a command or a tool it does not know', () => {
+  let r = run(bin, ['no-such-command']);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /I don't know 'no-such-tool'/);
+  assert.match(r.stderr, /no-such-command is not a command\.\r?\n\r?\n {2}See them all {3}tensorfactory --help\r?\n/);
+  r = run(bin, ['sandbx']);
+  assert.match(r.stderr, /Did you mean {3}tensorfactory sandbox\r?\n/);
+  r = run(bin, ['setup', 'no-such-tool']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /I don't know the tool 'no-such-tool'\. Pick one of: opencode /);
+});
+
+test('Ctrl-C does not end this before the installer, whose menu may be stopping a sandbox', posix, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'sh'), '#!/bin/bash\necho ready\nread -r -t 10 line\nexit 5\n', { mode: 0o755 });
+  const child = spawn(process.execPath, [bin], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'inherit'] });
+  child.stdout.once('data', () => {
+    child.kill('SIGINT');
+    setTimeout(() => child.stdin.end('go on\n'), 200);
+  });
+  assert.deepEqual(await once(child, 'exit'), [5, null]);
 });
 
 test('as `tf`, everything but sandbox still reaches install.sh, which names itself tf', posix, () => {
@@ -86,5 +103,5 @@ test('the short entry point names both installer and sandbox commands', () => {
 test('Windows passes a single argument with spaces without splitting it into two commands', { skip: process.platform !== 'win32' }, () => {
   const r = run(bin, ['opencode --help']);
   assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /Unknown command/);
+  assert.match(r.stderr, /opencode --help is not a command\./);
 });

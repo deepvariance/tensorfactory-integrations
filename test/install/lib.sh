@@ -9,10 +9,12 @@ SCRIPT=$ROOT/install.sh
 KEY='tf_test_0123456789abcdefSECRET'
 FAILS=0
 CASES=0
+HOMES=$(mktemp -d "${TMPDIR:-/tmp}/tf-test.XXXXXX")
+trap 'rm -rf "$HOMES"' EXIT
 
 # new_home: a fresh HOME with no config; sets HOME, XDG_CONFIG_HOME, CONF and the mock API
 new_home() {
-  HOME=$(mktemp -d "${TMPDIR:-/tmp}/tf-test.XXXXXX")
+  HOME=$(mktemp -d "$HOMES/home.XXXXXX")
   XDG_CONFIG_HOME=$HOME/.config
   CONF=$XDG_CONFIG_HOME
   mkdir -p "$HOME/api/v1"
