@@ -2,6 +2,10 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.7.1 (2026-12-27)
+
+- Fixed: on Windows, "My sandboxes" in the menu could take 20 seconds or more to open.
+
 ## 0.7.0 (2026-12-27)
 
 - Security: `tf update` could run a file named `pip.py` or `tensorfactory.py` from the folder you were in. That file ran as

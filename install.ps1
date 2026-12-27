@@ -379,7 +379,7 @@ function Invoke-Sandbox([string[]]$Words) {
 }
 
 function Read-Sandbox([string]$Name) {
-    $answer = Invoke-Sandbox $Name,'--json' | Out-String | ConvertFrom-Json
+    $answer = @(Invoke-Sandbox $Name,'--json') -join "`n" | ConvertFrom-Json
     if ($exitCode) { Fail $answer.error.message }
     return $answer
 }
