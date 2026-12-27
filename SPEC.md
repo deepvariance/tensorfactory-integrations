@@ -468,7 +468,7 @@ needs the menu:
 | Row | Command | What it does |
 |---|---|---|
 | Set up TensorFactory in my tools | `setup` | the guided setup, as `tf` alone did up to npm 0.2.5 and PyPI 0.2.1 |
-| Start a sandbox | `sandbox run` | says the price per hour (`sandbox settings --json`), asks, then runs it. Not in the script on its own, which has no sandbox commands. The wrappers set `TF_NODE` and `TF_BIN`, or `TF_PYTHON`, so the menu starts the same copy again |
+| Start a sandbox | `sandbox run --size <size>` | says the default size and its price per hour (`sandbox settings --json`), asks, then starts that size, also when the default changed meanwhile. Without a price it starts nothing. Not in the script on its own, which has no sandbox commands. The wrappers set `TF_NODE` and `TF_BIN`, or `TF_PYTHON`, so the menu starts the same copy again |
 | My sandboxes | `sandbox list`, `run --in`, `stop`, `rm` | a list to pick from, then open, stop or delete it by its id. A delete asks first. Not in the script on its own |
 | Service and model status | `models` | times `GET /models` (it needs no key) and lists every model: kind, price, context, recent record |
 | Speed test a model | `speedtest [--model <id>]` | three streamed replies of up to 128 tokens, timed |

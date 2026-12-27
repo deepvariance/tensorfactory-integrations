@@ -786,9 +786,11 @@ box_home() {
   cat > "$HOME/box" <<'EOF'
 shift; echo "$*" >> "$HOME/ran"
 case $* in
-  'settings --json') cat "$HOME/settings.json"; ! grep -q error "$HOME/settings.json" ;;
+  'settings --json') cat "$HOME/settings.json"; if grep -q error "$HOME/settings.json"; then exit 1; fi
+    # the default is changed on the page while the menu asks
+    echo '{"on_exit":"stop","open":"opencode","size":"l","idle_timeout_s":300,"price_per_hour_usd":0.27}' > "$HOME/settings.json" ;;
   'list --json') cat "$HOME/list.json" ;;
-  run) exit 7 ;;
+  'run --size'*) exit 7 ;;
 esac
 EOF
   echo '{"on_exit":"stop","open":"opencode","size":"m","idle_timeout_s":300,"price_per_hour_usd":0.135}' > "$HOME/settings.json"
@@ -800,9 +802,13 @@ ran() { [ "$(cat "$HOME/ran")" = "$1" ]; }
 TF_WRAPPER=npm TF_VERSION=0.4.9 TF_CMD=tf TF_NODE=sh; export TF_WRAPPER TF_VERSION TF_CMD TF_NODE
 box_home; keys 'j\ny'
 check "sandbox: a start exits as the command does" [ "$(code_of)" = 7 ]
-check "sandbox: a start says the price first" says 'costs $0.135 an hour while it runs'
-check "sandbox: a yes starts it" ran 'settings --json
-run'
+check "sandbox: a start says the price first" says 'of size m costs $0.135 an hour while it runs'
+check "sandbox: a yes starts the size it said, though the default changed meanwhile" ran 'settings --json
+run --size m'
+box_home; keys 'j\ny'; echo '{"on_exit":"stop","open":"opencode","size":"m","idle_timeout_s":300}' > "$HOME/settings.json"
+check "sandbox: no price fails" fails
+check "sandbox: no price says so" says "didn't say what a sandbox costs, so nothing was started"
+check "sandbox: no price starts nothing" ran 'settings --json'
 box_home; keys 'j\nn'; tf
 check "sandbox: a no starts nothing" ran 'settings --json'
 check "sandbox: a no says so" says 'Nothing started'

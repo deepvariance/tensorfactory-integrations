@@ -383,13 +383,15 @@ function Read-Sandbox([string]$Name) {
     return $answer
 }
 
+# Starts the size whose price it said, also when the default is changed on the page meanwhile.
 function Start-Sandbox {
     $mine = Read-Sandbox 'settings'
-    Say "A new sandbox costs `$$($mine.price_per_hour_usd) an hour while it runs, and nothing while it is stopped."
+    if (!$mine.size -or !$mine.price_per_hour_usd) { Fail "TensorFactory didn't say what a sandbox costs, so nothing was started." }
+    Say "A new sandbox of size $($mine.size) costs `$$($mine.price_per_hour_usd) an hour while it runs, and nothing while it is stopped."
     Say 'Model calls are charged as usual. Choose its size and what it opens at'
     Say 'https://tensorfactory.ai/settings/sandbox-configuration'
     if ((Ask 'Start it? [Y/n] ') -notin '','y','yes') { Say 'Nothing started.'; return }
-    Invoke-Sandbox 'run'
+    Invoke-Sandbox 'run','--size',$mine.size
 }
 
 function Show-Sandboxes {

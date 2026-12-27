@@ -744,15 +744,22 @@ def check_sandbox_menu(profile, root, answer):
     box.write_text(f'''import json, sys
 words = sys.argv[2:]
 with open({str(asked)!r}, 'a') as f: f.write(' '.join(words) + '|')
-if words == ['settings', '--json']: print(json.dumps({{'price_per_hour_usd': 0.135}}))
+price = {{}} if 'no-price' in sys.argv[0] else {{'price_per_hour_usd': 0.135}}
+if words == ['settings', '--json']: print(json.dumps({{'size': 'm', **price}}))
 if words == ['list', '--json']: print(json.dumps({{'sandboxes': [
     {{'id': 'sbx_1', 'name': 'my box', 'status': 'running', 'price_per_hour_usd': 0.135}},
     {{'id': 'sbx_2', 'name': None, 'status': 'stopped', 'price_per_hour_usd': 0.068}}]}}))
-if words == ['run']: sys.exit(7)
+if words[:2] == ['run', '--size']: sys.exit(7)
 ''', encoding='utf-8')
-    profile.env.update(TF_NODE=sys.executable, TF_BIN=str(box))
+    no_price = root / 'no-price.py'
+    no_price.write_bytes(box.read_bytes())
+    profile.env.update(TF_NODE=sys.executable, TF_BIN=str(no_price))
+    out = answer('2\ny\n', expected=1)
+    assert "didn't say what a sandbox costs, so nothing was started" in out, ascii(out)
+    assert asked.read_text() == 'settings --json|', asked.read_text()
+    profile.env['TF_BIN'] = str(box)
     for keys, code, words, says in (
-            ('2\ny\n', 7, 'settings --json|run|', 'costs $0.135 an hour while it runs'),
+            ('2\ny\n', 7, 'settings --json|run --size m|', 'of size m costs $0.135 an hour while it runs'),
             ('2\nn\n', 0, 'settings --json|', 'Nothing started.'),
             ('3\n1\n1\n', 0, 'list --json|run --in sbx_1|', '1) my box (running, $0.135 an hour)'),
             ('3\n1\n2\n', 0, 'list --json|stop sbx_1|', 'until it is deleted, which can be 7 days after it was made'),

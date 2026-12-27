@@ -2016,13 +2016,16 @@ read_sandbox() {
   jq -r '.error.message' "$TMP/sandbox.json" >&2
   return 1
 }
+# start_sandbox: starts the size whose price it said, also when the default is changed on the page meanwhile
 start_sandbox() {
   read_sandbox settings || return 1
-  say "A new sandbox costs $(bold "\$$(jq -r .price_per_hour_usd "$TMP/sandbox.json") an hour") while it runs, and nothing while it is stopped."
+  size=$(jq -r '.size | strings' "$TMP/sandbox.json"); usd=$(jq -r '.price_per_hour_usd | numbers' "$TMP/sandbox.json")
+  [ -n "$size" ] && [ -n "$usd" ] || die "TensorFactory didn't say what a sandbox costs, so nothing was started."
+  say "A new sandbox of size $size costs $(bold "\$$usd an hour") while it runs, and nothing while it is stopped."
   say "Model calls are charged as usual. Choose its size and what it opens at"
   say "$SANDBOX_URL"
   ask_yes 'Start it?' || { say 'Nothing started.'; return 0; }
-  sandbox_cmd run
+  sandbox_cmd run --size "$size"
 }
 # my_sandboxes: pick one of the account's sandboxes, then what to do with it. The commands get its id: a name can hold spaces
 my_sandboxes() {
