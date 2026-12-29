@@ -205,7 +205,7 @@ function Complete-Edits {
 }
 
 function Read-Records {
-    foreach ($tool in $tools.Keys) {
+    foreach ($tool in @($tools.Keys) + @($assistants.Keys | ForEach-Object { "mcp-$_" })) {
         $dir = Join-Path $installDir $tool
         $path = Join-Path $dir 'manifest.json'
         if (![IO.Directory]::Exists($dir)) { continue }
@@ -215,7 +215,7 @@ function Read-Records {
         if (!$raw -or (Get-Digest $raw) -ne $expected) { Fail $broken }
         try { $record = ConvertFrom-Json -InputObject (Get-Text $raw) }
         catch { Fail $broken }
-        if ($record.version -ne 1 -or $record.tool -ne $tool -or !$record.model -or !$record.files) { Fail $broken }
+        if ($record.version -ne 1 -or $record.tool -ne $tool -or (!$record.model -and $tools.Contains($tool)) -or !$record.files) { Fail $broken }
         $n = 0
         foreach ($file in $record.files) {
             $n++
@@ -269,8 +269,10 @@ function Add-Block($Doc, [string]$Body, [int]$Offset = -1, [string]$Prefix = '#'
     $nl = "`r`n"
     if ($text.Contains("`n") -and !$text.Contains("`r`n")) { $nl = "`n" }
     $id = $Doc.file.parts.Count + 1
-    $begin = "$Prefix >>> tensorfactory $id"
-    $end = "$Prefix <<< tensorfactory $id"
+    # Codex's config can hold a setup's blocks and the MCP server's.
+    $whose = if ($Tool -like 'mcp-*') { 'mcp: tensorfactory' } else { 'tensorfactory' }
+    $begin = "$Prefix >>> $whose $id"
+    $end = "$Prefix <<< $whose $id"
     if ($text.Contains($begin) -or $text.Contains($end)) { Fail "An existing TensorFactory block is in $($Doc.file.path)." }
     $block = $begin + $nl + ($Body.TrimEnd() -replace '\r?\n', $nl) + $nl + $end + $nl
     $hash = Get-Digest ($utf8.GetBytes($block))

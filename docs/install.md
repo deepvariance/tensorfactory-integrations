@@ -81,6 +81,7 @@ released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integ
 | `--model <id>` | starts with this model instead of the default. Every tool with a model list still gets all the others |
 | `uninstall opencode ...` | takes TensorFactory out of these tools |
 | `uninstall` | does that for every tool |
+| `mcp claude-code ...` | connects these assistants to the TensorFactory MCP server: `claude-code`, `codex`, `cursor`, `vscode`. Add `--uninstall` to undo it |
 | `remove` | takes TensorFactory out of every tool and deletes the saved key and its records. It asks first, or add `--yes` |
 | `status` | shows where TensorFactory is set up |
 | `models` | shows whether the API is up and every model's price, context and recent record. On a terminal, type to search |

@@ -46,8 +46,8 @@ tf.cmd status
 tensorfactory.cmd uninstall opencode
 ```
 
-Setup uses Windows PowerShell 5.1. Your Windows settings must allow local scripts. If your policy blocks them,
-ask your administrator. Install the coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
+Setup uses Windows PowerShell 5.1. It works on a PC that blocks scripts, unless a Group Policy setting does. Install the
+coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
 for the source command, key access and tool-specific steps.
 
 ### macOS and Linux
@@ -75,6 +75,17 @@ tf remove               # also deletes the saved key and setup records
 ```
 
 In every model list you can type part of a name to narrow it down.
+
+## Give your assistant our tools
+
+```sh
+npx tensorfactory mcp              # asks which assistants to connect
+npx tensorfactory mcp claude-code  # connects the one you name: claude-code, codex, cursor or vscode
+npx tensorfactory mcp --uninstall  # takes them out again
+```
+
+This connects Claude Code, Codex CLI, Cursor or VS Code to the TensorFactory MCP server. Your assistant keeps its own model.
+It can run code in a sandbox, and ask our models for an answer, an image or a photo edit.
 
 ## Check the service and time a model
 

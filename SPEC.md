@@ -466,6 +466,24 @@ tool as the first word (`tf opencode`) and `--uninstall` still work, as publishe
 `uninstall` with no names takes TensorFactory out of every tool, and deletes the key only when setup saved it. `remove`
 does the same and always deletes the saved key and our records.
 
+`mcp <assistant>...` (`claude` or `claude-code`, `codex`, `cursor`, `vscode`) connects an assistant to our MCP server,
+`https://tensorfactory.ai/mcp`, which gives it our tools and leaves its own model. Without a name it asks, with the ones
+it finds ticked. `mcp --uninstall [<assistant>...]` takes it out again, and `status` and `remove` know it. It is not in the menu.
+
+- **Records**: `installs/mcp-<assistant>`, beside the tools' own, so the saved key stays while an assistant needs it.
+- **Claude Code**: by its own command, `claude mcp add-json -s user`, because `~/.claude.json` holds much that Claude Code
+  changes while it runs. Adding a name twice is an error there, so ours is removed first. On macOS and Linux a
+  `headersHelper` reads the key file each time it connects, so no variable is needed. On Windows the entry names
+  `TENSORFACTORY_API_KEY`, and goes in through standard input: Windows PowerShell drops the quotes of JSON in an argument.
+- **Codex CLI**: our own marked block in `config.toml`, with marks that differ from those of `setup codex`. Not `codex mcp add`:
+  Codex (0.179.0) writes a new table before the comments at the end of the file, which can be inside the block of
+  `setup codex`, and then `uninstall codex` refuses. A server named `tensorfactory` that is already there is left alone.
+- **Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`mcp.json` in its user folder): one entry in the file.
+- The key itself is in none of these files. Codex, Cursor and VS Code read `TENSORFACTORY_API_KEY`, and the command prints the
+  line that sets it. VS Code 1.151.1 started outside a terminal on macOS reads it from the shell profile (tested with a
+  stand-in server, 2026-12-28). Cursor is not tested.
+- On Windows all named assistants are connected in one go or none is, as in `setup`. On macOS and Linux each stands alone.
+
 `tf` with no arguments on a terminal opens a menu (`install.sh` `show_main_menu`); each row is also a command, so nothing
 needs the menu:
 

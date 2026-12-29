@@ -4,6 +4,8 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
 
 ## Unreleased
 
+- New: `npx tensorfactory mcp` connects Claude Code, Codex CLI, Cursor or VS Code to the TensorFactory MCP server, so your
+  assistant can use our tools. `npx tensorfactory mcp --uninstall` takes it out again.
 - Fixed: on a Windows PC that blocks scripts, as new ones do, every command except `sandbox` stopped with "running scripts
   is disabled on this system". In PowerShell on such a PC, type `npx.cmd` or `tf.cmd`: Windows blocks npm's own scripts too.
 

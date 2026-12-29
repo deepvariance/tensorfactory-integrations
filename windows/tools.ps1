@@ -5,6 +5,13 @@ $tools = [ordered]@{
     crush = 'Crush'; omp = 'oh-my-pi'; hermes = 'Hermes Agent'; openclaw = 'OpenClaw'; droid = 'Factory Droid'
     claude = 'Claude Code'
 }
+# The assistants `mcp` connects to our MCP server. The record of each is named mcp-<name>, beside the tools' own.
+$assistants = [ordered]@{ claude = 'Claude Code'; codex = 'Codex CLI'; cursor = 'Cursor'; vscode = 'VS Code' }
+$mcpUrl = 'https://tensorfactory.ai/mcp'
+function Get-Label([string]$Name) {
+    if ($tools.Contains($Name)) { return $tools[$Name] }
+    return "$($assistants[$Name -creplace '^mcp-', ''])'s MCP servers"
+}
 # These hold one model for a custom provider, so setup asks which. The others get every chat model that calls
 # tools in their own model list (Hermes reads ours live), and the user picks there.
 $oneModel = @('cline','aider','interpreter','codex')
@@ -12,7 +19,7 @@ $oneModel = @('cline','aider','interpreter','codex')
 # The models a tool's own list gets (Get-AllModels), less those too small for the tool. A tool that holds one
 # model, and Hermes, get none.
 function Get-ToolModels([string]$Tool, $All) {
-    if ($Tool -in $oneModel -or $Tool -eq 'hermes') { return $null }
+    if ($Tool -in $oneModel -or $Tool -eq 'hermes' -or !$tools.Contains($Tool)) { return $null }
     $least = 0
     if ($Tool -eq 'droid') { $least = 16385 }
     if ($Tool -eq 'claude') { $least = 64000 }
@@ -157,6 +164,24 @@ function Test-Tool([string]$Tool) {
     }
     $dir = Get-ToolDir $Tool
     return [IO.Directory]::Exists($dir) -and [IO.Directory]::GetFileSystemEntries($dir).Length -gt 0
+}
+
+# Claude Code's own command, from PATH, or nothing. Not its claude.ps1: that one needs a policy that allows scripts.
+function Find-Claude {
+    $names = @('claude')
+    if ($onWindows) { $names = @('claude.exe','claude.cmd') }
+    foreach ($entry in ([string]$env:PATH -split [IO.Path]::PathSeparator)) {
+        $dir = $entry.Trim().Trim('"')
+        foreach ($name in $names) { if ($dir -and [IO.File]::Exists("$dir/$name")) { return "$dir/$name" } }
+    }
+}
+
+# Run `claude mcp <words>` and say whether it worked. The entry goes in through its input, because Windows PowerShell
+# drops the quotes of JSON in an argument.
+function Invoke-ClaudeMcp([string]$Claude, [string[]]$Words, [string]$Entry = '') {
+    $ErrorActionPreference = 'Continue'   # a line on its error output is no error of ours
+    $script:claudeSaid = @($Entry | & $Claude mcp @Words 2>&1) | Select-Object -Last 1
+    return $LASTEXITCODE -eq 0
 }
 
 function Select-File([string]$Stem, [string]$Preferred, [string]$Alternate) {
@@ -410,6 +435,21 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
                 ANTHROPIC_DEFAULT_OPUS_MODEL = $start; ANTHROPIC_DEFAULT_SONNET_MODEL = $start; ANTHROPIC_DEFAULT_HAIKU_MODEL = $start
                 ANTHROPIC_DEFAULT_FABLE_MODEL = $start; CLAUDE_CODE_AUTO_MODE_MODEL = $start; CLAUDE_CODE_MAX_CONTEXT_TOKENS = [string]$window }
             foreach ($name in @($values.Keys)[($values.Count - 1)..0]) { Set-JsonField $doc @('env', $name) $values[$name] }
+        }
+        # The assistants of `mcp`. Claude Code's entry goes in by its own command (Invoke-Mcp); this file marks that.
+        'mcp-claude' { Set-OwnedFile (Join-Path $stateDir 'connected') 'claude' }
+        'mcp-codex' {
+            $doc = New-ToolFile (Join-Path (Get-ToolDir 'codex') 'config.toml') 'block'
+            if ($doc.text -match '(?m)^\s*\[\s*mcp_servers\s*\.\s*"?tensorfactory"?\s*\]') { Fail "$($doc.file.path) already has a server named tensorfactory, so I won't touch it." }
+            Add-Block $doc "[mcp_servers.tensorfactory]`nurl = `"$mcpUrl`"`nbearer_token_env_var = `"$keyVar`""
+        }
+        'mcp-cursor' {
+            Set-JsonField (Open-Json (Join-Path $userDir '.cursor/mcp.json')) @('mcpServers','TensorFactory') ([ordered]@{
+                url = $mcpUrl; headers = @{ Authorization = 'Bearer ${env:TENSORFACTORY_API_KEY}' } })
+        }
+        'mcp-vscode' {
+            Set-JsonField (Open-Json (Join-Path $roaming 'Code/User/mcp.json')) @('servers','tensorfactory') ([ordered]@{
+                type = 'http'; url = $mcpUrl; headers = @{ Authorization = 'Bearer ${env:TENSORFACTORY_API_KEY}' } })
         }
     }
 }

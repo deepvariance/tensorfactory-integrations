@@ -16,8 +16,10 @@ TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp h
 # These hold one model for a custom provider, so setup asks which. The others get every chat model that calls tools in
 # their own model list (Hermes reads ours live), and the user picks there.
 ONE_MODEL="cline aider interpreter codex"
-BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
-END_MARK='<<< tensorfactory'
+# The assistants `mcp` connects to our MCP server. Each has a record in installs/mcp-<name>, beside the tools'
+MCP_APPS="claude codex cursor vscode"
+MCP_URL=https://tensorfactory.ai/mcp
+BEGIN_MARK='' END_MARK=''   # around our lines in a text file (state_of)
 UA='TensorFactory-installer/2'   # the User-Agent of every request this script makes
 KEYS_URL=https://tensorfactory.ai/settings/keys   # the API keys page, where a key is made or revoked
 SANDBOX_URL=https://tensorfactory.ai/settings/sandbox-configuration
@@ -61,7 +63,8 @@ name_of() {
     aider) echo Aider ;; pi) echo Pi ;; interpreter) echo 'Open Interpreter' ;; codex) echo 'Codex CLI' ;;
     qwen) echo 'Qwen Code' ;; crush) echo Crush ;; omp) echo 'oh-my-pi' ;;
     hermes) echo 'Hermes Agent' ;; openclaw) echo OpenClaw ;; droid) echo 'Factory Droid' ;;
-    claude) echo 'Claude Code' ;; *) echo "$1" ;;
+    claude) echo 'Claude Code' ;; cursor) echo Cursor ;; vscode) echo 'VS Code' ;;
+    mcp-*) echo "$(name_of "${1#mcp-}")'s MCP servers" ;; *) echo "$1" ;;
   esac
 }
 
@@ -76,6 +79,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
   $ME setup --yes              set up every tool found on this computer, without asking
   $ME uninstall <tool>...      put these tools' files back the way they were
   $ME uninstall                take TensorFactory out of every tool
+  $ME mcp <assistant>...       connect an assistant to our MCP server (claude, codex, cursor, vscode; --uninstall undoes it)
   $ME remove                   remove everything this command put on this computer, the saved key too
   $ME status                   show where TensorFactory is set up
   $ME models                   the service and each model: up or not, prices, speed (type to search)
@@ -93,7 +97,7 @@ EOF
 }
 
 # ---------- arguments ----------
-COMMANDS='setup status models speedtest doctor login uninstall remove feedback update'
+COMMANDS='setup status models speedtest doctor login uninstall remove feedback update mcp'
 # known <list> <word>: one whole name of the list. A quoted "uninstall remove" is no name, though the list holds both.
 known() {
   case $2 in ''|*[!a-z]*) return 1 ;; esac
@@ -124,7 +128,7 @@ unknown_command() {
 
   $label   $ME $near"
 }
-TOOL_LIST='' MODE=install MODEL='' YES='' CMD=''
+TOOL_LIST='' MCP_LIST='' MODE=install MODEL='' YES='' CMD=''
 while [ $# -gt 0 ]; do
   case $1 in
     --uninstall) MODE=uninstall ;;
@@ -133,7 +137,11 @@ while [ $# -gt 0 ]; do
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) bad_usage "unknown option $1 (try --help)" ;;
-    *) if known "$COMMANDS" "$1"; then
+    *) if [ "$CMD" = mcp ]; then
+         a=$1; [ "$a" != claude-code ] || a=claude
+         known "$MCP_APPS" "$a" || bad_usage "I don't know the assistant '$1'. Pick one of: $MCP_APPS"
+         known "$MCP_LIST" "$a" || MCP_LIST="${MCP_LIST:+$MCP_LIST }$a"
+       elif known "$COMMANDS" "$1"; then
          [ -z "$CMD" ] || bad_usage "one command at a time, please"
          CMD=$1
        elif known "$TOOLS" "$1"; then
@@ -153,7 +161,14 @@ case $CMD in ''|setup|uninstall) ;; *) [ -z "$TOOL_LIST" ] || bad_usage "$CMD ta
 ASKED=$MODEL   # the --model given, if any
 
 TOOL='' STATE='' MANIFEST=''
-state_of() { TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest; }
+state_of() {
+  TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest
+  # Codex's config can hold a setup's block and the MCP server's: neither mark may be part of the other's
+  case $1 in
+    mcp-*) BEGIN_MARK='>>> mcp: tensorfactory (added by install.sh; remove with: install.sh mcp --uninstall)' END_MARK='<<< mcp: tensorfactory' ;;
+    *) BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)' END_MARK='<<< tensorfactory' ;;
+  esac
+}
 set_up() { [ -s "$TF_DIR/installs/$1/manifest" ]; }
 setup_model() { sed -n 's/^model=//p' "$TF_DIR/installs/$1/info" 2>/dev/null || :; }
 one_model() { case " $ONE_MODEL " in *" $1 "*) ;; *) return 1 ;; esac; }
@@ -1260,18 +1275,20 @@ undo_files() {
 }
 
 uninstall() {
+  case $TOOL in mcp-*) from=$(name_of "$TOOL") ;; *) from=$TOOL ;; esac
   if [ ! -s "$MANIFEST" ]; then
     archive_old_backup "$TOOL"
-    say "TensorFactory isn't set up in $TOOL by this script."; rm -rf "$STATE"
+    say "TensorFactory isn't set up in $from by this script."; rm -rf "$STATE"
   else
     if [ $# -eq 0 ] && ! prepare_undo; then return 1; fi
+    [ "$TOOL" != mcp-claude ] || mcp_claude_out
     undo_files "$@"
     remove_made_folders
     rm -rf "$STATE"
     if [ -n "$kept" ]; then
-      say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
+      say "Took TensorFactory out of $from. These files changed after setup, so I removed only our lines:$kept"
     else
-      say "Took TensorFactory out of $TOOL. Every file is back the way it was."
+      say "Took TensorFactory out of $from. Every file is back the way it was."
     fi
   fi
   rmdir "$TF_DIR/installs" 2>/dev/null || true
@@ -1551,6 +1568,9 @@ status() {
       else say "    $(tick) $(printf '%-17s' "$n") set up with $m${w:+ on $w}"; fi
     elif why=$(found "$t"); then say "    $(paint 33 '·') $(printf '%-17s' "$n") found ($why), not set up"
     else say "    $(dim "- $(printf '%-17s' "$n") not found")"; fi
+  done
+  for a in $(mcp_connected); do
+    say "    $(tick) $(name_of "mcp-$a"): connected on $(sed -n 's/^when=//p' "$TF_DIR/installs/mcp-$a/info")"
   done
   [ -n "$(installed_tools)" ] || say "Set it up with: $ME"
 }
@@ -1925,7 +1945,7 @@ take_out_tools() {
 # record of this script's; then what is left for you to do: a profile line that reads the key, the command itself
 remove_everything() {
   require_records
-  list=$(installed_tools)
+  list=$(installed_tools)$(for a in $(mcp_connected); do printf 'mcp-%s ' "$a"; done)
   if [ -z "$list" ] && [ ! -e "$KEY_FILE" ] && [ ! -d "$TF_DIR" ]; then say "Nothing of TensorFactory's is on this computer."
   else
     say "$(bold 'Remove TensorFactory completely.') This takes away:"
@@ -1955,6 +1975,113 @@ remove_everything() {
     npm) say "$(dim 'To remove this command too: npm uninstall -g tensorfactory (nothing to do if you ran it with npx)')" ;;
     pypi) say "$(dim 'To remove this command too: uv tool uninstall tensorfactory, pipx uninstall tensorfactory or pip uninstall tensorfactory (nothing to do if you ran it with uvx)')" ;;
   esac
+}
+
+# ---------- the MCP server ----------
+# `mcp` gives an assistant our tools. Its own model stays: changing that is what setup does. Claude Code gets the server
+# from its own command, because the file it is in holds much that Claude Code changes while it runs. The others get one
+# entry in their settings, with the backup and the undo every tool has. Not from `codex mcp add`: that writes at the end of
+# the file, which can be inside the block of `setup codex`, and then that setup can't be taken out.
+mcp_connected() { for a in $MCP_APPS; do if set_up "mcp-$a"; then echo "$a"; fi; done; }
+mcp_file() {
+  case $1 in
+    cursor) echo "$HOME/.cursor/mcp.json" ;;
+    vscode) if [ "$(uname)" = Darwin ]; then echo "$HOME/Library/Application Support/Code/User/mcp.json"
+            else echo "$CONF_HOME/Code/User/mcp.json"; fi ;;
+  esac
+}
+mcp_found() {
+  case $1 in
+    claude) have claude ;;
+    codex) have codex || [ -d "${CODEX_HOME:-$HOME/.codex}" ] ;;
+    cursor) have cursor || [ -d "${TF_APPS:-/Applications}/Cursor.app" ] || [ -d "$HOME/.cursor" ] ;;
+    vscode) have code || [ -d "${TF_APPS:-/Applications}/Visual Studio Code.app" ] || [ -d "$(dirname "$(mcp_file vscode)")" ] ;;
+  esac
+}
+claude_mcp() { claude mcp "$@" > "$TMP/mcp" 2>&1 < /dev/null; }   # what it says is in $TMP/mcp
+mcp_claude_out() {
+  claude_mcp remove -s user tensorfactory || have claude \
+    || say "Claude Code isn't on this computer any more, so its settings still name our server."
+}
+# mcp_in <assistant>: connect it, in a subshell that takes everything back when it stops halfway, as run_tool does
+mcp_in() {
+  (
+    set -e
+    state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS=''
+    trap take_back EXIT
+    trap 'exit 1' INT TERM
+    [ "$1" != claude ] || have claude || die "Claude Code isn't on this computer (no claude command). Install it first."
+    if [ -s "$MANIFEST" ]; then
+      prepare_undo || exit 1
+      [ "$1" = claude ] || keep_setup   # Claude Code's entry isn't in a file we could put back
+      uninstall repair > /dev/null
+    fi
+    mkdir -p "$STATE"; : > "$MANIFEST"
+    INSTALLING=1
+    echo '[]' > "$TMP/all.json"   # jq_set also hands a tool the models
+    # shellcheck disable=SC2016  # ${env:...} is for the assistant to fill in, $url for jq
+    case $1 in
+      claude)
+        # headersHelper: Claude Code runs it when it connects, so the key stays in our file and the shell needs no variable
+        have jq || die "jq is needed to connect Claude Code. Install jq and run me again."
+        safe_path "$KEY_FILE"
+        remember "$STATE/connected" own; echo claude > "$STATE/connected"
+        claude_mcp remove -s user tensorfactory || :   # adding a name twice is an error
+        claude_mcp add-json -s user tensorfactory "$(jq -cn --arg url "$MCP_URL" --arg file "$KEY_FILE" '{type: "http",
+          url: $url, headersHelper: ("printf \u0027{\"Authorization\":\"Bearer %s\"}\u0027 \"$(cat \u0027" + $file + "\u0027)\"")}')" \
+          || die "claude mcp add-json failed: $(tail -1 "$TMP/mcp")" ;;
+      codex)
+        c=${CODEX_HOME:-$HOME/.codex}/config.toml
+        if has_key "$c" '^[[:space:]]*\[[[:space:]]*mcp_servers[[:space:]]*\.[[:space:]]*"?tensorfactory"?[[:space:]]*\]'; then
+          die "$c already has a server named tensorfactory, so I won't touch it."; fi
+        printf '[mcp_servers.tensorfactory]\nurl = "%s"\nbearer_token_env_var = "TENSORFACTORY_API_KEY"\n' "$MCP_URL" | append_block "$c" ;;
+      cursor) jq_set "$(mcp_file cursor)" '[["mcpServers","TensorFactory"]]' '.mcpServers.TensorFactory =
+          {url: $url, headers: {Authorization: "Bearer ${env:TENSORFACTORY_API_KEY}"}}' --arg url "$MCP_URL" ;;
+      vscode) jq_set "$(mcp_file vscode)" '[["servers","tensorfactory"]]' '.servers.tensorfactory =
+          {type: "http", url: $url, headers: {Authorization: "Bearer ${env:TENSORFACTORY_API_KEY}"}}' --arg url "$MCP_URL" ;;
+    esac
+    seal
+    printf 'when=%s\nmanifest=%s\n' "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" > "$STATE/info"
+    INSTALLING='' WAS=''
+    case $1 in
+      claude) next='To check it: claude mcp list' ;; codex) next='To check it, start codex and type /mcp' ;;
+      cursor) next='Restart Cursor to use it' ;; vscode) next='To check it, run "MCP: List Servers" in VS Code' ;;
+    esac
+    say "$(name_of "$1") is connected to TensorFactory. $next"
+    say "Undo: $ME mcp --uninstall $1"
+  )
+}
+run_mcp() {
+  for a in $MCP_APPS; do record_ok "mcp-$a" || die "$(record_fix)"; done
+  if [ "$MODE" = uninstall ]; then
+    MCP_LIST=${MCP_LIST:-$(mcp_connected)}
+    [ -n "$MCP_LIST" ] || { say "No assistant is connected by this script. Nothing to do."; return 0; }
+    for a in $MCP_LIST; do state_of "mcp-$a"; uninstall; done
+    return 0
+  fi
+  if [ -z "$MCP_LIST" ]; then
+    can_ask || die "mcp needs a terminal. Name the assistant instead: $ME mcp claude, codex, cursor or vscode."
+    menu_reset
+    for a in $MCP_APPS; do
+      if set_up "mcp-$a"; then menu_add "$(name_of "$a")" 'already connected' '' ''
+      elif mcp_found "$a"; then menu_add "$(name_of "$a")" 'found on this computer' 1 ''
+      else menu_add "$(name_of "$a")" 'not found' '' ''; fi
+    done
+    menu multi 'Which assistants should get the TensorFactory tools?' || exit 1
+    for i in $PICKS; do MCP_LIST="${MCP_LIST:+$MCP_LIST }$(echo "$MCP_APPS" | cut -d' ' -f"$i")"; done
+    [ -n "$MCP_LIST" ] || { say "Nothing picked."; return 0; }
+  fi
+  get_key
+  fails=0 shell_key=''
+  for a in $MCP_LIST; do
+    set +e; mcp_in "$a"; RC=$?; set -e
+    if [ "$RC" -ne 0 ]; then fails=$((fails + 1)); elif [ "$a" != claude ]; then shell_key="${shell_key:+$shell_key, }$(name_of "$a")"; fi
+  done
+  if [ -n "$shell_key" ]; then
+    say "$shell_key: the key comes from TENSORFACTORY_API_KEY. Add this line to your shell profile, then quit and start again:"
+    say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
+  fi
+  [ "$fails" -eq 0 ]
 }
 
 # ---------- updates ----------
@@ -2114,6 +2241,7 @@ case $CMD in
   remove) remove_everything; exit $? ;;
   feedback) send_feedback; exit $? ;;
   update) check_updates; exit $? ;;
+  mcp) run_mcp; exit $? ;;
   setup)
     if [ -z "$YES$TOOL_LIST" ]; then
       can_ask || die "setup needs a terminal. Name the tools instead ($ME setup <tool>...), or add --yes to set up the ones found here."

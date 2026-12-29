@@ -29,7 +29,11 @@ new_home() {
 tf() { sh "$SCRIPT" "$@" > "$HOME/out" 2>&1 || { cat "$HOME/out"; return 1; }; }
 
 ok() { CASES=$((CASES + 1)); printf 'ok   %s\n' "$1"; }
-fail() { CASES=$((CASES + 1)); FAILS=$((FAILS + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
+# A failed case also shows what the last command said: a case that fails once in hundreds of runs has only that to go by.
+fail() {
+  CASES=$((CASES + 1)); FAILS=$((FAILS + 1)); printf 'FAIL %s: %s\n' "$1" "$2"
+  if [ -s "$HOME/out" ]; then sed 's/^/     | /' "$HOME/out"; fi
+}
 
 # check <name> <command...>: one case passes when the command succeeds
 check() { name=$1; shift; if "$@"; then ok "$name"; else fail "$name" "$*"; fi; }
