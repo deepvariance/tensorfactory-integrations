@@ -473,7 +473,8 @@ it finds ticked. `mcp --uninstall [<assistant>...]` takes it out again, and `sta
 - **Records**: `installs/mcp-<assistant>`, beside the tools' own, so the saved key stays while an assistant needs it.
 - **Claude Code**: by its own command, `claude mcp add-json -s user`, because `~/.claude.json` holds much that Claude Code
   changes while it runs. Adding a name twice is an error there, so a server of that name the user made stops the command and
-  stays. Only an entry our record names is removed, and only while it has our address. On macOS and Linux a
+  stays. Only an entry our record names is removed, and only while it has our address and our way to sign in
+  (`headersHelper` or `headers`). On macOS and Linux a
   `headersHelper` reads the key file each time it connects, so no variable is needed. On Windows the entry names
   `TENSORFACTORY_API_KEY`, and goes in through standard input: Windows PowerShell drops the quotes of JSON in an argument.
 - **Codex CLI**: our own marked block in `config.toml`, with marks that differ from those of `setup codex`, so each comes out

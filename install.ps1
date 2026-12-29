@@ -359,7 +359,7 @@ function Invoke-Mcp([string[]]$Names, [switch]$Undo) {
             Remove-ClaudeMcp
         }
         # Any other server of that name is the user's: Claude Code refuses to add a second one.
-        $entry = '{"type":"http","url":"' + $mcpUrl + '","headers":{"Authorization":"Bearer ${TENSORFACTORY_API_KEY}"}}'
+        $entry = '{"type":"http","url":"' + $mcpUrl + '","headers":' + $claudeHeaders + '}'
         if (!(Invoke-ClaudeMcp $claude @('add-json','-s','user','tensorfactory','-') $entry)) { Fail "claude mcp add-json failed: $claudeSaid" }
     }
     try { Finish-Changes } catch { if ($claude) { Remove-ClaudeMcp }; throw }

@@ -113,13 +113,26 @@ check "claude: a server of that name already there: untouched" same "$HOME/.clau
 check "claude: a server of that name already there: nothing of ours left" nothing_left
 tf mcp --uninstall claude; tf remove --yes
 check "claude: uninstall and remove leave theirs" same "$HOME/.claude.json" "$HOME/claude-before"
-# the user put their own in the place of ours later: undo leaves it too
-seed
-tf mcp claude; echo '{"mcpServers":{"tensorfactory":{"url":"https://example.com/mine"}}}' > "$HOME/.claude.json"
-tf mcp --uninstall claude
-check "claude: theirs in the place of ours: stays" [ "$(claude_has)" = '{"url":"https://example.com/mine"}' ]
-check "claude: theirs in the place of ours: says so" says "isn't ours any more, so it stays"
-check "claude: theirs in the place of ours: nothing of ours left" nothing_left
+# the user put their own in the place of ours later, also with our address and their own way to sign in: a second run and
+# undo leave it too
+U='"type":"http","url":"https://tensorfactory.ai/mcp"'
+for theirs in '{"url":"https://example.com/mine"}' "{$U,\"headers\":{\"Authorization\":\"Bearer mine\"}}" \
+  "{$U,\"headersHelper\":\"my-helper\"}" "{$U}"; do
+  for again in second-run undo; do
+    seed
+    tf mcp claude; echo "{\"mcpServers\":{\"tensorfactory\":$theirs}}" > "$HOME/.claude.json"
+    if [ "$again" = undo ]; then
+      tf mcp --uninstall claude
+      check "claude, theirs since, undo: says so" says "isn't ours any more, so it stays"
+      check "claude, theirs since, undo: nothing of ours left" nothing_left
+    else
+      check "claude, theirs since, second run: fails" fails mcp claude
+      check "claude, theirs since, second run: no record, the saved key stays" \
+        [ "$(ls "$CONF/tensorfactory")" = api_key ]
+    fi
+    check "claude, theirs since, $again: stays: $theirs" [ "$(claude_has)" = "$theirs" ]
+  done
+done
 
 # remove takes them out too
 seed

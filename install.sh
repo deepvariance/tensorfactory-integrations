@@ -2040,10 +2040,18 @@ mcp_found() {
   esac
 }
 claude_mcp() { claude mcp "$@" > "$TMP/mcp" 2>&1 < /dev/null; }   # what it says is in $TMP/mcp
-# Takes our server out of Claude Code. One of that name with another address is the user's, made after ours: it stays.
+# claude_entry: what we add to Claude Code. It runs headersHelper when it connects, so the key stays in our file and the
+# shell needs no variable.
+claude_entry() {
+  jq -cn --arg url "$MCP_URL" --arg file "$KEY_FILE" '{type: "http", url: $url,
+    headersHelper: ("printf \u0027{\"Authorization\":\"Bearer %s\"}\u0027 \"$(cat \u0027" + $file + "\u0027)\"")}'
+}
+# Takes our server out of Claude Code. One of that name with another address, or another way to sign in, is the user's,
+# made after ours: it stays.
 mcp_claude_out() {
   f=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
-  if [ -e "$f" ] && ! jq -e --arg url "$MCP_URL" '.mcpServers.tensorfactory | . == null or .url == $url' "$f" > /dev/null 2>&1; then
+  if [ -e "$f" ] && ! jq -e --argjson ours "$(claude_entry)" 'def what: [.url, .headersHelper, .headers];
+      .mcpServers.tensorfactory | . == null or what == ($ours | what)' "$f" > /dev/null 2>&1; then
     say "The server named tensorfactory in Claude Code isn't ours any more, so it stays."; return 0; fi
   claude_mcp remove -s user tensorfactory || have claude \
     || say "Claude Code isn't on this computer any more, so its settings still name our server."
@@ -2067,14 +2075,11 @@ mcp_in() {
     # shellcheck disable=SC2016  # ${env:...} is for the assistant to fill in, $url for jq
     case $1 in
       claude)
-        # headersHelper: Claude Code runs it when it connects, so the key stays in our file and the shell needs no variable
         have jq || die "jq is needed to connect Claude Code. Install jq and run me again."
         safe_path "$KEY_FILE"
         # Ours from before is out by now, so a server of that name is the user's: Claude Code refuses to add a second one.
         # The record comes after, or taking back a failed start would remove theirs.
-        claude_mcp add-json -s user tensorfactory "$(jq -cn --arg url "$MCP_URL" --arg file "$KEY_FILE" '{type: "http",
-          url: $url, headersHelper: ("printf \u0027{\"Authorization\":\"Bearer %s\"}\u0027 \"$(cat \u0027" + $file + "\u0027)\"")}')" \
-          || die "claude mcp add-json failed: $(tail -1 "$TMP/mcp")"
+        claude_mcp add-json -s user tensorfactory "$(claude_entry)" || die "claude mcp add-json failed: $(tail -1 "$TMP/mcp")"
         remember "$STATE/connected" own; echo claude > "$STATE/connected" ;;
       codex)
         c=${CODEX_HOME:-$HOME/.codex}/config.toml

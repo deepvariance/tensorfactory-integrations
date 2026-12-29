@@ -862,12 +862,15 @@ def check_mcp(profile, root):
     assert 'claude mcp add-json failed' in profile.expect_refusal('mcp', 'claude', 'cursor')
     profile.run('mcp', '--uninstall', 'claude', '--yes')
     assert entry() == theirs, 'Removed the server the user made'
-    # Put in the place of ours later, it stays too.
-    claude.write_text(before)
-    profile.run('mcp', 'claude')
-    claude.write_text(own)
-    assert "isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', '--yes')
-    assert entry() == theirs and not profile.state.exists(), 'Undo removed the server the user made later'
+    # Put in the place of ours later, it stays too, also with our address and the user's own way to sign in.
+    for theirs in (theirs, {'url': url, 'headers': {'Authorization': 'Bearer mine'}}, {'url': url, 'headersHelper': 'my-helper'},
+                   {'url': url, 'headers': {'Authorization': 'Bearer ${TENSORFACTORY_API_KEY}', 'X-Mine': '1'}}):
+        claude.write_text(before)
+        profile.run('mcp', 'claude')
+        claude.write_text(json.dumps({'mcpServers': {'mine': {'command': 'x'}, 'tensorfactory': theirs}}))
+        assert 'claude mcp add-json failed' in profile.expect_refusal('mcp', 'claude')
+        assert "isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', '--yes')
+        assert entry() == theirs and not profile.state.exists(), 'Undo removed the server the user made later'
     claude.write_text(before)
 
     # Codex: a second definition of the server, or of a table written on one line, would stop it from starting.

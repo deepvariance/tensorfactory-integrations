@@ -8,6 +8,7 @@ $tools = [ordered]@{
 # The assistants `mcp` connects to our MCP server. The record of each is named mcp-<name>, beside the tools' own.
 $assistants = [ordered]@{ claude = 'Claude Code'; codex = 'Codex CLI'; cursor = 'Cursor'; vscode = 'VS Code' }
 $mcpUrl = 'https://tensorfactory.ai/mcp'
+$claudeHeaders = '{"Authorization":"Bearer ${TENSORFACTORY_API_KEY}"}'   # of our entry in Claude Code, which fills in the variable
 function Get-Label([string]$Name) {
     if ($tools.Contains($Name)) { return $tools[$Name] }
     return "$($assistants[$Name -creplace '^mcp-', ''])'s MCP servers"
@@ -184,14 +185,17 @@ function Invoke-ClaudeMcp([string]$Claude, [string[]]$Words, [string]$Entry = ''
     return $LASTEXITCODE -eq 0
 }
 
-# Take our server out of Claude Code. One of that name with another address is the user's, made after ours: it stays.
+# Take our server out of Claude Code. One of that name with another address, or another way to sign in, is the user's,
+# made after ours: it stays.
 function Remove-ClaudeMcp {
     $path = Join-Path (Use-Path $env:CLAUDE_CONFIG_DIR $userDir) '.claude.json'
     $text = Get-Text (Get-FileBytes $path)
     if ($text) {
         try {
             $entry = Get-JsonChild (Get-JsonChild (Get-JsonTree $text $path) 'mcpServers') 'tensorfactory'
-            $ours = !$entry -or (Get-JsonString $text $entry @('url')) -ceq $mcpUrl
+            $headers = Get-JsonChild $entry 'headers'
+            $ours = !$entry -or ((Get-JsonString $text $entry @('url')) -ceq $mcpUrl -and !(Get-JsonChild $entry 'headersHelper') -and
+                $headers -and (Get-JsonHash $text $headers) -eq (Get-JsonHash $claudeHeaders))
         } catch { $ours = $false }
         if (!$ours) { Say "The server named tensorfactory in Claude Code isn't ours any more, so it stays."; return }
     }
