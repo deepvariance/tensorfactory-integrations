@@ -253,6 +253,8 @@ class Profile:
     def run(self, *args, command=SOURCE, expected=0, key=KEY, cwd=None):
         # Only command names and fixed test verbs reach the log, never the environment or argument list.
         verb = args[0] if args else 'menu'
+        if verb == 'mcp':
+            verb = ' '.join(args)  # fixed words of this test, no value of the user's
         label = f'{Path(command[0]).name} {verb}'
         progress(f'start {label}')
         started = time.monotonic()
@@ -770,7 +772,8 @@ def check_codex_used(profile):
 
 
 # Claude Code's stand-in: it keeps its servers in ~/.claude.json as the real one does, and refuses a name it has. The entry
-# comes on its input, and must be ASCII without a byte order mark, which the real one would refuse.
+# comes on its input. Windows PowerShell 5.1 puts a byte order mark before it on a UTF-8 console, which the real one
+# (2.1.358) skips.
 FAKE_CLAUDE = """import json, os, sys
 path = os.path.join(os.environ['USERPROFILE'], '.claude.json')
 config = json.load(open(path)) if os.path.exists(path) else {'mcpServers': {}}
@@ -780,7 +783,7 @@ if sys.argv[1:] == ['mcp', 'remove', '-s', 'user', 'tensorfactory']:
         sys.exit('No MCP server named "tensorfactory" in user scope')
     del servers['tensorfactory']
 elif sys.argv[1:] == ['mcp', 'add-json', '-s', 'user', 'tensorfactory', '-'] and 'tensorfactory' not in servers:
-    servers['tensorfactory'] = json.loads(sys.stdin.buffer.read().decode('ascii'))
+    servers['tensorfactory'] = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))
 else:
     sys.exit('stand-in refused: ' + repr(sys.argv[1:]))
 json.dump(config, open(path, 'w'))
