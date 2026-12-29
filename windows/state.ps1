@@ -286,12 +286,34 @@ function Remove-Blocks($File, [string]$Text) {
     foreach ($part in $File.parts) {
         $pattern = '(?ms)^' + [regex]::Escape($part.begin) + '\r?\n.*?^' + [regex]::Escape($part.end) + '(?:\r?\n|$)'
         $blocks = [regex]::Matches($Text, $pattern)
-        if ($blocks.Count -ne 1 -or (Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
+        $rest = ''
+        if ($blocks.Count -eq 1 -and $Tool -in 'codex','interpreter','mcp-codex') { $rest = Get-TomlRest $blocks[0].Value ($blocks[0].Index -gt 0) }
+        elseif ($blocks.Count -ne 1 -or (Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
             Fail "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
         }
-        $Text = $Text.Remove($blocks[0].Index, $blocks[0].Length)
+        $Text = $Text.Remove($blocks[0].Index, $blocks[0].Length).Insert($blocks[0].Index, $rest)
     }
     return $Text
+}
+
+# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
+# /model, an MCP server. This gives what is in a block besides the keys and tables we wrote. When the user switched to
+# another provider in it, that one stays, with its model.
+function Get-TomlRest([string]$Block, [bool]$After) {
+    $mine = if ($Tool -like 'mcp-*') { 'mcp_servers' } else { 'model_providers' }
+    $table = $false; $ours = $false; $other = $false
+    $lines = @($Block.TrimEnd() -split '\r?\n')
+    $rest = @(foreach ($line in $lines[1..($lines.Count - 2)]) {
+        if ($line -match '^\s*\[') { $table = $true; $ours = $line -match "^\s*\[$mine\.tensorfactory[\].]" }
+        if ($table) { if (!$ours) { $line }; continue }
+        if ($line -match '^model_provider\s*=') { $other = $line -notmatch '"tensorfactory"' }
+        if ($line -match '^(model_provider|model)\s*=') { if ($other) { $line }; continue }
+        if ($line -notmatch '^(model_context_window|harness)\s*=|^$') { $line }
+    })
+    if (!$rest.Count) { return '' }
+    $nl = if ($Block.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $gap = if ($After -and $rest[0] -match '^\s*\[') { $nl } else { '' }
+    return $gap + ($rest -join $nl) + $nl
 }
 
 # $All: the models a tool's own list can get (Get-AllModels). The record counts those the tool got.
@@ -352,6 +374,7 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
             default { Fail "Invalid setup record for $Tool." }
         }
         $edit.After = $utf8.GetBytes($text)
+        if ($file.kind -eq 'block' -and !$text -and $null -eq $old) { $edit.After = $null }   # nothing left of a file setup made
     }
     (Get-Edit (Join-Path $dir 'manifest.json')).After = $null
     (Get-Edit (Join-Path $dir 'manifest.sha256')).After = $null

@@ -81,6 +81,12 @@ printf '[mcp_servers.tensorfactory]\nurl = "https://example.com"\n' >> "$X"; cp 
 check "codex: a server of that name already there: fails" fails mcp codex
 check "codex: a server of that name already there: untouched" same "$X" "$HOME/codex-before"
 
+# Codex wrote a folder the user trusts into our block
+seed
+tf mcp codex; codex_writes "$X"; tf mcp codex; tf mcp --uninstall codex
+printf 'approval_policy = "on-request"   # mine\n\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
+check "codex, used since: only our entry goes" same "$X" "$HOME/want"
+
 # remove takes them out too
 seed
 tf mcp claude cursor

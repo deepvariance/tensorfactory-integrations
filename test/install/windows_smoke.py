@@ -432,9 +432,9 @@ def check_recovery(profile):
         profile.expect_refusal('remove', '--yes')
         profile.expect_refusal('opencode', '--yes')
         file.write_bytes(original)
-    config = profile.home / '.codex/config.toml'
+    config = profile.home / TARGETS['crush']
     original = config.read_bytes()
-    config.write_bytes(original.replace(b'responses', b'changed'))
+    config.write_bytes(original.replace(b'model small', b'model  small'))
     profile.expect_refusal('remove', '--yes')
     config.write_bytes(original)
     # One file of each pair is gone; its sibling still holds the key or default. One doctor run
@@ -727,6 +727,46 @@ def check_keep(profile):
     goose.unlink()
     claude.write_bytes(original[claude.relative_to(profile.home)])
     assert not profile.state.exists()
+
+
+def codex_writes(file):
+    """What Codex 0.179.0 does to its file when the user picks a model in /model and trusts a folder: new keys and
+    tables go before the comment that ends the last ones, so inside our blocks. See codex_writes in lib.sh."""
+    text = file.read_bytes().decode()
+    text = re.sub(r'(?m)^model = .*?(\r?)$', r'model = "gpt-6-sol"\1', text)
+    text = re.sub(r'(?m)^(# <<< tensorfactory 1)', 'model_reasoning_effort = "high"\\n\\1', text)
+    end = text.rindex('# <<<')
+    file.write_bytes((text[:end] + '\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' + text[end:]).encode())
+
+
+def check_codex_used(profile):
+    """Settings the agent wrote into our blocks stay, and ours still come out."""
+    folder = '[projects."/tmp/x"]\ntrust_level = "trusted"\n'
+    for tool in ('codex', 'interpreter'):
+        file = profile.home / TARGETS[tool]
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b'approval_policy = "on-request"\n')
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        codex_writes(file)
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        assert file.read_text().count('model_provider = "tensorfactory"') == 1, ascii(file.read_text())
+        profile.run('uninstall', tool, '--yes')
+        want = 'model_reasoning_effort = "high"\napproval_policy = "on-request"\n\n' + folder
+        assert file.read_text() == want, ascii(file.read_text())
+        # Only /model was used, in a file that setup made: nothing is left to keep.
+        file.unlink()
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        file.write_bytes(file.read_bytes().replace(MODEL.encode(), b'gpt-6-sol'))
+        profile.run('uninstall', tool, '--yes')
+        assert not file.exists(), ascii(file.read_text())
+    file = profile.home / TARGETS['codex']
+    profile.run('mcp', 'codex')
+    codex_writes(file)
+    profile.run('mcp', 'codex')
+    profile.run('mcp', '--uninstall', '--yes')
+    assert file.read_text().strip() == folder.strip(), ascii(file.read_text())
+    file.unlink()
+    print('Codex and Open Interpreter: their own settings in our blocks stay')
 
 
 # Claude Code's stand-in: it keeps the entry it gets on its input in the profile, and refuses a name it has.
@@ -1042,6 +1082,7 @@ with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPSer
             check_login(isolated)
             check_update(isolated, root, url.removesuffix('/v1'))
             check_mcp(Profile(root / 'mcp', url), root)
+            check_codex_used(Profile(root / 'used', url))
     finally:
         progress('Stopping loopback')
         server.shutdown()

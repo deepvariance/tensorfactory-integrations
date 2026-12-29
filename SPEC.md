@@ -475,9 +475,8 @@ it finds ticked. `mcp --uninstall [<assistant>...]` takes it out again, and `sta
   changes while it runs. Adding a name twice is an error there, so ours is removed first. On macOS and Linux a
   `headersHelper` reads the key file each time it connects, so no variable is needed. On Windows the entry names
   `TENSORFACTORY_API_KEY`, and goes in through standard input: Windows PowerShell drops the quotes of JSON in an argument.
-- **Codex CLI**: our own marked block in `config.toml`, with marks that differ from those of `setup codex`. Not `codex mcp add`:
-  Codex (0.179.0) writes a new table before the comments at the end of the file, which can be inside the block of
-  `setup codex`, and then `uninstall codex` refuses. A server named `tensorfactory` that is already there is left alone.
+- **Codex CLI**: our own marked block in `config.toml`, with marks that differ from those of `setup codex`, so each comes out
+  on its own. A server named `tensorfactory` that is already there is left alone.
 - **Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`mcp.json` in its user folder): one entry in the file.
 - The key itself is in none of these files. Codex, Cursor and VS Code read `TENSORFACTORY_API_KEY`, and the command prints the
   line that sets it. VS Code 1.151.1 started outside a terminal on macOS reads it from the shell profile (tested with a
@@ -534,6 +533,10 @@ needs the menu:
   If a marked block is damaged or edited, uninstall fails and keeps that tool's files and records for a retry.
   Move your changes outside the block and restore the original block and markers first. Older manifests with
   `mark` but no block checksum can detect missing or misordered markers, not edits inside an intact pair.
+  Codex CLI and Open Interpreter are the exception, because they write into our blocks themselves: a new root key or table
+  goes before the comment that ends the last one (a trusted folder, an MCP server, a pick in `/model`; seen in Codex
+  0.179.0). When such a block changed, only the keys and tables we wrote come out (`toml_rest`, `Get-TomlRest`) and the rest
+  stays. A provider the user switched to in it stays with its model. Unpaired markers still stop it.
   Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
   that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
   and prints the path.

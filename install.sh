@@ -1222,6 +1222,26 @@ marked_lines() {
       END { if (open || bad || !n) exit 3 }' "$1"
 }
 block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
+# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
+# /model, an MCP server. toml_rest prints the file without the keys and tables we wrote, and with all the rest, wherever
+# it is. When the user switched to another provider in our block, that one stays, with its model.
+toml_rest() {
+  case $TOOL in mcp-*) t=mcp_servers ;; *) t=model_providers ;; esac
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" '
+      function out() { print; n++; blank = $0 == "" }
+      index($0, b) { open = 1; table = 0; next }
+      index($0, e) { open = 0; next }
+      !open { out(); next }
+      /^[[:space:]]*\[/ {
+        table = 1; ours = index($0, "[" t ".tensorfactory]") || index($0, "[" t ".tensorfactory.")
+        if (!ours && n && !blank) print ""
+      }
+      table { if (!ours) out(); next }
+      /^model_provider[[:space:]]*=/ { other = !index($0, "\"tensorfactory\"") }
+      /^(model_provider|model)[[:space:]]*=/ { if (other) out(); next }
+      /^(model_context_window|harness)[[:space:]]*=/ || $0 == "" { next }
+      { out() }' "$1"
+}
 
 # Prepare edits before touching any file. A damaged block must leave the whole tool and its manifest retriable.
 prepare_undo() {
@@ -1237,7 +1257,17 @@ prepare_undo() {
       own) : > "$staged" ;;
       json*) have jq || die "jq is needed to undo $p"
         if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
-      mark*) if ! marked_lines "$p" 0 > "$staged" || { [ "$k" != mark ] && [ "$k" != "mark $(block_sum "$p")" ]; }; then
+      mark*) intact=1
+             if ! marked_lines "$p" 0 > "$staged"; then intact=''
+             elif [ "$k" != "mark $(block_sum "$p")" ]; then
+               case $TOOL in
+                 codex|interpreter|mcp-codex) toml_rest "$p" > "$staged"
+                   # Nothing left of a file that setup made: no staged copy, so undo_files deletes it
+                   if [ "$b" = absent ] && [ ! -s "$staged" ]; then rm -f "$staged"; fi ;;
+                 *) [ "$k" = mark ] || intact='' ;;
+               esac
+             fi
+             if [ -z "$intact" ]; then
                say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
                return 1
              fi ;;
@@ -1980,8 +2010,7 @@ remove_everything() {
 # ---------- the MCP server ----------
 # `mcp` gives an assistant our tools. Its own model stays: changing that is what setup does. Claude Code gets the server
 # from its own command, because the file it is in holds much that Claude Code changes while it runs. The others get one
-# entry in their settings, with the backup and the undo every tool has. Not from `codex mcp add`: that writes at the end of
-# the file, which can be inside the block of `setup codex`, and then that setup can't be taken out.
+# entry in their settings, with the backup and the undo every tool has.
 mcp_connected() { for a in $MCP_APPS; do if set_up "mcp-$a"; then echo "$a"; fi; done; }
 mcp_file() {
   case $1 in

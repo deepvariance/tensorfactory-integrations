@@ -47,6 +47,17 @@ nothing_left() { [ ! -e "$CONF/tensorfactory" ]; }
 # snapshot <file...>: checksums of the files, to prove a second install changes nothing
 snapshot() { for f in "$@"; do if [ -e "$f" ]; then cksum < "$f"; else echo absent; fi; done; }
 
+# codex_writes <config.toml>: what Codex 0.179.0 does to its file when the user picks a model in /model and trusts a
+# folder. It puts new keys and tables before the comment that ends the last ones, so inside our blocks.
+codex_writes() {
+  awk 'FNR == NR { if (/^# <<</) last = FNR; next }
+    /^model = / { print "model = \"gpt-6-sol\""; root = 1; next }
+    /^# <<</ && root { root = 0; print "model_reasoning_effort = \"high\"" }
+    FNR == last { print "\n[projects.\"/tmp/x\"]\ntrust_level = \"trusted\"" }
+    { print }' "$1" "$1" > "$HOME/x"
+  cat "$HOME/x" > "$1"
+}
+
 done_tests() {
   printf '%s: %d cases, %d failed\n' "$(basename "$0" .sh)" "$CASES" "$FAILS"
   [ "$FAILS" -eq 0 ]
