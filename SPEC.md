@@ -472,11 +472,13 @@ it finds ticked. `mcp --uninstall [<assistant>...]` takes it out again, and `sta
 
 - **Records**: `installs/mcp-<assistant>`, beside the tools' own, so the saved key stays while an assistant needs it.
 - **Claude Code**: by its own command, `claude mcp add-json -s user`, because `~/.claude.json` holds much that Claude Code
-  changes while it runs. Adding a name twice is an error there, so ours is removed first. On macOS and Linux a
+  changes while it runs. Adding a name twice is an error there, so a server of that name the user made stops the command and
+  stays. Only an entry our record names is removed, and only while it has our address. On macOS and Linux a
   `headersHelper` reads the key file each time it connects, so no variable is needed. On Windows the entry names
   `TENSORFACTORY_API_KEY`, and goes in through standard input: Windows PowerShell drops the quotes of JSON in an argument.
 - **Codex CLI**: our own marked block in `config.toml`, with marks that differ from those of `setup codex`, so each comes out
-  on its own. A server named `tensorfactory` that is already there is left alone.
+  on its own. A server named `tensorfactory` that is already there, in any form TOML allows, or `mcp_servers = { ... }` on one
+  line, stops the command: Codex doesn't start with two definitions (`toml_names`, also for `setup`'s `model_providers`).
 - **Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`mcp.json` in its user folder): one entry in the file.
 - The key itself is in none of these files. Codex, Cursor and VS Code read `TENSORFACTORY_API_KEY`, and the command prints the
   line that sets it. VS Code 1.151.1 started outside a terminal on macOS reads it from the shell profile (tested with a

@@ -43,6 +43,15 @@ tf remove --yes
 check "switched provider: stays, with its model" [ "$(head -2 "$C" | tr '\n' ' ')" = 'model_provider = "ollama" model = "theirs" ' ]
 check "switched provider: their settings stay" [ "$(sed 1,2d "$C")" = "$(cat "$FIX/codex/config.toml")" ]
 
+# our provider in a form that isn't a table, or all providers on one line: a second definition stops Codex from starting
+for form in '[model_providers]\ntensorfactory = { name = "x" }' 'model_providers = { x = { name = "x" } }'; do
+  new_home; paths; mkdir -p "$HOME/.codex"
+  # shellcheck disable=SC2059  # the forms hold line breaks
+  printf "$form\n" > "$C"; cp "$C" "$HOME/orig"
+  if sh "$SCRIPT" setup codex > "$HOME/out" 2>&1; then fail "refused: $form" "it ran"; else ok "refused: $form"; fi
+  check "untouched: $form" same "$C" "$HOME/orig"
+done
+
 # CODEX_HOME moves the config
 new_home; C=$HOME/elsewhere/config.toml
 (CODEX_HOME=$HOME/elsewhere; export CODEX_HOME; tf codex)

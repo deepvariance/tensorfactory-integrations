@@ -39,6 +39,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
 
 Tools: $($tools.Keys -join ' ')
 Set TENSORFACTORY_API_KEY or sign in. The saved key is private to your account.
+mcp always connects to $mcpUrl, whatever TENSORFACTORY_BASE_URL says.
 Use --yes for unattended removal. Exit status: 0 success, 1 failure, 2 bad usage.
 "@
 }
@@ -347,18 +348,21 @@ function Invoke-Mcp([string[]]$Names, [switch]$Undo) {
     }
     [void](Get-InstallerKey)
     $reusedKey = Get-ReusedKeyAccess
+    $had = $records.ContainsKey('mcp-claude')
     foreach ($name in $Names) {
         if ($records.ContainsKey("mcp-$name")) { $script:again = $true; Remove-Tool "mcp-$name" -Again }
         Install-Tool "mcp-$name" @{ id = ''; context = 0 } '' @()
     }
     if ($claude) {
-        $script:again = $false   # from here a failure can leave Claude Code without the entry it had
-        $out = @('remove','-s','user','tensorfactory')
-        [void](Invoke-ClaudeMcp $claude $out)   # adding a name twice is an error
+        if ($had) {
+            $script:again = $false   # from here a failure can leave Claude Code without the entry it had
+            Remove-ClaudeMcp
+        }
+        # Any other server of that name is the user's: Claude Code refuses to add a second one.
         $entry = '{"type":"http","url":"' + $mcpUrl + '","headers":{"Authorization":"Bearer ${TENSORFACTORY_API_KEY}"}}'
         if (!(Invoke-ClaudeMcp $claude @('add-json','-s','user','tensorfactory','-') $entry)) { Fail "claude mcp add-json failed: $claudeSaid" }
     }
-    try { Finish-Changes } catch { if ($claude) { [void](Invoke-ClaudeMcp $claude $out) }; throw }
+    try { Finish-Changes } catch { if ($claude) { Remove-ClaudeMcp }; throw }
     $next = @{ claude = 'To check it: claude mcp list'; codex = 'To check it, start codex and type /mcp'
         cursor = 'Restart Cursor to use it'; vscode = 'To check it, run "MCP: List Servers" in VS Code' }
     foreach ($name in $Names) {
@@ -410,11 +414,7 @@ function Invoke-Uninstall([string[]]$Names, [switch]$All, [switch]$Pick) {
         }
     }
     Finish-Changes
-    if ($selected -contains 'mcp-claude') {
-        $claude = Find-Claude
-        if (!$claude) { Say "Claude Code isn't on this computer any more, so its settings still name our server." }
-        else { [void](Invoke-ClaudeMcp $claude @('remove','-s','user','tensorfactory')) }
-    }
+    if ($selected -contains 'mcp-claude') { Remove-ClaudeMcp }
     if ($revoke) { Invoke-Revoke $revoke }
     elseif ($drop -and $hasKey) { Say 'Deleted the saved key. It may still be active. Revoke it at https://tensorfactory.ai/settings/keys.' }
     foreach ($name in $labels) { Say "Took TensorFactory out of $name." }

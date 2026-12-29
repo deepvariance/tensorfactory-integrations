@@ -92,6 +92,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
 Tools: $TOOLS
 The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
 (only you can read it).
+mcp always connects to $MCP_URL, whatever TENSORFACTORY_BASE_URL says.
 Exit status: 0 when it worked, 1 when something failed, 2 for a bad option, command or tool name.
 EOF
 }
@@ -1112,6 +1113,16 @@ install_pi() {
   jq_set "$PI_DIR/settings.json" '[["defaultProvider"],["defaultModel"]]' '.defaultProvider = "tensorfactory" | .defaultModel = $model'
 }
 
+# toml_names <file> <table>: the file defines <table>.tensorfactory in one of TOML's ways, or the whole table on one line
+# (`mcp_servers = { ... }`), which nothing can be added to. Codex doesn't start when we define it a second time.
+toml_names() {
+  [ -e "$1" ] && awk -v t="$2" '
+    { gsub(/[[:space:]"\047]/, "") }
+    /^\[/ { sub(/#.*/, ""); at = $0; if (index($0, "[" t ".tensorfactory]") == 1 || index($0, "[" t ".tensorfactory.") == 1) f = 1 }
+    at == "" && (index($0, t "=") == 1 || index($0, t ".tensorfactory=") == 1 || index($0, t ".tensorfactory.") == 1) { f = 1 }
+    at == "[" t "]" && (index($0, "tensorfactory=") == 1 || index($0, "tensorfactory.") == 1) { f = 1 }
+    END { exit !f }' "$1"
+}
 # Codex-style config.toml (Codex CLI and its fork Open Interpreter): root keys must come before the first table,
 # so they go in a block at the top, and the provider tables in a block at the end. The key is read by a command.
 # toml_install <file> <root keys we write, as an awk alternation> <wire_api> <extra root lines>
@@ -1120,7 +1131,8 @@ toml_install() {
   if [ -e "$c" ] && awk -v k="^[[:space:]]*($2)[[:space:]]*=" '/^[[:space:]]*\[/ { exit } $0 ~ k { f = 1 } END { exit !f }' "$c"; then
     die "$c already sets one of $(echo "$2" | tr '|' ' '), so I won't touch it. Add TensorFactory by hand: see the README."
   fi
-  if has_key "$c" '^[[:space:]]*\[model_providers\.tensorfactory'; then die "$c already has a tensorfactory provider."; fi
+  if toml_names "$c" model_providers; then
+    die "$c already has a tensorfactory provider, or all its providers on one line, so I won't touch it."; fi
   safe_path "$KEY_FILE"
   remember "$c" mark
   {
@@ -2028,7 +2040,11 @@ mcp_found() {
   esac
 }
 claude_mcp() { claude mcp "$@" > "$TMP/mcp" 2>&1 < /dev/null; }   # what it says is in $TMP/mcp
+# Takes our server out of Claude Code. One of that name with another address is the user's, made after ours: it stays.
 mcp_claude_out() {
+  f=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+  if [ -e "$f" ] && ! jq -e --arg url "$MCP_URL" '.mcpServers.tensorfactory | . == null or .url == $url' "$f" > /dev/null 2>&1; then
+    say "The server named tensorfactory in Claude Code isn't ours any more, so it stays."; return 0; fi
   claude_mcp remove -s user tensorfactory || have claude \
     || say "Claude Code isn't on this computer any more, so its settings still name our server."
 }
@@ -2054,15 +2070,16 @@ mcp_in() {
         # headersHelper: Claude Code runs it when it connects, so the key stays in our file and the shell needs no variable
         have jq || die "jq is needed to connect Claude Code. Install jq and run me again."
         safe_path "$KEY_FILE"
-        remember "$STATE/connected" own; echo claude > "$STATE/connected"
-        claude_mcp remove -s user tensorfactory || :   # adding a name twice is an error
+        # Ours from before is out by now, so a server of that name is the user's: Claude Code refuses to add a second one.
+        # The record comes after, or taking back a failed start would remove theirs.
         claude_mcp add-json -s user tensorfactory "$(jq -cn --arg url "$MCP_URL" --arg file "$KEY_FILE" '{type: "http",
           url: $url, headersHelper: ("printf \u0027{\"Authorization\":\"Bearer %s\"}\u0027 \"$(cat \u0027" + $file + "\u0027)\"")}')" \
-          || die "claude mcp add-json failed: $(tail -1 "$TMP/mcp")" ;;
+          || die "claude mcp add-json failed: $(tail -1 "$TMP/mcp")"
+        remember "$STATE/connected" own; echo claude > "$STATE/connected" ;;
       codex)
         c=${CODEX_HOME:-$HOME/.codex}/config.toml
-        if has_key "$c" '^[[:space:]]*\[[[:space:]]*mcp_servers[[:space:]]*\.[[:space:]]*"?tensorfactory"?[[:space:]]*\]'; then
-          die "$c already has a server named tensorfactory, so I won't touch it."; fi
+        if toml_names "$c" mcp_servers; then
+          die "$c already has a server named tensorfactory, or all its servers on one line, so I won't touch it."; fi
         printf '[mcp_servers.tensorfactory]\nurl = "%s"\nbearer_token_env_var = "TENSORFACTORY_API_KEY"\n' "$MCP_URL" | append_block "$c" ;;
       cursor) jq_set "$(mcp_file cursor)" '[["mcpServers","TensorFactory"]]' '.mcpServers.TensorFactory =
           {url: $url, headers: {Authorization: "Bearer ${env:TENSORFACTORY_API_KEY}"}}' --arg url "$MCP_URL" ;;

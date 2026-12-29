@@ -769,18 +769,21 @@ def check_codex_used(profile):
     print('Codex and Open Interpreter: their own settings in our blocks stay')
 
 
-# Claude Code's stand-in: it keeps the entry it gets on its input in the profile, and refuses a name it has.
-FAKE_CLAUDE = """import os, sys
-entry = os.path.join(os.environ['USERPROFILE'], 'claude-entry')
+# Claude Code's stand-in: it keeps its servers in ~/.claude.json as the real one does, and refuses a name it has. The entry
+# comes on its input, and must be ASCII without a byte order mark, which the real one would refuse.
+FAKE_CLAUDE = """import json, os, sys
+path = os.path.join(os.environ['USERPROFILE'], '.claude.json')
+config = json.load(open(path)) if os.path.exists(path) else {'mcpServers': {}}
+servers = config['mcpServers']
 if sys.argv[1:] == ['mcp', 'remove', '-s', 'user', 'tensorfactory']:
-    if not os.path.exists(entry):
+    if 'tensorfactory' not in servers:
         sys.exit('No MCP server named "tensorfactory" in user scope')
-    os.remove(entry)
-elif sys.argv[1:] == ['mcp', 'add-json', '-s', 'user', 'tensorfactory', '-'] and not os.path.exists(entry):
-    data = sys.stdin.buffer.read()
-    open(entry, 'wb').write(data)
+    del servers['tensorfactory']
+elif sys.argv[1:] == ['mcp', 'add-json', '-s', 'user', 'tensorfactory', '-'] and 'tensorfactory' not in servers:
+    servers['tensorfactory'] = json.loads(sys.stdin.buffer.read().decode('ascii'))
 else:
     sys.exit('stand-in refused: ' + repr(sys.argv[1:]))
+json.dump(config, open(path, 'w'))
 """
 
 
@@ -793,8 +796,14 @@ def check_mcp(profile, root):
     else:
         (folder / 'claude').write_text(f'#!/bin/sh\nexec "{sys.executable}" "{folder}/fake.py" "$@"\n')
         (folder / 'claude').chmod(0o755)
-    entry, codex = profile.home / 'claude-entry', profile.home / '.codex/config.toml'
+    claude, codex = profile.home / '.claude.json', profile.home / '.codex/config.toml'
     cursor, vscode = profile.home / '.cursor/mcp.json', profile.home / 'Roaming/Code/User/mcp.json'
+    claude.write_text('{"mcpServers": {"mine": {"command": "x"}}}')
+
+    def entry():
+        servers = json.loads(claude.read_text())['mcpServers']
+        assert servers['mine'] == {'command': 'x'}, 'Claude Code lost the server the user made'
+        return servers.get('tensorfactory')
     codex.parent.mkdir(exist_ok=True)
     codex.write_bytes(b'approval_policy = "on-request"   # mine\r\n')
     cursor.parent.mkdir(exist_ok=True)
@@ -810,9 +819,7 @@ def check_mcp(profile, root):
     out = profile.run('mcp', 'claude-code', 'codex', 'cursor', 'vscode')
     assert 'VS Code is connected to TensorFactory.' in out and 'mcp --uninstall claude' in out and 'TENSORFACTORY_API_KEY' in out, ascii(out)
     url, bearer = 'https://tensorfactory.ai/mcp', {'Authorization': 'Bearer ${env:TENSORFACTORY_API_KEY}'}
-    # bytes, not text: a byte order mark before the entry would make Claude Code refuse it
-    assert json.loads(entry.read_bytes().decode('ascii')) == {
-        'type': 'http', 'url': url, 'headers': {'Authorization': 'Bearer ${TENSORFACTORY_API_KEY}'}}, ascii(entry.read_bytes())
+    assert entry() == {'type': 'http', 'url': url, 'headers': {'Authorization': 'Bearer ${TENSORFACTORY_API_KEY}'}}, entry()
     assert json.loads(cursor.read_text())['mcpServers'] == {'mine': {'command': 'x'}, 'TensorFactory': {'url': url, 'headers': bearer}}
     assert json.loads(vscode.read_text()) == {'servers': {'tensorfactory': {'type': 'http', 'url': url, 'headers': bearer}}}
     text = codex.read_text()
@@ -827,13 +834,13 @@ def check_mcp(profile, root):
     profile.run('uninstall', '--yes')
     text = codex.read_text()
     assert '[mcp_servers.tensorfactory]' in text and 'model_providers' not in text, ascii(text)
-    assert 'TensorFactory' in cursor.read_text() and entry.exists(), 'uninstall without a name took out the MCP servers too'
+    assert 'TensorFactory' in cursor.read_text() and entry(), 'uninstall without a name took out the MCP servers too'
     assert (profile.state / 'api_key').exists(), 'The key went while an assistant needs it'
     profile.expect_refusal('mcp', '--uninstall', 'cursor')
     profile.run('mcp', '--uninstall', 'cursor', '--yes')
-    assert entry.exists() and 'TensorFactory' not in cursor.read_text()
+    assert entry() and 'TensorFactory' not in cursor.read_text()
     profile.run('mcp', '--uninstall', '--yes')
-    assert not entry.exists() and not profile.state.exists(), 'mcp --uninstall left something'
+    assert not entry() and not profile.state.exists(), 'mcp --uninstall left something'
     assert 'Nothing to do.' in profile.run('mcp', '--uninstall', '--yes')
 
     # The question ticks the ones it finds and doesn't have yet; remove takes them out with everything else.
@@ -842,8 +849,31 @@ def check_mcp(profile, root):
     assert 'Cursor is connected' in out and 'Claude Code is connected' in out, ascii(out)
     assert 'Codex CLI is connected' not in out and 'VS Code is connected' not in out, ascii(out)
     profile.run('remove', '--yes')
-    assert not entry.exists() and not profile.state.exists(), 'remove left something'
+    assert not entry() and not profile.state.exists(), 'remove left something'
     profile.assert_unchanged(original, 'mcp and its undo did not give the files back')
+
+    # The user's own server of that name in Claude Code stops the command and stays.
+    before, theirs = claude.read_text(), {'url': 'https://example.com/mine'}
+    own = json.dumps({'mcpServers': {'mine': {'command': 'x'}, 'tensorfactory': theirs}})
+    claude.write_text(own)
+    assert 'claude mcp add-json failed' in profile.expect_refusal('mcp', 'claude', 'cursor')
+    profile.run('mcp', '--uninstall', 'claude', '--yes')
+    assert entry() == theirs, 'Removed the server the user made'
+    # Put in the place of ours later, it stays too.
+    claude.write_text(before)
+    profile.run('mcp', 'claude')
+    claude.write_text(own)
+    assert "isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', '--yes')
+    assert entry() == theirs and not profile.state.exists(), 'Undo removed the server the user made later'
+    claude.write_text(before)
+
+    # Codex: a second definition of the server, or of a table written on one line, would stop it from starting.
+    text = codex.read_bytes()
+    for form in ('[mcp_servers]\ntensorfactory = { url = "u" }', 'mcp_servers.tensorfactory.url = "u"',
+                 '[ mcp_servers . "tensorfactory" ]\nurl = "u"', 'mcp_servers = { docs = { url = "u" } }'):
+        codex.write_text(form + '\n')
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', 'codex')
+    codex.write_bytes(text)
 
     # A Claude Code that refuses leaves no record, and nothing of the others.
     (folder / 'fake.py').write_text("import sys\nsys.exit('no luck')\n")

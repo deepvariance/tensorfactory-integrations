@@ -184,6 +184,36 @@ function Invoke-ClaudeMcp([string]$Claude, [string[]]$Words, [string]$Entry = ''
     return $LASTEXITCODE -eq 0
 }
 
+# Take our server out of Claude Code. One of that name with another address is the user's, made after ours: it stays.
+function Remove-ClaudeMcp {
+    $path = Join-Path (Use-Path $env:CLAUDE_CONFIG_DIR $userDir) '.claude.json'
+    $text = Get-Text (Get-FileBytes $path)
+    if ($text) {
+        try {
+            $entry = Get-JsonChild (Get-JsonChild (Get-JsonTree $text $path) 'mcpServers') 'tensorfactory'
+            $ours = !$entry -or (Get-JsonString $text $entry @('url')) -ceq $mcpUrl
+        } catch { $ours = $false }
+        if (!$ours) { Say "The server named tensorfactory in Claude Code isn't ours any more, so it stays."; return }
+    }
+    $claude = Find-Claude
+    if (!$claude) { Say "Claude Code isn't on this computer any more, so its settings still name our server."; return }
+    [void](Invoke-ClaudeMcp $claude @('remove','-s','user','tensorfactory'))
+}
+
+# The text defines <table>.tensorfactory in one of TOML's ways, or the whole table on one line (mcp_servers = { ... }),
+# which nothing can be added to. Codex doesn't start when we define it a second time.
+function Test-TomlName([string]$Text, [string]$Table) {
+    $at = ''
+    foreach ($raw in $Text -split '\r?\n') {
+        $line = $raw -replace '[\s"'']', ''
+        if ($line -cmatch "^\[$Table\.tensorfactory[\].]") { return $true }
+        if ($line -match '^\[') { $at = $line -replace '#.*', '' }
+        elseif (!$at -and $line -cmatch "^$Table(=|\.tensorfactory[.=])") { return $true }
+        elseif ($at -ceq "[$Table]" -and $line -cmatch '^tensorfactory[.=]') { return $true }
+    }
+    return $false
+}
+
 function Select-File([string]$Stem, [string]$Preferred, [string]$Alternate) {
     if ((Test-StagedFile "$Stem.$Alternate") -and !(Test-StagedFile "$Stem.$Preferred")) { return "$Stem.$Alternate" }
     return "$Stem.$Preferred"
@@ -318,7 +348,7 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
         { $_ -in 'codex','interpreter' } {
             $doc = New-ToolFile (Join-Path $dir 'config.toml') 'block'
             $root = ($doc.text -split '(?m)^\s*\[', 2)[0]
-            if ($root -match '(?m)^\s*(model|model_provider|profile|harness|model_context_window)\s*=' -or $doc.text -match '(?m)^\s*\[model_providers\.tensorfactory') {
+            if ($root -match '(?m)^\s*(model|model_provider|profile|harness|model_context_window)\s*=' -or (Test-TomlName $doc.text 'model_providers')) {
                 Fail "$Tool already has model settings. Configure the provider manually."
             }
             $wire = 'responses'; $extra = "model_context_window = $ctx"
@@ -440,7 +470,7 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
         'mcp-claude' { Set-OwnedFile (Join-Path $stateDir 'connected') 'claude' }
         'mcp-codex' {
             $doc = New-ToolFile (Join-Path (Get-ToolDir 'codex') 'config.toml') 'block'
-            if ($doc.text -match '(?m)^\s*\[\s*mcp_servers\s*\.\s*"?tensorfactory"?\s*\]') { Fail "$($doc.file.path) already has a server named tensorfactory, so I won't touch it." }
+            if (Test-TomlName $doc.text 'mcp_servers') { Fail "$($doc.file.path) already has a server named tensorfactory, or all its servers on one line, so I won't touch it." }
             Add-Block $doc "[mcp_servers.tensorfactory]`nurl = `"$mcpUrl`"`nbearer_token_env_var = `"$keyVar`""
         }
         'mcp-cursor' {
