@@ -1,4 +1,5 @@
 import base64
+import http.client
 import json
 import os
 import socket
@@ -305,6 +306,79 @@ class ClientTest(unittest.TestCase):
         self.assertEqual([p["path"] for p in polls], ["/v1/generations/gen-1?wait=10"] * 2)
         self.assertIsNone(download["headers"].get("Authorization"))
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["in.png", "out.png"])  # no .part left
+
+    def clock(self):
+        """A clock that only the client's pauses move, and the list of those pauses."""
+        now, pauses = [0.0], []
+
+        def sleep(s):
+            pauses.append(s)
+            now[0] += s
+
+        for name, fake in (("_now", lambda: now[0]), ("_sleep", sleep)):
+            patch = mock.patch.object(tf_client, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return pauses
+
+    def test_a_started_run_survives_failed_polls_and_downloads(self):
+        pauses = self.clock()
+        bad = (502, {"Content-Type": "text/html"}, b"<html>Bad gateway</html>")
+        slow = (429, {}, {"error": {"type": "rate_limited", "message": "slow down", "retry_after_s": 7}})
+        done = {**GEN, "status": "done", "result": {"outputs": [{"url": self.api.origin + "/files/gen-1.png?sig=x"}]}}
+        self.api.routes[("POST", "/v1/generations")] = ok(GEN, 202)
+        self.api.routes[("GET", "/v1/generations/gen-1")] = steps(bad, slow, (200, {}, done))
+        self.api.routes[("GET", "/files/gen-1.png")] = steps((503, {}, b""), (200, {}, PNG))
+        out = self.tmp / "out.png"
+        self.assertEqual(self.tf.generate("m", prompt="p", path=out)["status"], "done")
+        self.assertEqual((out.read_bytes(), pauses), (PNG, [1, 7, 1]))
+        self.assertEqual([r["method"] for r in self.api.seen].count("POST"), 1)
+
+        job = {"id": "video_1", "status": "queued", "error": None}
+        self.api.routes[("POST", "/v1/videos")] = ok(job)
+        self.api.routes[("GET", "/v1/videos/video_1")] = ok({**job, "status": "completed"})
+        self.api.routes[("GET", "/v1/videos/video_1/content")] = ok(b"mp4bytes")
+        lost = [urllib.error.URLError("connection reset"), ConnectionResetError("reset"), http.client.IncompleteRead(b"{")]
+        send = tf_client._opener.open
+
+        def flaky(req, **kw):
+            if "wait=" in req.full_url and lost:
+                raise lost.pop(0)
+            return send(req, **kw)
+
+        with mock.patch.object(tf_client._opener, "open", flaky):
+            self.tf.video("v", self.tmp / "clip.mp4", prompt="p")
+        self.assertEqual(((self.tmp / "clip.mp4").read_bytes(), pauses[3:]), (b"mp4bytes", [1, 2, 4]))
+
+    def test_an_error_after_the_start_names_the_run(self):
+        pauses = self.clock()
+        self.api.routes[("POST", "/v1/generations")] = ok(GEN, 202)
+        self.api.routes[("POST", "/v1/videos")] = ok({"id": "video_1", "status": "queued", "error": None})
+        runs = {"gen-1": ("/v1/generations/gen-1", lambda: self.tf.generate("m", prompt="p")),
+                "video_1": ("/v1/videos/video_1", lambda: self.tf.video("v", self.tmp / "clip.mp4", prompt="p"))}
+        for run, (path, call) in runs.items():
+            for status, gives_up_after in ((502, tf_client.RETRY_S), (404, 0)):
+                with self.subTest(run=run, status=status):
+                    pauses.clear()
+                    self.api.seen.clear()
+                    self.api.routes[("GET", path)] = ok({"error": {"type": "x", "message": "No."}}, status)
+                    with self.assertRaises(TensorFactoryError) as e:
+                        call()
+                    self.assertEqual((e.exception.status, e.exception.id), (status, run))
+                    self.assertEqual(str(e.exception), f"{status}: No. (run {run})")
+                    self.assertTrue(gives_up_after - 4 <= sum(pauses) <= gives_up_after, sum(pauses))
+                    self.assertEqual([r["method"] for r in self.api.seen].count("POST"), 1)
+
+    def test_calls_that_start_nothing_still_fail_at_once(self):
+        pauses = self.clock()
+        self.api.routes[("POST", "/v1/generations")] = ok({"error": {"message": "No."}}, 502)
+        self.api.routes[("GET", "/files/a.png")] = ok(b"", 502)
+        for call in (lambda: self.tf.generate("m", prompt="p"),
+                     lambda: self.tf.download(self.api.origin + "/files/a.png", self.tmp / "a.png")):
+            self.api.seen.clear()
+            with self.assertRaises(TensorFactoryError) as e:
+                call()
+            self.assertEqual((e.exception.id, len(self.api.seen), pauses), (None, 1, []))
 
     def test_generate_passes_links_through_and_refuses_files_that_are_not_images(self):
         self.api.routes[("POST", "/v1/generations")] = ok({**GEN, "status": "done"}, 202)

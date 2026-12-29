@@ -80,6 +80,10 @@ Every failure raises `TensorFactoryError`. `status` is the HTTP status, or 0 whe
 `type` is the API's error code, such as `insufficient_credit`, and `retry_after_s` says how long to wait before trying
 again. The [error reference](https://tensorfactory.ai/docs/reference/errors/) lists every code.
 
+Once `generate` or `video` has started a run, a lost connection, a 429 or a 5xx doesn't end the wait: it asks again for up
+to 20 minutes. An error after the start has the run's id in `id`. Read an image with
+`tf.request("GET", f"/generations/{e.id}")` and a video with `tf.request("GET", f"/videos/{e.id}")`.
+
 ```python
 from tensorfactory import TensorFactoryError
 

@@ -2,6 +2,12 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## Unreleased
+
+- Fixed: `generate()` and `video()` stopped at the first failed answer while they waited, and the finished file was lost
+  although it was charged. They now ask again for up to 20 minutes after a lost connection, a 429 or a 5xx.
+- New: an error that comes after a run has started has the run's id in `id` and in its message.
+
 ## 0.7.1 (2026-12-27)
 
 - Fixed: on Windows, "My sandboxes" in the menu could take 20 seconds or more to open.
