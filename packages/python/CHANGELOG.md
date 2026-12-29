@@ -5,7 +5,10 @@ All notable changes to the PyPI package `tensorfactory` (the Python client, and 
 ## Unreleased
 
 - Fixed: `generate()` and `video()` stopped at the first failed answer while they waited, and the finished file was lost
-  although it was charged. They now ask again for up to 20 minutes after a lost connection, a 429 or a 5xx.
+  although it was charged. They now ask again for up to 20 minutes after a lost connection or a 429, and for 2 minutes
+  when the API answers only 5xx.
+- Fixed: a download that broke off could be saved as if it were complete. It is now fetched again, or raises an error and
+  leaves no file.
 - New: an error that comes after a run has started has the run's id in `id` and in its message.
 - Fixed: on a Windows PC that blocks scripts, as new ones do, every command except `sandbox` stopped with "running scripts
   is disabled on this system".

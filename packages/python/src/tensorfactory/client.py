@@ -16,7 +16,6 @@ import mimetypes
 import os
 import platform
 import re
-import shutil
 import socket
 import time
 import urllib.error
@@ -46,8 +45,10 @@ STATUS_FIELDS = ("id", "name", "kind", "status", "price_per_million_tokens_usd",
 # The clock status(), speedtest() and the retries read, and their pause (tests replace both)
 _now = time.monotonic
 _sleep = time.sleep
-# How long a poll or download of a started run is tried again without one good answer: as long as a run may queue
+# How long a poll or download of a started run is tried again without one good answer: as long as a run may queue. When
+# the API answers and every answer is a 5xx, it is broken, and the shorter time counts.
 RETRY_S = 20 * 60
+RETRY_5XX_S = 2 * 60
 # Where feedback goes, as `tf feedback` sends it: an issue on the integrations repo, or an email
 ISSUES_URL = "https://github.com/deepvariance/tensorfactory-integrations/issues/new"
 SUPPORT_EMAIL = "support@tensorfactory.ai"
@@ -219,6 +220,19 @@ def _no_answer(message: str, reason: Any) -> TensorFactoryError:
     return e
 
 
+def _read(r: http.client.HTTPResponse, size: int | None = None) -> bytes:
+    """`size` bytes of an answer, or all of it. One that breaks off raises, also where http.client just stops: reading a
+    part, it reports an early end only of a chunked answer."""
+    try:
+        data = r.read(size)
+        if data or not r.length:
+            return data
+        why: Any = f"{r.length} bytes are missing"
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        why = e
+    raise _no_answer(f"the answer from {_origin(r.geturl())} broke off: {why}", why)
+
+
 @contextlib.contextmanager
 def _of_run(run: str) -> Iterator[None]:
     """Puts a started run's id on every error raised inside: the run is paid for, so the caller must be able to find it."""
@@ -305,23 +319,23 @@ class TensorFactory:
     def _call(self, method: str, target: str, body: Any = None, *, headers: dict[str, str] | None = None,
               timeout: float | None = None) -> tuple[int, bytes]:
         """One request, read whole: (status, body) for a 2xx answer."""
-        r = self._open(method, target, body, headers=headers, timeout=timeout)
-        try:
-            with r:
-                return r.status, r.read()
-        except (OSError, ValueError, http.client.HTTPException) as e:
-            raise _no_answer(f"the answer from {_origin(r.geturl())} broke off: {e}", e) from None
+        with self._open(method, target, body, headers=headers, timeout=timeout) as r:
+            return r.status, _read(r)
 
     def _again(self, send: Callable[[], Any]) -> Any:
         """`send()`, tried again after a lost connection, a 429 or a 5xx: only for reading a started run, which goes on
         and is charged whether or not one read fails. Waits `retry_after_s`, else 1, 2, then 4 s each time."""
-        end, wait = _now() + RETRY_S, 1
+        start, limit, wait = _now(), RETRY_5XX_S, 1
         while True:
             try:
                 return send()
             except TensorFactoryError as e:
+                if e._lost or e.status == 429:
+                    limit = RETRY_S
+                elif e.status < 500:
+                    raise
                 pause = e.retry_after_s or wait
-                if not (e._lost or e.status == 429 or e.status >= 500) or _now() + pause > end:
+                if _now() + pause > start + limit:
                     raise
             _sleep(pause)
             wait = min(wait * 2, 4)
@@ -337,7 +351,8 @@ class TensorFactory:
         try:
             with open(part, "xb") as f:
                 with self._open("GET", target) as r:
-                    shutil.copyfileobj(r, f)
+                    while data := _read(r, 1 << 16):
+                        f.write(data)
             os.replace(part, dest)
         except BaseException as e:
             part.unlink(missing_ok=True)
@@ -541,8 +556,8 @@ class TensorFactory:
         (`image`, `image_2`, `image_3`, `image_4`, `mask`) take a link, a data: URL or an upload id, or a local
         file as a `pathlib.Path` or bytes. A failed or cancelled run raises TensorFactoryError, with the run's
         error type in `type` and the generation in `body`. A lost connection, a 429 or a 5xx while it waits is tried
-        again for up to 20 minutes; the error then has the run's id in `id`. Download the files within 10 minutes;
-        each link works once.
+        again for up to 20 minutes, or 2 when every answer is a 5xx; the error then has the run's id in `id`. Download
+        the files within 10 minutes; each link works once.
         """
         body = {"model": model, **{k: _data_url(v, k) if k in IMAGE_FIELDS else v for k, v in fields.items()}}
         # The same key on a retry would answer the first run: each call is a new image, so a new key.

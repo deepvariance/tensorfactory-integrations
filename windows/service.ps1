@@ -205,7 +205,7 @@ function Request-Login {
         $verify.GetLeftPart([UriPartial]::Authority) -notin 'https://tensorfactory.ai',([uri]$baseUrl).GetLeftPart([UriPartial]::Authority) -or
         $link -notmatch '\A[A-Za-z0-9._~:/?&=%+-]+\z') { Fail 'Invalid sign-in response. No browser was opened.' }
     Say "Your code: $($device.user_code)"
-    Say "Visit $link and approve the sign-in."
+    Say "Visit $link and enter the code above."
     if ($env:TF_BROWSER -and $env:TF_BROWSER -notin 'none','0') {
         if ([IO.File]::Exists($env:TF_BROWSER)) { & $env:TF_BROWSER $link *> $null }
     } elseif (!$env:TF_BROWSER -and !$env:TF_TTY_IN -and ([Uri]$baseUrl).Host -in 'api.tensorfactory.ai','tensorfactory.ai') {

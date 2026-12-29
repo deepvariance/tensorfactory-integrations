@@ -350,6 +350,27 @@ class ClientTest(unittest.TestCase):
             self.tf.video("v", self.tmp / "clip.mp4", prompt="p")
         self.assertEqual(((self.tmp / "clip.mp4").read_bytes(), pauses[3:]), (b"mp4bytes", [1, 2, 4]))
 
+    def test_a_download_that_breaks_off_is_fetched_again(self):
+        self.clock()
+        done = {**GEN, "status": "done", "result": {"outputs": [{"url": self.api.origin + "/files/a.png?sig=x"}]}}
+        self.api.routes[("POST", "/v1/generations")] = ok(done, 202)
+        out, whole = self.tmp / "out.png", PNG * 9000  # more than one read
+        cuts = {"length": ({"Content-Length": str(len(whole))}, whole[:70000]),
+                "chunked": ({"Transfer-Encoding": "chunked"}, b"%x\r\n" % len(whole) + whole[:70000])}
+        for name, cut in cuts.items():
+            with self.subTest(name):
+                self.api.seen.clear()
+                self.api.routes[("GET", "/files/a.png")] = steps((200, *cut), (200, {}, whole))
+                self.tf.generate("m", prompt="p", path=out)
+                self.assertEqual(out.read_bytes(), whole)
+                self.assertEqual([r["method"] for r in self.api.seen], ["POST", "GET", "GET"])
+                out.unlink()
+                # A plain download starts no run: it raises at once, and leaves no file.
+                self.api.routes[("GET", "/files/a.png")] = ok(cut[1], 200, cut[0])
+                with self.assertRaisesRegex(TensorFactoryError, "broke off"):
+                    self.tf.download(self.api.origin + "/files/a.png", out)
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
     def test_an_error_after_the_start_names_the_run(self):
         pauses = self.clock()
         self.api.routes[("POST", "/v1/generations")] = ok(GEN, 202)
@@ -357,7 +378,7 @@ class ClientTest(unittest.TestCase):
         runs = {"gen-1": ("/v1/generations/gen-1", lambda: self.tf.generate("m", prompt="p")),
                 "video_1": ("/v1/videos/video_1", lambda: self.tf.video("v", self.tmp / "clip.mp4", prompt="p"))}
         for run, (path, call) in runs.items():
-            for status, gives_up_after in ((502, tf_client.RETRY_S), (404, 0)):
+            for status, gives_up_after in ((429, tf_client.RETRY_S), (502, tf_client.RETRY_5XX_S), (404, 0)):
                 with self.subTest(run=run, status=status):
                     pauses.clear()
                     self.api.seen.clear()

@@ -627,7 +627,7 @@ login() {
   say ''
   say "  Your code: $(bold "$code")"
   say "  Opening $url"
-  say "  $(dim "If the browser doesn't open, visit that address and enter the code. Waiting for you to approve...")"
+  say "  $(dim "Enter the code there. If the browser doesn't open, visit that address. Waiting for you to approve...")"
   open_browser "$url"
   quiet=''; if [ -n "$TTY_OPEN" ] && [ -t 3 ]; then quiet=1; stty -echo <&3 2>/dev/null || :; fi
   rc=0; login_poll || rc=$?

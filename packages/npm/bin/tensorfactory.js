@@ -44,7 +44,7 @@ if (argv[0] === '--version' || argv[0] === '-V') {
   const root = path.resolve(__dirname, '..');
   const source = root.endsWith(path.join(path.sep, 'packages', 'npm')) ? path.resolve(root, '..', '..') : root;
   // Windows blocks every script file until someone allows them. Bypass allows this one start of our own script, and
-  // changes no setting; an administrator's policy still wins.
+  // changes no setting; a Group Policy setting still wins.
   const args = windows
     ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(source, 'install.ps1'), ...argv]
     : [path.join(source, 'install.sh'), ...argv];

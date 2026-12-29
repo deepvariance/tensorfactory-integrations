@@ -53,7 +53,7 @@ def main() -> int:
     if os.name == "nt":
         shell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         # Windows blocks every script file until someone allows them. Bypass allows this one start of our own script, and
-        # changes no setting; an administrator's policy still wins.
+        # changes no setting; a Group Policy setting still wins.
         command = [str(shell), "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
     else:
         command = ["sh"]

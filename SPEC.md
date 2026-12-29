@@ -364,8 +364,8 @@ installer's usage, then the two lines that name `sandbox --help` and `--version`
 `windows/*.ps1` as the checkout. Invoke the system Windows PowerShell 5.1 executable with
 `-NoProfile -ExecutionPolicy Bypass -File` and the original arguments, never an evaluated command string. A new Windows PC
 blocks every script file, so without Bypass no command would start there. It counts for that one start, writes no setting,
-and an administrator's policy still wins. The source script also targets PowerShell 7, and there local policy must permit
-scripts. Neither the POSIX `install.sh` path nor the hosted installer changes.
+and a Group Policy setting still wins (one made with `Set-ExecutionPolicy` doesn't). The source script also targets
+PowerShell 7, and there local policy must permit scripts. Neither the POSIX `install.sh` path nor the hosted installer changes.
 `tf` and `tensorfactory` keep the same commands, including sign-in and reversible setup for the agents in
 [GUIDES.md](GUIDES.md). Windows configures existing tools without running vendor installers. Use native user
 and application-data paths, respect client overrides and restrict key files and backups to the current user.
@@ -441,8 +441,10 @@ the 10 MiB body as base64.
 
 Errors: every failure raises `TensorFactoryError(status, message, body)` with `type`, `field` and `retry_after_s` from
 the API's error body. `status` is 0 when no HTTP error came back: no answer, a broken stream, or a job that ended
-`failed` or `cancelled` (then `type` is the job's error type and `body` the job). Nothing is retried; `generate` mints
-a new key per call, so a retry is a new image.
+`failed` or `cancelled` (then `type` is the job's error type and `body` the job). A request that starts something is never
+retried; `generate` mints a new key per call, so calling it again is a new image. Once a run has started, `generate` and
+`video` try a poll or a download again after a lost or broken-off answer, a 429 or a 5xx, for up to 20 minutes since the
+last good answer, or 2 minutes when every answer is a 5xx. An error after the start has the run's id in `id`.
 
 Timeout: the default is 1800 s per read. A non-streaming chat or speech call to a model that is not running holds the
 connection without a byte while the model starts, then while it runs, which can take many minutes, so a shorter read
