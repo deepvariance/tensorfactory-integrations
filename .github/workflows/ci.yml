@@ -88,9 +88,15 @@ jobs:
         run: sh scripts/build-packages.sh
       - name: Windows PowerShell 5.1, packed npm and wheel commands
         if: runner.os == 'Windows' && steps.build.outcome == 'success'
-        shell: powershell
+        # As on a new Windows PC, where no script file may run. The driver's own Bypass does not reach what it tests.
+        shell: cmd
         timeout-minutes: 5
-        run: .\test\install\windows.ps1 -Packed
+        run: |
+          powershell -NoProfile -Command "Set-ExecutionPolicy Restricted -Scope CurrentUser -Force"
+          powershell -NoProfile -ExecutionPolicy Bypass -File test\install\windows.ps1 -Packed
+          set code=%ERRORLEVEL%
+          powershell -NoProfile -Command "Set-ExecutionPolicy Undefined -Scope CurrentUser -Force"
+          exit /b %code%
       - name: PowerShell 7 setup and recovery
         if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'
         shell: pwsh

@@ -2,6 +2,11 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## Unreleased
+
+- Fixed: on a Windows PC that blocks scripts, as new ones do, every command except `sandbox` stopped with "running scripts
+  is disabled on this system". In PowerShell on such a PC, type `npx.cmd` or `tf.cmd`: Windows blocks npm's own scripts too.
+
 ## 0.7.1 (2026-12-27)
 
 - Fixed: on Windows, "Start a sandbox" and "My sandboxes" in the menu could take 20 seconds or more to open.

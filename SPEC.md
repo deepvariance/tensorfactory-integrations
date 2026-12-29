@@ -361,9 +361,11 @@ installer's usage, then the two lines that name `sandbox --help` and `--version`
 `pyproject.toml`'s).
 
 **Native Windows setup.** Both packages ship the same `install.ps1` and
-`windows/*.ps1` as the checkout. Invoke the system Windows PowerShell 5.1 executable with `-NoProfile -File`
-and the original arguments, never an evaluated command string or a policy override. The source script also targets
-PowerShell 7. Local policy must permit scripts. Neither the POSIX `install.sh` path nor the hosted installer changes.
+`windows/*.ps1` as the checkout. Invoke the system Windows PowerShell 5.1 executable with
+`-NoProfile -ExecutionPolicy Bypass -File` and the original arguments, never an evaluated command string. A new Windows PC
+blocks every script file, so without Bypass no command would start there. It counts for that one start, writes no setting,
+and an administrator's policy still wins. The source script also targets PowerShell 7, and there local policy must permit
+scripts. Neither the POSIX `install.sh` path nor the hosted installer changes.
 `tf` and `tensorfactory` keep the same commands, including sign-in and reversible setup for the agents in
 [GUIDES.md](GUIDES.md). Windows configures existing tools without running vendor installers. Use native user
 and application-data paths, respect client overrides and restrict key files and backups to the current user.

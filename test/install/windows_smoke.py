@@ -883,6 +883,10 @@ def check_packed(profile, root):
     tarball, = (ROOT / 'packages/npm/dist').glob('*.tgz')
     wheel, = (ROOT / 'packages/python/dist').glob('*.whl')
     check_artifacts(tarball, wheel)
+    # A new Windows PC blocks script files, and CI sets that policy for this suite. Without it the commands below prove less.
+    blocked = subprocess.run([*SOURCE, '--help'], env=profile.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=35)
+    assert blocked.returncode and b'UnauthorizedAccess' in blocked.stdout + blocked.stderr, (
+        'Scripts are allowed here. First run: Set-ExecutionPolicy Restricted -Scope CurrentUser')
     prefix, venv = root / 'npm package', root / 'python package'
     prefix.mkdir()
     profile.run('install', '--prefix', prefix, '--offline', '--no-audit', '--no-fund', '--ignore-scripts',

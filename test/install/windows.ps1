@@ -1,5 +1,6 @@
 # Run the source suite in Windows PowerShell 5.1 or pwsh 7 (also on macOS and Linux).
-# In a separate Windows PowerShell 5.1 step, -Packed tests the local tarball and wheel only.
+# In a separate Windows PowerShell 5.1 step, -Packed tests the local tarball and wheel only, with the policy Restricted
+# for the current user, and this script started with -ExecutionPolicy Bypass.
 # The driver starts a loopback fixture server and launches each command with a clean environment.
 param([switch]$Packed, [switch]$CheckPrivacy)
 $ErrorActionPreference = 'Stop'

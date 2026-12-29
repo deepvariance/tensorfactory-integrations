@@ -5,7 +5,8 @@
 Use PowerShell from the root of a checkout that includes [install.ps1](../install.ps1) and its
 [windows folder](../windows/). Review both before you run them. You can use Windows PowerShell 5.1 or PowerShell 7
 for the source script. Your Windows settings must allow local scripts. Some machines default to `Restricted`.
-If your policy blocks scripts, ask your administrator.
+If your policy blocks scripts, use the npm or Python command below: from version 0.7.2 it works with that default too. Only
+a policy your administrator set still blocks it.
 
 Install the Windows versions of the tools you want to configure first. Close them before setup, then reopen
 them afterwards. For example, to set up OpenCode and check it:
