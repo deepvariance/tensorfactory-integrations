@@ -134,6 +134,90 @@ for theirs in '{"url":"https://example.com/mine"}' "{$U,\"headers\":{\"Authoriza
   done
 done
 
+# Codex took our server out itself (codex mcp remove), and our marks beside it with it. With a setup in the file or without,
+# in either order, by uninstall or by remove: all of ours comes out
+T='[mcp_servers.tensorfactory]'
+for order in 'mcp codex' 'setup codex,mcp codex' 'mcp codex,setup codex'; do
+  for undo in 'mcp --uninstall codex,uninstall codex' 'uninstall codex,mcp --uninstall codex' 'remove --yes'; do
+    seed
+    # shellcheck disable=SC2086  # the words of each command
+    (IFS=,; for c in $order; do IFS=' '; tf $c; done)
+    codex_drops "$X" "$T"
+    # shellcheck disable=SC2086
+    (IFS=,; for c in $undo; do IFS=' '; tf $c; done)
+    check "codex dropped ours after $order, then $undo: the file is back" same "$X" "$HOME/codex-before"
+    check "codex dropped ours after $order, then $undo: nothing of ours left" nothing_left
+  done
+done
+seed
+tf mcp codex; codex_drops "$X" "$T"; tf mcp codex
+check "codex dropped ours: a second run brings it back" [ "$(grep -cF "$T" "$X")" = 1 ]
+# their own server in the place of ours: codex mcp add wrote it, or they changed our lines
+for theirs in 'url = "https://example.com/mine"' 'url = "https://tensorfactory.ai/mcp"\nbearer_token_env_var = "MINE"' \
+  'url = "https://example.com/mine" # was "https://tensorfactory.ai/mcp"\nbearer_token_env_var = "TENSORFACTORY_API_KEY"'; do
+  for by in codex hand; do
+    seed
+    tf mcp codex
+    if [ "$by" = codex ]; then codex_drops "$X" "$T"; fi
+    awk -v t="$T" -v new="$theirs" '$0 == t { next } /^(url|bearer_token_env_var) = / { next } /^# <<</ { print t "\n" new } { print }' "$X" > "$HOME/x"
+    cat "$HOME/x" > "$X"; cp "$X" "$HOME/theirs"
+    check "codex, theirs by $by, second run: fails" fails mcp codex
+    check "codex, theirs by $by, second run: untouched" same "$X" "$HOME/theirs"
+    tf mcp --uninstall codex
+    check "codex, theirs by $by: says so" says "isn't ours any more, so it stays"
+    check "codex, theirs by $by: stays: $theirs" [ "$(sed -n "/^\[mcp/,\$p" "$X")" = "$(printf '%b' "$T\n$theirs")" ]
+  done
+done
+
+# remove with a setup and the server in one file, in either order: neither comes back without its key
+for order in 'setup mcp' 'mcp setup'; do
+  seed
+  for c in $order; do tf "$c" codex; done
+  tf remove --yes
+  check "remove after $order: the file is back" same "$X" "$HOME/codex-before"
+  check "remove after $order: nothing of ours left" nothing_left
+done
+
+# Cursor and VS Code: a server of our name that is theirs, there before or changed since, stays
+seed
+mkdir -p "$(dirname "$V")"
+echo '{"mcpServers":{"TensorFactory":{"url":"https://example.com/mine"}}}' > "$C"; echo '{"servers":{"tensorfactory":{"url":"u"}}}' > "$V"
+cp "$C" "$HOME/theirs"; cp "$V" "$HOME/theirs-v"
+check "cursor: a server of that name already there: fails" fails mcp cursor
+check "cursor: a server of that name already there: says so" says "already has a server named tensorfactory"
+check "vscode: a server of that name already there: fails" fails mcp vscode
+check "cursor: a server of that name already there: untouched" same "$C" "$HOME/theirs"
+check "vscode: a server of that name already there: untouched" same "$V" "$HOME/theirs-v"
+seed
+tf mcp cursor vscode
+jq '.mcpServers.TensorFactory.headers.Mine = "1"' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"; cp "$C" "$HOME/theirs"
+jq '.servers.tensorfactory.url = "u"' "$V" > "$HOME/x"; cat "$HOME/x" > "$V"
+check "cursor, changed since, second run: fails" fails mcp cursor
+check "cursor, changed since, second run: untouched" same "$C" "$HOME/theirs"
+tf mcp --uninstall
+check "cursor, changed since: stays" same "$C" "$HOME/theirs"
+check "cursor, changed since: says so" says "in Cursor isn't ours any more, so it stays"
+check "vscode, changed since: stays" jq_is "$V" '.servers.tensorfactory.url' u
+check "changed since: nothing of ours left" nothing_left
+# the order of the keys is no change
+seed
+tf mcp cursor; jq '.mcpServers.TensorFactory |= {headers, url}' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"; tf mcp --uninstall cursor
+check "cursor, only sorted: ours comes out" jq_is "$C" '.mcpServers | keys | join(" ")' mine
+
+# Claude Code refuses to take ours out: it is no success, and the record and the key stay for another try
+seed
+tf mcp claude; cp "$HOME/bin/claude" "$HOME/works"
+printf '#!/bin/sh\necho "no luck"; exit 1\n' > "$HOME/bin/claude"
+for c in 'mcp --uninstall claude' 'remove --yes'; do
+  # shellcheck disable=SC2086
+  check "claude can't remove, $c: fails" fails $c
+  check "claude can't remove, $c: says why" says "didn't take our server out: no luck"
+  check "claude can't remove, $c: the key and the record stay" [ -s "$CONF/tensorfactory/api_key" -a -s "$CONF/tensorfactory/installs/mcp-claude/manifest" ]
+done
+cat "$HOME/works" > "$HOME/bin/claude"; tf remove --yes
+check "claude works again: ours comes out" no_claude
+check "claude works again: nothing of ours left" nothing_left
+
 # remove takes them out too
 seed
 tf mcp claude cursor

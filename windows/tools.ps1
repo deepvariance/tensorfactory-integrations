@@ -201,7 +201,16 @@ function Remove-ClaudeMcp {
     }
     $claude = Find-Claude
     if (!$claude) { Say "Claude Code isn't on this computer any more, so its settings still name our server."; return }
-    [void](Invoke-ClaudeMcp $claude @('remove','-s','user','tensorfactory'))
+    if (Invoke-ClaudeMcp $claude @('remove','-s','user','tensorfactory')) { return }
+    # It also refuses when there is no such server, and then nothing is left to do.
+    if ($text -and $entry) { Fail "Claude Code didn't take our server out: $claudeSaid. Its record and the key stay, so you can try again." }
+}
+
+# The settings of the assistant (mcp-codex, mcp-cursor or mcp-vscode) have a server with our name.
+function Test-McpName([string]$Tool, [string]$Text, [string]$Path) {
+    if ($Tool -eq 'mcp-codex') { return Test-TomlName $Text 'mcp_servers' }
+    $at = switch ($Tool) { 'mcp-cursor' { 'mcpServers','TensorFactory' } 'mcp-vscode' { 'servers','tensorfactory' } }
+    return $at -and $Text.Trim() -and [bool](Get-JsonChild (Get-JsonChild (Get-JsonTree $Text $Path) $at[0]) $at[1])
 }
 
 # The text defines <table>.tensorfactory in one of TOML's ways, or the whole table on one line (mcp_servers = { ... }),
@@ -474,15 +483,19 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
         'mcp-claude' { Set-OwnedFile (Join-Path $stateDir 'connected') 'claude' }
         'mcp-codex' {
             $doc = New-ToolFile (Join-Path (Get-ToolDir 'codex') 'config.toml') 'block'
-            if (Test-TomlName $doc.text 'mcp_servers') { Fail "$($doc.file.path) already has a server named tensorfactory, or all its servers on one line, so I won't touch it." }
+            if (Test-McpName $Tool $doc.text) { Fail "$($doc.file.path) already has a server named tensorfactory, or all its servers on one line, so I won't touch it." }
             Add-Block $doc "[mcp_servers.tensorfactory]`nurl = `"$mcpUrl`"`nbearer_token_env_var = `"$keyVar`""
         }
         'mcp-cursor' {
-            Set-JsonField (Open-Json (Join-Path $userDir '.cursor/mcp.json')) @('mcpServers','TensorFactory') ([ordered]@{
+            $doc = Open-Json (Join-Path $userDir '.cursor/mcp.json')
+            if (Test-McpName $Tool $doc.text $doc.file.path) { Fail "$($doc.file.path) already has a server named tensorfactory, so I won't touch it." }
+            Set-JsonField $doc @('mcpServers','TensorFactory') ([ordered]@{
                 url = $mcpUrl; headers = @{ Authorization = 'Bearer ${env:TENSORFACTORY_API_KEY}' } })
         }
         'mcp-vscode' {
-            Set-JsonField (Open-Json (Join-Path $roaming 'Code/User/mcp.json')) @('servers','tensorfactory') ([ordered]@{
+            $doc = Open-Json (Join-Path $roaming 'Code/User/mcp.json')
+            if (Test-McpName $Tool $doc.text $doc.file.path) { Fail "$($doc.file.path) already has a server named tensorfactory, so I won't touch it." }
+            Set-JsonField $doc @('servers','tensorfactory') ([ordered]@{
                 type = 'http'; url = $mcpUrl; headers = @{ Authorization = 'Bearer ${env:TENSORFACTORY_API_KEY}' } })
         }
     }

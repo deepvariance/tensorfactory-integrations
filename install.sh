@@ -1196,11 +1196,13 @@ install_crush() {
 # Surgical undo when someone changed a file after install: JSON gets our keys back to their old values; marked text loses its block.
 undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths install set
   old_file=$2; [ "$old_file" != absent ] || old_file=/dev/null
-  jq --slurpfile old "$old_file" --argjson paths "$3" --arg tool "$TOOL" '
+  case $TOOL in mcp-*) entry=$(mcp_entry) ;; *) entry=null ;; esac
+  jq --slurpfile old "$old_file" --argjson paths "$3" --arg tool "$TOOL" --argjson entry "$entry" '
     # Decide against the current document, not one with half of a provider/model pair already restored.
     . as $current |
     def switched($p):
       if $tool == "claude" then ($current.apiKeyHelper // "" | tostring | contains("/tensorfactory/api_key") | not)
+      elif $tool | startswith("mcp-") then (try ($current | getpath($p)) catch null) as $now | $now != null and $now != $entry
       elif $p == ["model"] or $p == ["agents","defaults","model","primary"] then
         (($current | getpath($p)) // "" | tostring | startswith("tensorfactory/") | not)
       elif $tool == "pi" and ($p == ["defaultProvider"] or $p == ["defaultModel"]) then $current.defaultProvider != "tensorfactory"
@@ -1234,30 +1236,35 @@ marked_lines() {
       END { if (open || bad || !n) exit 3 }' "$1"
 }
 block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
-# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
-# /model, an MCP server. toml_rest prints the file without the keys and tables we wrote, and with all the rest, wherever
-# it is. The model is ours only while our provider is in the block: one the user switched to stays, with its model. So the
-# file is read twice, as their order is free.
+# Codex and its fork Open Interpreter write into our blocks (a folder the user trusts, a pick in /model, an MCP server) and
+# take our marks out with a table beside them, as `codex mcp remove` does. toml_rest prints the file without our marks, keys
+# and tables, and with all the rest, wherever it is. With a mark missing it looks for ours in the whole file. The model is
+# ours only while our provider is there: one the user switched to stays, with its model. The MCP server is ours only with
+# our address and our key variable. The file is read twice, as the order of the lines is free.
 toml_rest() {
-  case $TOOL in mcp-*) t=mcp_servers ;; *) t=model_providers ;; esac
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" '
-      function out() { print; n++; blank = $0 == "" }
-      index($0, b) { open = 1; table = 0; next }
-      index($0, e) { open = 0; next }
-      NR == FNR {
-        if (/^[[:space:]]*\[/) table = 1
-        if (open && !table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
+  case $TOOL in mcp-*) t=mcp_servers want=1 ;; *) t=model_providers want=2 ;; esac
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v want="$want" -v url="$MCP_URL" '
+      function out() { print; n++; cut = 0; loose = /^[[:space:]]*(#|$)/ }
+      NR > 1 && FNR == 1 { if (open || marks != want) all = 1; again = 1; open = table = named = 0 }
+      index($0, b) { if (open) all = 1; open = 1; marks++; cut = 1; next }
+      index($0, e) { if (!open) all = 1; open = 0; cut = 1; next }
+      { head = /^[[:space:]]*\[/ }
+      head {
+        table = 1; at = $0; sub(/^[[:space:]]*/, "", at)
+        named = index(at, "[" t ".tensorfactory]") == 1 || index(at, "[" t ".tensorfactory.") == 1
+      }
+      !again {
+        if (!table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
+        if (named && $0 ~ "^[[:space:]]*url[[:space:]]*=[[:space:]]*[\"\047]" url "[\"\047]") address = 1
+        if (named && /^[[:space:]]*bearer_token_env_var[[:space:]]*=[[:space:]]*["\047]TENSORFACTORY_API_KEY["\047]/) key = 1
         next
       }
-      !open { out(); next }
-      /^[[:space:]]*\[/ {
-        table = 1; at = $0; sub(/^[[:space:]]*/, "", at)
-        ours = index(at, "[" t ".tensorfactory]") == 1 || index(at, "[" t ".tensorfactory.") == 1
-        if (!ours && n && !blank) print ""
-      }
-      table { if (!ours) out(); next }
-      /^(model_provider|model)[[:space:]]*=/ { if (!used) out(); next }
-      /^(model_context_window|harness)[[:space:]]*=/ || $0 == "" { next }
+      !all && !open { out(); next }
+      table && named && (t != "mcp_servers" || (address && key)) { if (/^[[:space:]]*#/) out(); else cut = 1; next }
+      table { if (head && cut && n && !loose) print ""; out(); next }
+      t == "mcp_servers" { out(); next }
+      /^(model_provider|model)[[:space:]]*=/ { if (used) cut = 1; else out(); next }
+      /^(model_context_window|harness)[[:space:]]*=/ || ($0 == "" && (!all || !n)) { cut = 1; next }
       { out() }' "$1" "$1"
 }
 
@@ -1275,19 +1282,17 @@ prepare_undo() {
       own) : > "$staged" ;;
       json*) have jq || die "jq is needed to undo $p"
         if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
-      mark*) intact=1
-             if ! marked_lines "$p" 0 > "$staged"; then intact=''
-             elif [ "$k" != "mark $(block_sum "$p")" ]; then
+      mark*) paired=1; marked_lines "$p" 0 > "$staged" || paired=''
+             if [ -z "$paired" ] || [ "$k" != "mark $(block_sum "$p")" ]; then
                case $TOOL in
                  codex|interpreter|mcp-codex) toml_rest "$p" > "$staged"
                    # Nothing left of a file that setup made: no staged copy, so undo_files deletes it
                    if [ "$b" = absent ] && [ ! -s "$staged" ]; then rm -f "$staged"; fi ;;
-                 *) [ "$k" = mark ] || intact='' ;;
+                 *) if [ -z "$paired" ] || [ "$k" != mark ]; then
+                      say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
+                      return 1
+                    fi ;;
                esac
-             fi
-             if [ -z "$intact" ]; then
-               say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
-               return 1
              fi ;;
     esac
   done < "$MANIFEST"
@@ -1330,6 +1335,7 @@ uninstall() {
   else
     if [ $# -eq 0 ] && ! prepare_undo; then return 1; fi
     [ "$TOOL" != mcp-claude ] || mcp_claude_out
+    if mcp_named "$TMP/undo-$TOOL-1"; then say "The server named tensorfactory in $(name_of "${TOOL#mcp-}") isn't ours any more, so it stays."; fi
     undo_files "$@"
     remove_made_folders
     rm -rf "$STATE"
@@ -2009,7 +2015,8 @@ remove_everything() {
     for t in $list; do state_of "$t"; prepare_undo || return 1; done
     for t in $TOOLS; do archive_old_backup "$t"; done
     KEEP_KEY=1
-    for t in $list; do state_of "$t"; uninstall remove; done
+    # Codex's setup and its MCP server share a file: the second one starts from what the first one left
+    for t in $list; do state_of "$t"; prepare_undo || return 1; uninstall remove; done
     KEEP_KEY=''
     if [ -e "$KEY_FILE" ] || [ -e "$KEY_INFO" ]; then mkdir -p "$TF_DIR"; : > "$KEY_OWNED"; drop_key; fi   # yours too, here
     rm -rf "$TF_DIR"
@@ -2045,6 +2052,21 @@ mcp_found() {
     vscode) have code || [ -d "${TF_APPS:-/Applications}/Visual Studio Code.app" ] || [ -d "$(dirname "$(mcp_file vscode)")" ] ;;
   esac
 }
+# mcp_named <file>: the file of the assistant in $TOOL has a server with our name
+mcp_named() {
+  case $TOOL in
+    mcp-codex) toml_names "$1" mcp_servers ;;
+    mcp-cursor) jq -e '.mcpServers.TensorFactory' "$1" ;;
+    mcp-vscode) jq -e '.servers.tensorfactory' "$1" ;;
+    *) return 1 ;;
+  esac > /dev/null 2>&1
+}
+# mcp_entry: what we add for Cursor or VS Code, which fill in the variable
+mcp_entry() {
+  # shellcheck disable=SC2016  # ${env:...} is for the assistant, $url for jq
+  jq -cn --arg url "$MCP_URL" --arg tool "$TOOL" '(if $tool == "mcp-vscode" then {type: "http"} else {} end)
+    + {url: $url, headers: {Authorization: "Bearer ${env:TENSORFACTORY_API_KEY}"}}'
+}
 claude_mcp() { claude mcp "$@" > "$TMP/mcp" 2>&1 < /dev/null; }   # what it says is in $TMP/mcp
 # claude_entry: what we add to Claude Code. It runs headersHelper when it connects, so the key stays in our file and the
 # shell needs no variable.
@@ -2059,8 +2081,12 @@ mcp_claude_out() {
   if [ -e "$f" ] && ! jq -e --argjson ours "$(claude_entry)" 'def what: [.url, .headersHelper, .headers];
       .mcpServers.tensorfactory | . == null or what == ($ours | what)' "$f" > /dev/null 2>&1; then
     say "The server named tensorfactory in Claude Code isn't ours any more, so it stays."; return 0; fi
-  claude_mcp remove -s user tensorfactory || have claude \
-    || say "Claude Code isn't on this computer any more, so its settings still name our server."
+  if claude_mcp remove -s user tensorfactory; then return 0; fi
+  if ! have claude; then say "Claude Code isn't on this computer any more, so its settings still name our server."
+  # It also refuses when there is no such server, and then nothing is left to do
+  elif jq -e '.mcpServers.tensorfactory' "$f" > /dev/null 2>&1; then
+    die "Claude Code didn't take our server out: $(tail -1 "$TMP/mcp"). Its record and the key stay, so you can try again."
+  fi
 }
 # mcp_in <assistant>: connect it, in a subshell that takes everything back when it stops halfway, as run_tool does
 mcp_in() {
@@ -2078,7 +2104,10 @@ mcp_in() {
     mkdir -p "$STATE"; : > "$MANIFEST"
     INSTALLING=1
     echo '[]' > "$TMP/all.json"   # jq_set also hands a tool the models
-    # shellcheck disable=SC2016  # ${env:...} is for the assistant to fill in, $url for jq
+    case $1 in codex) c=${CODEX_HOME:-$HOME/.codex}/config.toml ;; *) c=$(mcp_file "$1") ;; esac
+    if mcp_named "$c"; then
+      die "$c already has a server named tensorfactory$([ "$1" != codex ] || echo ', or all its servers on one line'), so I won't touch it."; fi
+    # shellcheck disable=SC2016  # $entry is for jq
     case $1 in
       claude)
         have jq || die "jq is needed to connect Claude Code. Install jq and run me again."
@@ -2088,14 +2117,9 @@ mcp_in() {
         claude_mcp add-json -s user tensorfactory "$(claude_entry)" || die "claude mcp add-json failed: $(tail -1 "$TMP/mcp")"
         remember "$STATE/connected" own; echo claude > "$STATE/connected" ;;
       codex)
-        c=${CODEX_HOME:-$HOME/.codex}/config.toml
-        if toml_names "$c" mcp_servers; then
-          die "$c already has a server named tensorfactory, or all its servers on one line, so I won't touch it."; fi
         printf '[mcp_servers.tensorfactory]\nurl = "%s"\nbearer_token_env_var = "TENSORFACTORY_API_KEY"\n' "$MCP_URL" | append_block "$c" ;;
-      cursor) jq_set "$(mcp_file cursor)" '[["mcpServers","TensorFactory"]]' '.mcpServers.TensorFactory =
-          {url: $url, headers: {Authorization: "Bearer ${env:TENSORFACTORY_API_KEY}"}}' --arg url "$MCP_URL" ;;
-      vscode) jq_set "$(mcp_file vscode)" '[["servers","tensorfactory"]]' '.servers.tensorfactory =
-          {type: "http", url: $url, headers: {Authorization: "Bearer ${env:TENSORFACTORY_API_KEY}"}}' --arg url "$MCP_URL" ;;
+      cursor) jq_set "$c" '[["mcpServers","TensorFactory"]]' '.mcpServers.TensorFactory = $entry' --argjson entry "$(mcp_entry)" ;;
+      vscode) jq_set "$c" '[["servers","tensorfactory"]]' '.servers.tensorfactory = $entry' --argjson entry "$(mcp_entry)" ;;
     esac
     seal
     printf 'when=%s\nmanifest=%s\n' "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" > "$STATE/info"

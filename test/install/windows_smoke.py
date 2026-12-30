@@ -741,6 +741,18 @@ def codex_writes(file):
     file.write_bytes((text[:end] + '\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' + text[end:]).encode())
 
 
+def codex_drops(file, header):
+    """Codex 0.180.0 takes a table out with every comment right above it, ours too. See codex_drops in lib.sh."""
+    lines = file.read_bytes().decode().splitlines(True)
+    first = [line.strip() for line in lines].index(header)
+    last = first + 1
+    while first and re.match(r'#|\s*$', lines[first - 1]):
+        first -= 1
+    while last < len(lines) and not re.match(r'\[|#|\s*$', lines[last]):
+        last += 1
+    file.write_bytes(''.join(lines[:first] + lines[last:]).encode())
+
+
 def check_codex_used(profile):
     """Settings the agent wrote into our blocks stay, and ours still come out."""
     folder = '[projects."/tmp/x"]\ntrust_level = "trusted"\n'
@@ -761,6 +773,21 @@ def check_codex_used(profile):
         file.write_bytes(file.read_bytes().replace(MODEL.encode(), b'gpt-6-sol'))
         profile.run('uninstall', tool, '--yes')
         assert not file.exists(), ascii(file.read_text())
+        # A comment of theirs in our block stays, above a table of theirs.
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        text = file.read_bytes().decode()
+        end = text.rindex('# <<<')
+        file.write_bytes((text[:end] + '# mine\n' + folder + text[end:]).encode())
+        profile.run('uninstall', tool, '--yes')
+        assert file.read_text() == '# mine\n' + folder, ascii(file.read_text())
+        # The file began with a table, and Codex took it out since: the mark that ends our first block went with it.
+        file.write_bytes(b'[mcp_servers.old]\ncommand = "echo"\n\n[mcp_servers.keep]\ncommand = "echo"\n')
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        codex_drops(file, '[mcp_servers.old]')
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        profile.run('uninstall', tool, '--yes')
+        assert file.read_text() == '[mcp_servers.keep]\ncommand = "echo"\n', ascii(file.read_text())
+        file.unlink()
         # The user's choice of provider stays with its model in any order, and so does a model once ours is gone.
         for theirs in ('model_provider = "ollama" # was "tensorfactory"\nmodel = "theirs"\n', 'model = "theirs"\nmodel_provider = "ollama"\n',
                        'model = "theirs"\n', ''):
@@ -883,8 +910,58 @@ def check_mcp(profile, root):
         assert entry() == theirs and not profile.state.exists(), 'Undo removed the server the user made later'
     claude.write_text(before)
 
-    # Codex: a second definition of the server, or of a table written on one line, would stop it from starting.
+    # Codex took our server out itself (codex mcp remove), and our marks beside it with it: all of ours still comes out.
     text = codex.read_bytes()
+    header = '[mcp_servers.tensorfactory]'
+    does = {'setup': ('setup', 'codex', '--yes', '--model', MODEL), 'mcp': ('mcp', 'codex'), 'remove': ('remove', '--yes'),
+            'undo setup': ('uninstall', 'codex', '--yes'), 'undo mcp': ('mcp', '--uninstall', 'codex', '--yes')}
+    for before_it, after_it in ((('mcp',), ('undo mcp',)), (('setup', 'mcp'), ('undo setup', 'undo mcp')),
+                                (('mcp', 'setup'), ('undo mcp', 'undo setup')), (('setup', 'mcp'), ('remove',))):
+        for step in before_it:
+            profile.run(*does[step])
+        codex_drops(codex, header)
+        for step in after_it:
+            profile.run(*does[step])
+        assert codex.read_bytes() == text and not profile.state.exists(), ascii((before_it, after_it, codex.read_bytes()))
+    # Their own server in the place of ours stays: by codex mcp add, or with our address and their own key variable.
+    for theirs in ('url = "https://example.com/mine"\n', f'url = "{url}"\nbearer_token_env_var = "MINE"\n'):
+        profile.run('mcp', 'codex')
+        codex_drops(codex, header)
+        codex.write_bytes(codex.read_bytes().replace(b'# <<<', f'{header}\n{theirs}# <<<'.encode()))
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', 'codex')
+        assert "in Codex CLI isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', 'codex', '--yes')
+        assert codex.read_text().endswith(f'{header}\n{theirs}') and '# <<<' not in codex.read_text(), ascii(codex.read_text())
+        codex.write_bytes(text)
+
+    # Cursor and VS Code: a server of our name that is theirs stays, there before or changed since.
+    vscode.parent.mkdir(parents=True, exist_ok=True)
+    kept = cursor.read_bytes()
+    for name, file, own in (('cursor', cursor, {'mcpServers': {'TensorFactory': {'url': 'u'}}}), ('vscode', vscode, {'servers': {'tensorfactory': {'url': 'u'}}})):
+        file.write_text(json.dumps(own))
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', name)
+        assert json.loads(file.read_text()) == own, 'Replaced the server the user made'
+        file.write_text('{}')
+        profile.run('mcp', name)
+        changed = file.read_text().replace(url, 'https://example.com/mine')
+        file.write_text(changed)
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', name)
+        assert "isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', name, '--yes')
+        assert file.read_text() == changed and not profile.state.exists(), 'Undo changed the server the user edited'
+    cursor.write_bytes(kept)
+    vscode.unlink()
+
+    # Claude Code refuses to take ours out: no success, and the record and the key stay for another try.
+    profile.run('mcp', 'claude')
+    works = (folder / 'fake.py').read_text()
+    (folder / 'fake.py').write_text("import sys\nsys.exit('no luck')\n")
+    for words in (('mcp', '--uninstall', 'claude', '--yes'), ('remove', '--yes')):
+        assert "didn't take our server out: no luck" in profile.expect_refusal(*words)
+        assert (profile.state / 'api_key').exists() and (profile.state / 'installs/mcp-claude/manifest.json').exists()
+    (folder / 'fake.py').write_text(works)
+    profile.run('remove', '--yes')
+    assert not entry() and not profile.state.exists(), 'remove left something'
+
+    # Codex: a second definition of the server, or of a table written on one line, would stop it from starting.
     for form in ('[mcp_servers]\ntensorfactory = { url = "u" }', 'mcp_servers.tensorfactory.url = "u"',
                  '[ mcp_servers . "tensorfactory" ]\nurl = "u"', 'mcp_servers = { docs = { url = "u" } }'):
         codex.write_text(form + '\n')

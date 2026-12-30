@@ -362,7 +362,11 @@ function Invoke-Mcp([string[]]$Names, [switch]$Undo) {
         $entry = '{"type":"http","url":"' + $mcpUrl + '","headers":' + $claudeHeaders + '}'
         if (!(Invoke-ClaudeMcp $claude @('add-json','-s','user','tensorfactory','-') $entry)) { Fail "claude mcp add-json failed: $claudeSaid" }
     }
-    try { Finish-Changes } catch { if ($claude) { Remove-ClaudeMcp }; throw }
+    try { Finish-Changes } catch {
+        $why = $_
+        if ($claude) { try { Remove-ClaudeMcp } catch { Say "$_".Replace('tf:', '') } }
+        throw $why
+    }
     $next = @{ claude = 'To check it: claude mcp list'; codex = 'To check it, start codex and type /mcp'
         cursor = 'Restart Cursor to use it'; vscode = 'To check it, run "MCP: List Servers" in VS Code' }
     foreach ($name in $Names) {
@@ -413,8 +417,8 @@ function Invoke-Uninstall([string[]]$Names, [switch]$All, [switch]$Pick) {
             $file.AfterAccess = $reusedKey.access
         }
     }
+    if ($selected -contains 'mcp-claude') { Remove-ClaudeMcp }   # before the records go: when it fails, all stays for another try
     Finish-Changes
-    if ($selected -contains 'mcp-claude') { Remove-ClaudeMcp }
     if ($revoke) { Invoke-Revoke $revoke }
     elseif ($drop -and $hasKey) { Say 'Deleted the saved key. It may still be active. Revoke it at https://tensorfactory.ai/settings/keys.' }
     foreach ($name in $labels) { Say "Took TensorFactory out of $name." }
@@ -571,7 +575,7 @@ function Invoke-Installer {
     if ($PSVersionTable.PSEdition -eq 'Desktop' -and $PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1) {
         $modules = "$PSHOME\Modules"
         Import-Module "$modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -Scope Local -Cmdlet Join-Path,Start-Process
-        Import-Module "$modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -Scope Local -Cmdlet ConvertFrom-Json,ConvertTo-Json,Read-Host,Select-Object,Sort-Object,Start-Sleep
+        Import-Module "$modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -Scope Local -Cmdlet ConvertFrom-Json,ConvertTo-Json,Out-String,Read-Host,Select-Object,Sort-Object,Start-Sleep
         Import-Module "$modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -Scope Local -Cmdlet Get-Acl,Set-Acl
     }
     if ($command -eq 'update') { Invoke-Update; return }   # needs no key and no records

@@ -283,38 +283,65 @@ function Add-Block($Doc, [string]$Body, [int]$Offset = -1, [string]$Prefix = '#'
 }
 
 function Remove-Blocks($File, [string]$Text) {
+    $rest = $Text
     foreach ($part in $File.parts) {
         $pattern = '(?ms)^' + [regex]::Escape($part.begin) + '\r?\n.*?^' + [regex]::Escape($part.end) + '(?:\r?\n|$)'
-        $blocks = [regex]::Matches($Text, $pattern)
-        $rest = ''
-        if ($blocks.Count -eq 1 -and $Tool -in 'codex','interpreter','mcp-codex') { $rest = Get-TomlRest $blocks[0].Value ($blocks[0].Index -gt 0) }
-        elseif ($blocks.Count -ne 1 -or (Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
+        $blocks = [regex]::Matches($rest, $pattern)
+        if ($blocks.Count -ne 1 -or (Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
+            if ($Tool -in 'codex','interpreter','mcp-codex') { return Get-TomlRest $Text $File.parts }
             Fail "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
         }
-        $Text = $Text.Remove($blocks[0].Index, $blocks[0].Length).Insert($blocks[0].Index, $rest)
+        $rest = $rest.Remove($blocks[0].Index, $blocks[0].Length)
     }
-    return $Text
+    return $rest
 }
 
-# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
-# /model, an MCP server. This gives what is in a block besides the keys and tables we wrote. The model is ours only while
-# our provider is in the block: one the user switched to stays, with its model, in whichever order they are.
-function Get-TomlRest([string]$Block, [bool]$After) {
-    $mine = if ($Tool -like 'mcp-*') { 'mcp_servers' } else { 'model_providers' }
-    $table = $false; $ours = $false
-    $lines = @($Block.TrimEnd() -split '\r?\n' | Select-Object -Skip 1 | Select-Object -SkipLast 1)   # without the markers
-    $root = @(foreach ($line in $lines) { if ($line -match '^\s*\[') { break }; $line })
-    $used = [bool]($root -cmatch '^model_provider\s*=\s*["'']tensorfactory["'']')
-    $rest = @(foreach ($line in $lines) {
-        if ($line -match '^\s*\[') { $table = $true; $ours = $line -match "^\s*\[$mine\.tensorfactory[\].]" }
-        if ($table) { if (!$ours) { $line }; continue }
-        if ($line -match '^(model_provider|model)\s*=') { if (!$used) { $line }; continue }
-        if ($line -notmatch '^(model_context_window|harness)\s*=|^$') { $line }
-    })
-    if (!$rest.Count) { return '' }
-    $nl = if ($Block.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $gap = if ($After -and $rest[0] -match '^\s*\[') { $nl } else { '' }
-    return $gap + ($rest -join $nl) + $nl
+# Codex and its fork Open Interpreter write into our blocks (a folder the user trusts, a pick in /model, an MCP server) and
+# take our marks out with a table beside them, as `codex mcp remove` does. This gives the text without our marks, keys and
+# tables, and with all the rest, wherever it is. With a mark missing it looks for ours in the whole text. The model is ours
+# only while our provider is there: one the user switched to stays, with its model. The MCP server is ours only with our
+# address and our key variable. The text is read twice, as the order of the lines is free. As toml_rest in install.sh.
+function Get-TomlRest([string]$Text, $Parts) {
+    $mcp = $Tool -like 'mcp-*'
+    $header = if ($mcp) { '^\s*\[mcp_servers\.tensorfactory[\].]' } else { '^\s*\[model_providers\.tensorfactory[\].]' }
+    $begins = @($Parts | ForEach-Object { $_.begin })
+    $ends = @($Parts | ForEach-Object { $_.end })
+    $lines = [regex]::Split($Text, '(?<=\n)')   # each with its line end
+    $nl = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $open = $false; $all = $false; $marks = 0; $table = $false; $named = $false
+    $used = $false; $address = $false; $keyed = $false
+    foreach ($raw in $lines) {
+        $line = $raw.TrimEnd()
+        if ($begins -ccontains $line) { if ($open) { $all = $true }; $open = $true; $marks++ }
+        elseif ($ends -ccontains $line) { if (!$open) { $all = $true }; $open = $false }
+        elseif ($line -match '^\s*\[') { $table = $true; $named = $line -cmatch $header }
+        elseif (!$table) { if ($line -cmatch '^model_provider\s*=\s*["'']tensorfactory["'']') { $used = $true } }
+        elseif ($named -and $line -cmatch ('^\s*url\s*=\s*["'']' + [regex]::Escape($mcpUrl) + '["'']')) { $address = $true }
+        elseif ($named -and $line -cmatch '^\s*bearer_token_env_var\s*=\s*["'']TENSORFACTORY_API_KEY["'']') { $keyed = $true }
+    }
+    if ($open -or $marks -ne $begins.Count) { $all = $true }
+    $mine = !$mcp -or ($address -and $keyed)
+    $rest = New-Object Text.StringBuilder
+    $open = $false; $table = $false; $named = $false; $cut = $false; $loose = $true
+    foreach ($raw in $lines) {
+        if (!$raw) { continue }
+        $line = $raw.TrimEnd()
+        if ($begins -ccontains $line) { $open = $true; $cut = $true; continue }
+        if ($ends -ccontains $line) { $open = $false; $cut = $true; continue }
+        $head = $line -match '^\s*\['
+        if ($head) { $table = $true; $named = $line -cmatch $header }
+        if ($all -or $open) {
+            $ours = if ($table) { $named -and $mine -and $line -notmatch '^\s*#' }
+                elseif ($mcp) { $false }
+                elseif ($line -cmatch '^(model_provider|model)\s*=') { $used }
+                else { $line -cmatch '^(model_context_window|harness)\s*=' -or (!$line -and (!$all -or !$rest.Length)) }
+            if ($ours) { $cut = $true; continue }
+            if ($head -and $cut -and $rest.Length -and !$loose) { [void]$rest.Append($nl) }
+        }
+        [void]$rest.Append($raw)
+        $cut = $false; $loose = $line -match '^\s*(#|$)'
+    }
+    return $rest.ToString()
 }
 
 # $All: the models a tool's own list can get (Get-AllModels). The record counts those the tool got.
@@ -376,6 +403,7 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
         }
         $edit.After = $utf8.GetBytes($text)
         if ($file.kind -eq 'block' -and !$text -and $null -eq $old) { $edit.After = $null }   # nothing left of a file setup made
+        if (Test-McpName $Tool $text $file.path) { Say "The server named tensorfactory in $($assistants[$Tool.Substring(4)]) isn't ours any more, so it stays." }
     }
     (Get-Edit (Join-Path $dir 'manifest.json')).After = $null
     (Get-Edit (Join-Path $dir 'manifest.sha256')).After = $null

@@ -122,6 +122,24 @@ tf uninstall codex
 printf 'model_reasoning_effort = "high"\napproval_policy = "on-request"\n\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
 check "used: only ours is gone" same "$C" "$HOME/want"
 
+# a comment of theirs in our block, above a table of theirs
+new_home; paths
+tf setup codex
+printf '# mine\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
+awk -v w="$HOME/want" '{ print } /^args = / { while ((getline line < w) > 0) print line }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+tf uninstall codex
+check "their comment in our block stays" same "$C" "$HOME/want"
+
+# the file began with a table, and Codex took it out since: the mark that ends our first block went with it
+new_home; paths; mkdir -p "$HOME/.codex"
+printf '[mcp_servers.old]\ncommand = "echo"\n\n[mcp_servers.keep]\ncommand = "echo"\n' > "$C"
+tf setup codex; codex_drops "$C" '[mcp_servers.old]'
+tf setup codex
+check "first table gone: a second setup works" [ "$(grep -c '^model_provider = "tensorfactory"$' "$C")" = 1 ]
+tf uninstall codex
+printf '[mcp_servers.keep]\ncommand = "echo"\n' > "$HOME/want"
+check "first table gone: only ours comes out" same "$C" "$HOME/want"
+
 # only /model was used in a file that setup made: nothing is left to keep
 new_home; paths
 tf setup codex; sed 's/^model = .*/model = "gpt-6-sol"/' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"

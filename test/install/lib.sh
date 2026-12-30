@@ -58,6 +58,14 @@ codex_writes() {
   cat "$HOME/x" > "$1"
 }
 
+# codex_drops <config.toml> <[table]>: Codex 0.180.0 takes a table out with every comment right above it, ours too
+codex_drops() {
+  awk -v t="$2" '{ l[NR] = $0; if ($0 == t) h = NR }
+    END { a = h; while (a > 1 && l[a - 1] ~ /^(#.*)?$/) a--; z = h; while (z < NR && l[z + 1] !~ /^(\[.*|#.*)?$/) z++
+      for (i = 1; i <= NR; i++) if (i < a || i > z) print l[i] }' "$1" > "$HOME/x"
+  cat "$HOME/x" > "$1"
+}
+
 done_tests() {
   printf '%s: %d cases, %d failed\n' "$(basename "$0" .sh)" "$CASES" "$FAILS"
   [ "$FAILS" -eq 0 ]

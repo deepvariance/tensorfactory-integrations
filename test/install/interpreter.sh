@@ -56,12 +56,13 @@ tf interpreter; codex_writes "$C"; tf interpreter --uninstall
 printf 'model_reasoning_effort = "high"\n\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
 check "used: only ours is gone" same "$C" "$HOME/want"
 
-# the first begin marker was deleted by hand (a stray end marker): uninstall leaves the file alone
-new_home; paths; seed
-tf interpreter
-awk 'index($0, ">>> tensorfactory") && !d { d = 1; next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"; cp "$C" "$HOME/broken"
-if sh "$SCRIPT" interpreter --uninstall > "$HOME/out" 2>&1; then fail "stray end marker refused" "it ran"; else ok "stray end marker refused"; fi
-check "stray end marker: file left as it is" same "$C" "$HOME/broken"
-check "stray end marker: user told" grep -q "isn't intact" "$HOME/out"
+# any one of our four marks is gone, or all of them: ours still comes out, and only that
+for gone in 1 2 3 4 all; do
+  new_home; paths; seed; cp "$C" "$HOME/orig"
+  tf interpreter
+  awk -v g="$gone" '/^# (>>>|<<<) tensorfactory/ { m++; if (g == "all" || g == m) next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  tf interpreter --uninstall
+  check "mark $gone gone: the file is back" same "$C" "$HOME/orig"
+done
 
 done_tests
