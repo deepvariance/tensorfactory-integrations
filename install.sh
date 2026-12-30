@@ -1246,12 +1246,13 @@ toml_rest() {
       index($0, e) { open = 0; next }
       NR == FNR {
         if (/^[[:space:]]*\[/) table = 1
-        if (open && !table && /^model_provider[[:space:]]*=/ && index($0, "\"tensorfactory\"")) used = 1
+        if (open && !table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
         next
       }
       !open { out(); next }
       /^[[:space:]]*\[/ {
-        table = 1; ours = index($0, "[" t ".tensorfactory]") || index($0, "[" t ".tensorfactory.")
+        table = 1; at = $0; sub(/^[[:space:]]*/, "", at)
+        ours = index(at, "[" t ".tensorfactory]") == 1 || index(at, "[" t ".tensorfactory.") == 1
         if (!ours && n && !blank) print ""
       }
       table { if (!ours) out(); next }

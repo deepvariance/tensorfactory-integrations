@@ -762,7 +762,8 @@ def check_codex_used(profile):
         profile.run('uninstall', tool, '--yes')
         assert not file.exists(), ascii(file.read_text())
         # The user's choice of provider stays with its model in any order, and so does a model once ours is gone.
-        for theirs in ('model_provider = "ollama"\nmodel = "theirs"\n', 'model = "theirs"\nmodel_provider = "ollama"\n', 'model = "theirs"\n', ''):
+        for theirs in ('model_provider = "ollama" # was "tensorfactory"\nmodel = "theirs"\n', 'model = "theirs"\nmodel_provider = "ollama"\n',
+                       'model = "theirs"\n', ''):
             profile.run('setup', tool, '--yes', '--model', MODEL)
             text = re.sub(r'(?m)^(model_provider|model_context_window|harness) = .*\n', '', file.read_bytes().decode())
             file.write_bytes(re.sub(r'(?m)^model = .*\n', lambda _: theirs, text).encode())

@@ -304,7 +304,7 @@ function Get-TomlRest([string]$Block, [bool]$After) {
     $table = $false; $ours = $false
     $lines = @($Block.TrimEnd() -split '\r?\n' | Select-Object -Skip 1 | Select-Object -SkipLast 1)   # without the markers
     $root = @(foreach ($line in $lines) { if ($line -match '^\s*\[') { break }; $line })
-    $used = [bool]($root -match '^model_provider\s*=.*"tensorfactory"')
+    $used = [bool]($root -cmatch '^model_provider\s*=\s*["'']tensorfactory["'']')
     $rest = @(foreach ($line in $lines) {
         if ($line -match '^\s*\[') { $table = $true; $ours = $line -match "^\s*\[$mine\.tensorfactory[\].]" }
         if ($table) { if (!$ours) { $line }; continue }

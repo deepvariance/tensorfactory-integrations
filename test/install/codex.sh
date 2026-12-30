@@ -44,7 +44,8 @@ check "switched provider: stays, with its model" [ "$(head -2 "$C" | tr '\n' ' '
 check "switched provider: their settings stay" [ "$(sed 1,2d "$C")" = "$(cat "$FIX/codex/config.toml")" ]
 
 # their choice stays in any order, and so does a model once our provider is gone. A block they emptied leaves nothing
-for theirs in 'model = "theirs"\nmodel_provider = "ollama"\n' 'model = "theirs"\n' ''; do
+for theirs in 'model = "theirs"\nmodel_provider = "ollama"\n' 'model_provider = "ollama" # was "tensorfactory"\nmodel = "theirs"\n' \
+  'model = "theirs"\n' ''; do
   new_home; paths; seed
   tf codex
   awk -v t="$theirs" '/^model = / { printf "%s", t; next } !/^(model_provider|model_context_window) = /' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
