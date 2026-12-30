@@ -43,6 +43,16 @@ tf remove --yes
 check "switched provider: stays, with its model" [ "$(head -2 "$C" | tr '\n' ' ')" = 'model_provider = "ollama" model = "theirs" ' ]
 check "switched provider: their settings stay" [ "$(sed 1,2d "$C")" = "$(cat "$FIX/codex/config.toml")" ]
 
+# their choice stays in any order, and so does a model once our provider is gone. A block they emptied leaves nothing
+for theirs in 'model = "theirs"\nmodel_provider = "ollama"\n' 'model = "theirs"\n' ''; do
+  new_home; paths; seed
+  tf codex
+  awk -v t="$theirs" '/^model = / { printf "%s", t; next } !/^(model_provider|model_context_window) = /' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  tf uninstall codex
+  { printf '%b' "$theirs"; cat "$FIX/codex/config.toml"; } > "$HOME/want"
+  check "their choice stays: ${theirs:-none}" same "$C" "$HOME/want"
+done
+
 # our provider in a form that isn't a table, or all providers on one line: a second definition stops Codex from starting
 for form in '[model_providers]\ntensorfactory = { name = "x" }' 'model_providers = { x = { name = "x" } }'; do
   new_home; paths; mkdir -p "$HOME/.codex"

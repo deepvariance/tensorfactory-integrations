@@ -297,17 +297,18 @@ function Remove-Blocks($File, [string]$Text) {
 }
 
 # Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
-# /model, an MCP server. This gives what is in a block besides the keys and tables we wrote. When the user switched to
-# another provider in it, that one stays, with its model.
+# /model, an MCP server. This gives what is in a block besides the keys and tables we wrote. The model is ours only while
+# our provider is in the block: one the user switched to stays, with its model, in whichever order they are.
 function Get-TomlRest([string]$Block, [bool]$After) {
     $mine = if ($Tool -like 'mcp-*') { 'mcp_servers' } else { 'model_providers' }
-    $table = $false; $ours = $false; $other = $false
-    $lines = @($Block.TrimEnd() -split '\r?\n')
-    $rest = @(foreach ($line in $lines[1..($lines.Count - 2)]) {
+    $table = $false; $ours = $false
+    $lines = @($Block.TrimEnd() -split '\r?\n' | Select-Object -Skip 1 | Select-Object -SkipLast 1)   # without the markers
+    $root = @(foreach ($line in $lines) { if ($line -match '^\s*\[') { break }; $line })
+    $used = [bool]($root -match '^model_provider\s*=.*"tensorfactory"')
+    $rest = @(foreach ($line in $lines) {
         if ($line -match '^\s*\[') { $table = $true; $ours = $line -match "^\s*\[$mine\.tensorfactory[\].]" }
         if ($table) { if (!$ours) { $line }; continue }
-        if ($line -match '^model_provider\s*=') { $other = $line -notmatch '"tensorfactory"' }
-        if ($line -match '^(model_provider|model)\s*=') { if ($other) { $line }; continue }
+        if ($line -match '^(model_provider|model)\s*=') { if (!$used) { $line }; continue }
         if ($line -notmatch '^(model_context_window|harness)\s*=|^$') { $line }
     })
     if (!$rest.Count) { return '' }

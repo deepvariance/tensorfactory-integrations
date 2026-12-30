@@ -1236,23 +1236,28 @@ marked_lines() {
 block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
 # Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
 # /model, an MCP server. toml_rest prints the file without the keys and tables we wrote, and with all the rest, wherever
-# it is. When the user switched to another provider in our block, that one stays, with its model.
+# it is. The model is ours only while our provider is in the block: one the user switched to stays, with its model. So the
+# file is read twice, as their order is free.
 toml_rest() {
   case $TOOL in mcp-*) t=mcp_servers ;; *) t=model_providers ;; esac
   awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" '
       function out() { print; n++; blank = $0 == "" }
       index($0, b) { open = 1; table = 0; next }
       index($0, e) { open = 0; next }
+      NR == FNR {
+        if (/^[[:space:]]*\[/) table = 1
+        if (open && !table && /^model_provider[[:space:]]*=/ && index($0, "\"tensorfactory\"")) used = 1
+        next
+      }
       !open { out(); next }
       /^[[:space:]]*\[/ {
         table = 1; ours = index($0, "[" t ".tensorfactory]") || index($0, "[" t ".tensorfactory.")
         if (!ours && n && !blank) print ""
       }
       table { if (!ours) out(); next }
-      /^model_provider[[:space:]]*=/ { other = !index($0, "\"tensorfactory\"") }
-      /^(model_provider|model)[[:space:]]*=/ { if (other) out(); next }
+      /^(model_provider|model)[[:space:]]*=/ { if (!used) out(); next }
       /^(model_context_window|harness)[[:space:]]*=/ || $0 == "" { next }
-      { out() }' "$1"
+      { out() }' "$1" "$1"
 }
 
 # Prepare edits before touching any file. A damaged block must leave the whole tool and its manifest retriable.
