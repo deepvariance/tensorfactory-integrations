@@ -2,8 +2,11 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
-## Unreleased
+## 0.7.2 (2026-12-30)
 
+- Fixed: `tf uninstall codex`, `tf remove` and a second `tf setup codex` stopped with "block isn't intact" once Codex had
+  saved something of its own, such as a folder you trust. The same for Open Interpreter. Now our settings come out and
+  yours stay. One case still stops: your file began with a table and Codex has removed that table since.
 - Fixed: `generate()` and `video()` stopped at the first failed answer while they waited, and the finished file was lost
   although it was charged. They now ask again for up to 20 minutes after a lost connection or a 429, and for 2 minutes
   when the API answers only 5xx.

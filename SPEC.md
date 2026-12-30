@@ -516,6 +516,11 @@ needs the menu:
   If a marked block is damaged or edited, uninstall fails and keeps that tool's files and records for a retry.
   Move your changes outside the block and restore the original block and markers first. Older manifests with
   `mark` but no block checksum can detect missing or misordered markers, not edits inside an intact pair.
+  Codex CLI and Open Interpreter are the exception, because they write into our blocks themselves: a new root key or table
+  goes before the comment that ends the last one (a trusted folder, an MCP server, a pick in `/model`; seen in Codex
+  0.179.0). When such a block changed, only the keys and tables we wrote come out (`toml_rest`, `Get-TomlRest`) and the rest
+  stays. A provider the user switched to in it stays with its model. Unpaired markers still stop it: Codex takes the
+  comments above a table out with it, so our first end marker goes when it removes the table the file began with.
   Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
   that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
   and prints the path.

@@ -1207,6 +1207,30 @@ marked_lines() {
       END { if (open || bad || !n) exit 3 }' "$1"
 }
 block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
+# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
+# /model, an MCP server. toml_rest prints the file without the keys and tables we wrote, and with all the rest, wherever
+# it is. The model is ours only while our provider is in the block: one the user switched to stays, with its model. So the
+# file is read twice, as their order is free.
+toml_rest() {
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+      function out() { print; n++; loose = /^[[:space:]]*(#|$)/ }
+      index($0, b) { open = 1; table = 0; next }
+      index($0, e) { open = 0; next }
+      NR == FNR {
+        if (/^[[:space:]]*\[/) table = 1
+        if (open && !table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
+        next
+      }
+      !open { out(); next }
+      /^[[:space:]]*\[/ {
+        table = 1; ours = /^[[:space:]]*\[model_providers\.tensorfactory[].]/
+        if (!ours && n && !loose) print ""
+      }
+      table { if (!ours || /^[[:space:]]*#/) out(); next }
+      /^(model_provider|model)[[:space:]]*=/ { if (!used) out(); next }
+      /^(model_context_window|harness)[[:space:]]*=/ || $0 == "" { next }
+      { out() }' "$1" "$1"
+}
 
 # Prepare edits before touching any file. A damaged block must leave the whole tool and its manifest retriable.
 prepare_undo() {
@@ -1222,7 +1246,17 @@ prepare_undo() {
       own) : > "$staged" ;;
       json*) have jq || die "jq is needed to undo $p"
         if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
-      mark*) if ! marked_lines "$p" 0 > "$staged" || { [ "$k" != mark ] && [ "$k" != "mark $(block_sum "$p")" ]; }; then
+      mark*) intact=1
+             if ! marked_lines "$p" 0 > "$staged"; then intact=''
+             elif [ "$k" != "mark $(block_sum "$p")" ]; then
+               case $TOOL in
+                 codex|interpreter) toml_rest "$p" > "$staged"
+                   # Nothing left of a file that setup made: no staged copy, so undo_files deletes it
+                   if [ "$b" = absent ] && [ ! -s "$staged" ]; then rm -f "$staged"; fi ;;
+                 *) [ "$k" = mark ] || intact='' ;;
+               esac
+             fi
+             if [ -z "$intact" ]; then
                say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
                return 1
              fi ;;
