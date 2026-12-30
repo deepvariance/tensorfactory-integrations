@@ -284,16 +284,24 @@ function Add-Block($Doc, [string]$Body, [int]$Offset = -1, [string]$Prefix = '#'
 
 function Remove-Blocks($File, [string]$Text) {
     $rest = $Text
+    $inside = ''
+    $script:cutBlock = $false
     foreach ($part in $File.parts) {
         $pattern = '(?ms)^' + [regex]::Escape($part.begin) + '\r?\n.*?^' + [regex]::Escape($part.end) + '(?:\r?\n|$)'
         $blocks = [regex]::Matches($rest, $pattern)
-        if ($blocks.Count -ne 1 -or (Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
-            if ($Tool -in 'codex','interpreter','mcp-codex') { return Get-TomlRest $Text $File.parts }
-            Fail "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
-        }
+        if ($blocks.Count -ne 1) { $script:cutBlock = $true; $inside = $Text; break }
+        $inside += $blocks[0].Value
+        if ((Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) { $script:cutBlock = $true }
         $rest = $rest.Remove($blocks[0].Index, $blocks[0].Length)
     }
-    return $rest
+    if (!$cutBlock) { return $rest }
+    # In doubt it stays as it is: text of several lines can look like anything, and when the rest still names our provider,
+    # we didn't find all of ours.
+    if ($Tool -in 'codex','interpreter','mcp-codex' -and $inside -notmatch '"""|''''''') {
+        $rest = Get-TomlRest $Text $File.parts
+        if ($Tool -eq 'mcp-codex' -or $rest -cnotmatch '(?m)^[^#\r\n]*model_provider["'']?[ \t]*=[ \t]*["'']tensorfactory["'']') { return $rest }
+    }
+    Fail "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
 }
 
 # Codex and its fork Open Interpreter write into our blocks (a folder the user trusts, a pick in /model, an MCP server) and
@@ -396,7 +404,15 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
         $text = Get-Text $edit.After
         switch ($file.kind) {
             'json' { $text = Undo-Json $file $text (Get-Text $old) }
-            'block' { $text = Remove-Blocks $file $text }
+            'block' {
+                $text = Remove-Blocks $file $text
+                if ($cutBlock) {
+                    # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now.
+                    $copy = Join-Path $archive ([IO.Path]::GetFileName($file.path))
+                    (Get-Edit $copy).After = $edit.After
+                    Say "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it is now at $copy."
+                }
+            }
             'own' {
                 if ($file.private) { Fail "The key file at $($file.path) was edited. Restore it before retrying." }
                 Say "Kept $($file.path) because you edited it after setup."

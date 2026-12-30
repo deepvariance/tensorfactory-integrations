@@ -798,6 +798,41 @@ def check_codex_used(profile):
             left = file.read_text() if file.exists() else ''
             assert left == theirs, ascii((theirs, left))
             file.unlink(missing_ok=True)
+    # In doubt the file stays as it is: text of several lines in our block, or our provider in a form we don't take out.
+    file = profile.home / TARGETS['codex']
+    ours = 'model_provider = "tensorfactory"'
+    for new in (ours + '\nnotes = """\nmodel = mine\n\n[not a table]\n"""', ours + "\nnotes = '''\nharness = x\n'''", '  ' + ours,
+                '"model_provider" = "tensorfactory"', 'notify = [\n  ["a"],\n]\n' + ours):
+        profile.run('setup', 'codex', '--yes', '--model', MODEL)
+        good = file.read_bytes()
+        file.write_bytes(good.replace(ours.encode(), new.encode(), 1))
+        changed = file.read_bytes()
+        for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
+            assert "isn't intact" in profile.expect_refusal(*words), new
+            assert file.read_bytes() == changed, new
+        file.write_bytes(good)
+        profile.run('uninstall', 'codex', '--yes')
+    # Outside our blocks such text is no reason, but with a mark missing the whole file is searched, and then it is.
+    file.write_bytes(b'notes = """\n[x]\n"""\n')
+    profile.run('setup', 'codex', '--yes', '--model', MODEL)
+    good = file.read_bytes()
+    file.write_bytes(re.sub(rb'(?m)^# <<<.*\n', b'', good))
+    changed = file.read_bytes()
+    assert "isn't intact" in profile.expect_refusal('uninstall', 'codex', '--yes') and file.read_bytes() == changed
+    file.write_bytes(good)
+    codex_writes(file)
+    profile.run('uninstall', 'codex', '--yes')
+    assert b'notes = """\n[x]\n"""\n' in file.read_bytes(), ascii(file.read_text())
+    file.unlink()
+    # What a person added to our own table goes with our lines, so a copy of the file is kept and named.
+    for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
+        profile.run('setup', 'codex', '--yes', '--model', MODEL)
+        file.write_bytes(file.read_bytes().replace(b'wire_api', b'http_headers = { mine = "1" }\nwire_api'))
+        changed = file.read_bytes()
+        copy = re.search(r'as it is now at (.+?config\.toml)\.', profile.run(*words).replace('\n', ''))
+        assert copy and Path(copy.group(1)).read_bytes() == changed, words
+        assert not file.exists() or b'http_headers' not in file.read_bytes(), words
+    profile.run('uninstall', 'codex', '--yes')
     # Open Interpreter gets only harness = "" from us: another harness and a context size are theirs, with our marks or without.
     file, theirs = profile.home / TARGETS['interpreter'], 'harness = "mine"\nmodel_context_window = 65536\n'
     for marks in (True, False):

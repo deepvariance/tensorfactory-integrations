@@ -169,6 +169,23 @@ for theirs in 'url = "https://example.com/mine"' 'url = "https://tensorfactory.a
   done
 done
 
+# what they added to our entry goes with it, so a copy is kept and named. In doubt the file stays as it is
+for c in 'mcp --uninstall codex' 'mcp codex'; do
+  seed
+  tf mcp codex; awk '{ print } /^bearer_token_env_var = / { print "startup_timeout_sec = 30" }' "$X" > "$HOME/x"; cat "$HOME/x" > "$X"
+  # shellcheck disable=SC2086
+  tf $c
+  check "codex, added to our entry, $c: the copy is named and is the file" \
+    same "$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")" "$HOME/x"
+done
+seed
+tf mcp codex; awk '{ print } /^bearer_token_env_var = / { print "notes = \"\"\"\n[x]\n\"\"\"" }' "$X" > "$HOME/x"; cat "$HOME/x" > "$X"
+for c in 'mcp --uninstall codex' 'mcp codex' 'remove --yes'; do
+  # shellcheck disable=SC2086
+  check "codex, text of several lines in our entry, $c: fails" fails $c
+  check "codex, text of several lines in our entry, $c: untouched" same "$X" "$HOME/x"
+done
+
 # remove with a setup and the server in one file, in either order: neither comes back without its key
 for order in 'setup mcp' 'mcp setup'; do
   seed

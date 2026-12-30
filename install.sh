@@ -1279,7 +1279,7 @@ prepare_undo() {
   while IFS='	' read -r p b s k; do
     row=$((row + 1)); staged=$TMP/undo-$TOOL-$row
     # A failed repair can roll back a new manifest for this same tool and row in the same invocation.
-    if [ -e "$staged" ]; then rm -f "$staged"; fi
+    rm -f "$staged" "$staged.cut"
     [ "$b" = absent ] || [ -f "$b" ] || die "Missing backup for $p. Restore $b and try again."
     [ -e "$p" ] && [ "$(sum_of "$p")" != "$s" ] || continue
     if [ "$b" != absent ] && cmp -s "$p" "$b"; then continue; fi
@@ -1287,26 +1287,40 @@ prepare_undo() {
       own) : > "$staged" ;;
       json*) have jq || die "jq is needed to undo $p"
         if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
-      mark*) paired=1; marked_lines "$p" 0 > "$staged" || paired=''
+      mark*) paired=1 intact=1; marked_lines "$p" 0 > "$staged" || paired=''
              if [ -z "$paired" ] || [ "$k" != "mark $(block_sum "$p")" ]; then
                case $TOOL in
                  codex|interpreter|mcp-codex) toml_rest "$p" > "$staged"
+                   # In doubt it stays as it is: text of several lines can look like anything, and when the rest still
+                   # names our provider, we didn't find all of ours
+                   if if [ -n "$paired" ]; then marked_lines "$p" 1; else cat "$p"; fi | grep -qE "\"\"\"|'''"; then intact=''
+                   elif [ "$TOOL" != mcp-codex ] &&
+                     grep -qE "^[^#]*model_provider[\"']?[[:space:]]*=[[:space:]]*[\"']tensorfactory[\"']" "$staged"; then intact=''
+                   else : > "$staged.cut"; fi
                    # Nothing left of a file that setup made: no staged copy, so undo_files deletes it
                    if [ "$b" = absent ] && [ ! -s "$staged" ]; then rm -f "$staged"; fi ;;
-                 *) if [ -z "$paired" ] || [ "$k" != mark ]; then
-                      say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
-                      return 1
-                    fi ;;
+                 *) if [ -z "$paired" ] || [ "$k" != mark ]; then intact=''; fi ;;
                esac
+             fi
+             if [ -z "$intact" ]; then
+               say "The TensorFactory block in $p isn't intact. I left ${TOOL#mcp-} alone. Move your edits outside the block, restore its original lines and markers, then try again."
+               return 1
              fi ;;
     esac
   done < "$MANIFEST"
 }
 
 undo_files() {
-  kept='' archive='' row=0
+  kept='' copies='' archive='' row=0
   while IFS='	' read -r p b _ k; do
     row=$((row + 1)); staged=$TMP/undo-$TOOL-$row
+    if [ -f "$staged.cut" ]; then
+      # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now
+      [ -n "$archive" ] || archive=$(mktemp -d "$CONF_HOME/tensorfactory-backup.XXXXXX")
+      cp -p "$p" "$archive/"
+      copies="$copies
+  $p (as it was just now: $archive/${p##*/})"
+    fi
     if [ ! -f "$staged" ]; then
       # Untouched or missing: restore original bytes before doctor can make a new backup.
       if [ "$b" = absent ]; then rm -f "$p"; else mkdir -p "$(dirname "$p")"; cp -p "$b" "$p"; fi
@@ -1329,7 +1343,8 @@ undo_files() {
       fi
     fi
   done < "$MANIFEST"
-  if [ -n "$archive" ]; then mv "$STATE/backup" "$archive/$TOOL"; fi
+  kept=$copies$kept
+  if [ -n "$archive" ] && [ "${1:-}" != repair ] && [ -d "$STATE/backup" ]; then mv "$STATE/backup" "$archive/$TOOL"; fi
 }
 
 uninstall() {
@@ -1528,6 +1543,8 @@ run_tool() {
       prepare_undo || exit 1
       keep_setup
       uninstall repair > /dev/null
+      # On the error output: doctor throws the other away
+      [ -z "$copies" ] || say "Our lines in $TOOL's settings were changed after setup. I put them in again and kept a copy:$copies" >&2
       # shellcheck disable=SC2030,SC2031  # on purpose: the model is this tool's alone, not the next one's
       if [ -z "$ASKED" ] && [ -n "$had" ] && [ "$had" != "$MODEL" ] && listed "$had"; then MODEL=$had; pick_model; fi
     fi
@@ -2105,6 +2122,7 @@ mcp_in() {
       prepare_undo || exit 1
       [ "$1" = claude ] || keep_setup   # Claude Code's entry isn't in a file we could put back
       uninstall repair > /dev/null
+      [ -z "$copies" ] || say "Our lines in $1's settings were changed since. I put them in again and kept a copy:$copies" >&2
     fi
     mkdir -p "$STATE"; : > "$MANIFEST"
     INSTALLING=1
