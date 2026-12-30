@@ -2,7 +2,7 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
-## Unreleased
+## 0.8.0 (2026-12-30)
 
 - New: `tf mcp` connects Claude Code, Codex CLI, Cursor or VS Code to the TensorFactory MCP server, so your assistant can
   use our tools. `tf mcp --uninstall` takes it out again.
