@@ -831,6 +831,28 @@ def check_codex_used(profile):
     profile.run('uninstall', 'codex', '--yes')
     assert b'notes = """\n[x]\n"""\n' in file.read_bytes(), ascii(file.read_text())
     file.unlink()
+    # A table under ours outside our marks goes with ours: alone, Codex doesn't start with it. Spelled another way: refused.
+    for name in ('[model_providers.tensorfactory.http_headers]', '[model_providers."tensorfactory".http_headers]'):
+        file.write_bytes(b'approval_policy = "on-request"\n')
+        profile.run('setup', 'codex', '--yes', '--model', MODEL)
+        good = file.read_bytes()
+        file.write_bytes(good + f'\n{name}\nmine = "1"\n'.encode())
+        changed = file.read_bytes()
+        if '"' in name:
+            assert "isn't intact" in profile.expect_refusal('uninstall', 'codex', '--yes') and file.read_bytes() == changed, name
+            file.write_bytes(good)
+        assert ('as it was at' in profile.run('uninstall', 'codex', '--yes')) == ('"' not in name), name
+        assert file.read_text().strip() == 'approval_policy = "on-request"', ascii(file.read_text())
+    # The top block deleted by hand: another provider's model and context size are the user's.
+    file.unlink()
+    profile.run('setup', 'codex', '--yes', '--model', MODEL)
+    theirs = 'model = "mine"\nmodel_context_window = 400000\n'
+    text = re.sub(r'(?ms)^# >>> tensorfactory 1.*?^# <<< tensorfactory 1.*?\n', lambda _: theirs, file.read_bytes().decode())
+    assert theirs in text and 'model_provider =' not in text, ascii(text)
+    file.write_bytes(text.encode())
+    profile.run('uninstall', 'codex', '--yes')
+    assert file.read_text().strip() == theirs.strip(), ascii(file.read_text())
+    file.unlink()
     # A byte order mark: none in the middle of the file, and byte for byte back.
     file.write_bytes(b'\xef\xbb\xbfapproval_policy = "on-request"\n')
     profile.run('setup', 'codex', '--yes', '--model', MODEL)
@@ -894,7 +916,16 @@ def check_codex_used(profile):
         assert file.read_bytes() != good
         for words in (('mcp', '--uninstall', '--yes'), ('mcp', 'codex')):
             assert "isn't intact" in profile.expect_refusal(*words), (name, words)
-    file.write_bytes(good)
+    # A tool the user always allows: Codex saves it in a table under ours, wherever it is.
+    allowed = b'\n[mcp_servers.mine]\ncommand = "echo"\n\n[mcp_servers.tensorfactory.tools.run_code]\napproval_mode = "approve"\n'
+    file.write_bytes(good + allowed)
+    assert 'a tool you always allow, is only in that copy' in profile.run('mcp', 'codex').replace('\n', ' ')
+    assert file.read_text().count('[mcp_servers.tensorfactory') == 1 and '[mcp_servers.mine]' in file.read_text(), ascii(file.read_text())
+    file.write_bytes(good + allowed)
+    profile.run('mcp', '--uninstall', '--yes')
+    assert file.read_text().strip() == '[mcp_servers.mine]\ncommand = "echo"', ascii(file.read_text())
+    file.unlink()
+    profile.run('mcp', 'codex')
     codex_writes(file)
     profile.run('mcp', 'codex')
     profile.run('mcp', '--uninstall', '--yes')

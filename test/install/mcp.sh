@@ -178,6 +178,20 @@ for c in 'mcp --uninstall codex' 'mcp codex'; do
   check "codex, added to our entry, $c: the copy is named and is the file" \
     same "$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")" "$HOME/x"
 done
+# a tool the user always allows: Codex saves it in a table under ours, wherever it is
+for c in 'mcp --uninstall codex' 'mcp codex' 'remove --yes'; do
+  seed
+  tf mcp codex; printf '\n[mcp_servers.mine]\ncommand = "echo"\n\n[mcp_servers.tensorfactory.tools.run_code]\napproval_mode = "approve"\n' >> "$X"
+  cp "$X" "$HOME/x"
+  # shellcheck disable=SC2086
+  tf $c
+  check "codex, a tool always allowed, $c: comes out" [ "$(grep -c 'run_code\|approval_mode' "$X")" = 0 ]
+  check "codex, a tool always allowed, $c: their server stays" grep -q '^\[mcp_servers.mine\]' "$X"
+  check "codex, a tool always allowed, $c: ours $([ "$c" = 'mcp codex' ] && echo 'is there' || echo 'is gone')" \
+    [ "$(grep -cF "$T" "$X")" = "$([ "$c" = 'mcp codex' ] && echo 1 || echo 0)" ]
+  check "codex, a tool always allowed, $c: a copy is kept" same "$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")" "$HOME/x"
+  [ "$c" != 'mcp codex' ] || check "codex, a tool always allowed, $c: says so" says 'a tool you always allow, is only in the copy'
+done
 for pair in 'bearer_token_env_var = >notes = """\n[x]\n"""\nbearer_token_env_var = "TENSORFACTORY_API_KEY"' \
   'bearer_token_env_var = >args = [\n  ["x"],\n]\nbearer_token_env_var = "TENSORFACTORY_API_KEY"' \
   '[mcp_servers.tensorfactory]>[mcp_servers."tensorfactory"]' '[mcp_servers.tensorfactory]>[ mcp_servers.tensorfactory ]'; do

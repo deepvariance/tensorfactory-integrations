@@ -173,6 +173,26 @@ for gone in 1 3; do
   check "such text and both marks gone ($gone): untouched" same "$C" "$HOME/x"
 done
 
+# a table under ours outside our marks goes with ours: alone, Codex doesn't start with it
+for name in '[model_providers.tensorfactory.http_headers]' '[model_providers."tensorfactory".http_headers]'; do
+  new_home; paths; seed; cp "$C" "$HOME/before"
+  tf setup codex; printf '\n%s\nmine = "1"\n' "$name" >> "$C"; cp "$C" "$HOME/x"
+  case $name in
+    *'"tensorfactory"'*)
+      if sh "$SCRIPT" uninstall codex > "$HOME/out" 2>&1; then fail "outside our marks: refused: $name" "it ran"; else ok "outside our marks: refused: $name"; fi
+      check "outside our marks: untouched: $name" same "$C" "$HOME/x" ;;
+    *) tf uninstall codex
+      check "outside our marks: comes out" [ "$(grep -v '^$' "$C")" = "$(grep -v '^$' "$HOME/before")" ]
+      check "outside our marks: a copy is kept" same "$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")" "$HOME/x" ;;
+  esac
+done
+# the top block deleted by hand: another provider's model and context size are the user's
+new_home; paths; tf setup codex
+awk '/^# (>>>|<<<)/ { n++; if (n <= 2) next } n < 2 { next } { print }' "$C" > "$HOME/x"
+printf 'model = "mine"\nmodel_context_window = 400000\n' | cat - "$HOME/x" > "$C"
+tf uninstall codex
+check "top block deleted: their model and context size stay" [ "$(grep -v '^$' "$C")" = "$(printf 'model = "mine"\nmodel_context_window = 400000')" ]
+
 # a byte order mark: our block goes in front of it, and in the middle of the file it is an error
 BOM=$(printf '\357\273\277')
 new_home; paths; mkdir -p "$HOME/.codex"; printf '%sapproval_policy = "on-request"' "$BOM" > "$C"; cp "$C" "$HOME/before"

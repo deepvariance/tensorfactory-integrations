@@ -288,19 +288,24 @@ $tomlUnsure = '(?m)"""|''''''|=[ \t]*\[(.*,)?[ \t]*(#.*)?\r?$|^[ \t]+model[ \t]*
 function Remove-Blocks($File, [string]$Text) {
     $rest = $Text
     $inside = ''
+    $whole = $false
     $script:cutBlock = $false
     foreach ($part in $File.parts) {
         $pattern = '(?ms)^' + [regex]::Escape($part.begin) + '\r?\n.*?^' + [regex]::Escape($part.end) + '(?:\r?\n|$)'
         $blocks = [regex]::Matches($rest, $pattern)
-        if ($blocks.Count -ne 1) { $script:cutBlock = $true; $inside = $Text; break }
+        if ($blocks.Count -ne 1) { $whole = $true; break }
         $inside += $blocks[0].Value
         if ((Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) { $script:cutBlock = $true }
         $rest = $rest.Remove($blocks[0].Index, $blocks[0].Length)
     }
+    # A table of ours outside our marks: Codex saves a tool the user always allows in one.
+    $table = @{ codex = 'model_providers'; interpreter = 'model_providers'; 'mcp-codex' = 'mcp_servers' }[$Tool]
+    if ($table -and $rest -cmatch ('(?m)^\s*\[\s*["'']?' + $table + '["'']?\s*\.\s*["'']?tensorfactory["'']?\s*[\].]')) { $whole = $true }
+    if ($whole) { $script:cutBlock = $true; $inside = $Text }
     if (!$cutBlock) { return $rest }
     # When the rest still names our provider, we didn't find all of ours.
-    if ($Tool -in 'codex','interpreter','mcp-codex' -and $inside -cnotmatch $tomlUnsure) {
-        $rest = Get-TomlRest $Text $File.parts
+    if ($table -and $inside -cnotmatch $tomlUnsure) {
+        $rest = Get-TomlRest $Text $File.parts $whole
         if ($Tool -eq 'mcp-codex' -or $rest -cnotmatch '(?m)^[^#\r\n]*model_provider["'']?[ \t]*=[ \t]*["'']tensorfactory["'']') { return $rest }
     }
     Fail "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
@@ -308,10 +313,10 @@ function Remove-Blocks($File, [string]$Text) {
 
 # Codex and its fork Open Interpreter write into our blocks (a folder the user trusts, a pick in /model, an MCP server) and
 # take our marks out with a table beside them, as `codex mcp remove` does. This gives the text without our marks, keys and
-# tables, and with all the rest, wherever it is. With a mark missing it looks for ours in the whole text. The model is ours
-# only while our provider is there: one the user switched to stays, with its model. The MCP server is ours only with our
+# tables, and with all the rest, wherever it is; with $All it looks for ours in the whole text. The model is ours only
+# while our provider is there: one the user switched to stays, with its model. The MCP server is ours only with our
 # address and our key variable. The text is read twice, as the order of the lines is free. As toml_rest in install.sh.
-function Get-TomlRest([string]$Text, $Parts) {
+function Get-TomlRest([string]$Text, $Parts, [bool]$All) {
     $mcp = $Tool -like 'mcp-*'
     $header = if ($mcp) { '^\s*\[mcp_servers\.tensorfactory[\].]' } else { '^\s*\[model_providers\.tensorfactory[\].]' }
     # The root key setup adds for this tool besides the provider and the model.
@@ -320,20 +325,16 @@ function Get-TomlRest([string]$Text, $Parts) {
     $ends = @($Parts | ForEach-Object { $_.end })
     $lines = [regex]::Split($Text, '(?<=\n)')   # each with its line end
     $nl = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $open = $false; $all = $false; $marks = 0; $table = $false; $named = $false
-    $used = $false; $address = $false; $keyed = $false
+    $table = $false; $named = $false; $used = $false; $address = $false; $keyed = $false
     foreach ($raw in $lines) {
         $line = $raw.TrimEnd()
-        if ($begins -ccontains $line) { if ($open) { $all = $true }; $open = $true; $marks++ }
-        elseif ($ends -ccontains $line) { if (!$open) { $all = $true }; $open = $false }
-        elseif ($line -match '^\s*\[') { $table = $true; $named = $line -cmatch $header }
+        if ($line -match '^\s*\[') { $table = $true; $named = $line -cmatch $header }
         elseif (!$table) { if ($line -cmatch '^model_provider\s*=\s*["'']tensorfactory["'']') { $used = $true } }
         elseif ($named -and $line -cmatch ('^\s*url\s*=\s*["'']' + [regex]::Escape($mcpUrl) + '["'']')) { $address = $true }
         elseif ($named -and $line -cmatch '^\s*bearer_token_env_var\s*=\s*["'']TENSORFACTORY_API_KEY["'']') { $keyed = $true }
     }
-    if ($open -or $marks -ne $begins.Count) { $all = $true }
     $mine = !$mcp -or ($address -and $keyed)
-    $rest = New-Object Text.StringBuilder
+    $rest = [Text.StringBuilder]::new()   # New-Object makes Windows PowerShell 5.1 search every module for it
     $open = $false; $table = $false; $named = $false; $cut = $false; $loose = $true
     foreach ($raw in $lines) {
         if (!$raw) { continue }
@@ -342,11 +343,11 @@ function Get-TomlRest([string]$Text, $Parts) {
         if ($ends -ccontains $line) { $open = $false; $cut = $true; continue }
         $head = $line -match '^\s*\['
         if ($head) { $table = $true; $named = $line -cmatch $header }
-        if ($all -or $open) {
+        if ($All -or $open) {
             $ours = if ($table) { $named -and $mine -and $line -notmatch '^\s*#' }
                 elseif ($mcp) { $false }
                 elseif ($line -cmatch '^(model_provider|model)\s*=') { $used }
-                else { $line -cmatch $own -or (!$line -and (!$all -or !$rest.Length)) }
+                else { ($line -cmatch $own -and (!$All -or $used)) -or (!$line -and (!$All -or !$rest.Length)) }
             if ($ours) { $cut = $true; continue }
             if ($head -and $cut -and $rest.Length -and !$loose) { [void]$rest.Append($nl) }
         }
@@ -420,7 +421,8 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
                     # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now.
                     $copy = Join-Path $archive ([IO.Path]::GetFileName($file.path))
                     Save-Copy $copy $edit.After
-                    $script:copyNotes += "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it was at $copy."
+                    $script:copyNotes += "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it was at $copy." +
+                        $(if ($Again -and $Tool -eq 'mcp-codex') { ' What was set for our server, such as a tool you always allow, is only in that copy.' })
                 }
             }
             'own' {

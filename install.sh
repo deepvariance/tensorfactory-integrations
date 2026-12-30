@@ -1248,22 +1248,28 @@ toml_unsure() {
 }
 # Codex and its fork Open Interpreter write into our blocks (a folder the user trusts, a pick in /model, an MCP server) and
 # take our marks out with a table beside them, as `codex mcp remove` does. toml_rest prints the file without our marks, keys
-# and tables, and with all the rest, wherever it is. With a mark missing it looks for ours in the whole file. The model is
+# and tables, and with all the rest, wherever it is; with $whole set it looks for ours in the whole file. The model is
 # ours only while our provider is there: one the user switched to stays, with its model. The MCP server is ours only with
 # our address and our key variable. The file is read twice, as the order of the lines is free.
-toml_rest() {
-  t=model_providers want=2
+# toml_where <file> <its lines outside our marks> comes first: it sets t and own for toml_rest, and whole when a pair of
+# marks is gone or a table of ours is outside them (Codex saves a tool the user always allows in one).
+toml_where() {
+  t=model_providers want=2 sp='[[:space:]]*' quo="[\"']?"
   case $TOOL in   # own: the root key toml_install adds for this tool besides the provider and the model
     mcp-*) t=mcp_servers want=1 own='' ;;
     interpreter) own='^harness[[:space:]]*=[[:space:]]*""' ;;
     *) own='^model_context_window[[:space:]]*=' ;;
   esac
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v want="$want" -v own="$own" -v url="$MCP_URL" '
+  if [ "$(grep -cF "$BEGIN_MARK" "$1")" != "$want" ] ||
+    grep -qE "^$sp\\[$sp$quo$t$quo$sp\\.$sp${quo}tensorfactory$quo${sp}[].]" "$2"; then whole=1; fi
+}
+toml_rest() {
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v all="$whole" -v own="$own" -v url="$MCP_URL" '
       BEGIN { name = "^[[:space:]]*\\[" t "\\.tensorfactory[].]" }
       function out() { print; n++; cut = 0; loose = /^[[:space:]]*(#|$)/ }
-      NR > 1 && FNR == 1 { if (open || marks != want) all = 1; again = 1; open = table = named = 0 }
-      index($0, b) { if (open) all = 1; open = 1; marks++; cut = 1; next }
-      index($0, e) { if (!open) all = 1; open = 0; cut = 1; next }
+      NR > 1 && FNR == 1 { again = 1; table = named = 0 }
+      index($0, b) { open = cut = 1; next }
+      index($0, e) { open = 0; cut = 1; next }
       { head = /^[[:space:]]*\[/ }
       head { table = 1; named = $0 ~ name }
       !again {
@@ -1277,7 +1283,7 @@ toml_rest() {
       table { if (head && cut && n && !loose) print ""; out(); next }
       t == "mcp_servers" { out(); next }
       /^(model_provider|model)[[:space:]]*=/ { if (used) cut = 1; else out(); next }
-      $0 ~ own || ($0 == "" && (!all || !n)) { cut = 1; next }
+      ($0 ~ own && (!all || used)) || ($0 == "" && (!all || !n)) { cut = 1; next }
       { out() }' "$1" "$1"
 }
 
@@ -1295,20 +1301,19 @@ prepare_undo() {
       own) : > "$staged" ;;
       json*) have jq || die "jq is needed to undo $p"
         if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
-      mark*) paired=1 intact=1; marked_lines "$p" 0 > "$staged" || paired=''
-             if [ -z "$paired" ] || [ "$k" != "mark $(block_sum "$p")" ]; then
+      mark*) whole='' intact=1; marked_lines "$p" 0 > "$staged" || whole=1
+             case $TOOL in codex|interpreter|mcp-codex) toml_where "$p" "$staged" ;; esac
+             if [ -n "$whole" ] || [ "$k" != "mark $(block_sum "$p")" ]; then
                case $TOOL in
                  codex|interpreter|mcp-codex) toml_rest "$p" > "$staged"
-                   # A pair of marks can be gone too: toml_rest searched the whole file then ($want is its number of pairs)
-                   [ "$(grep -cF "$BEGIN_MARK" "$p")" = "$want" ] || paired=''
                    # When the rest still names our provider, we didn't find all of ours
-                   if if [ -n "$paired" ]; then marked_lines "$p" 1; else cat "$p"; fi | toml_unsure; then intact=''
+                   if if [ -z "$whole" ]; then marked_lines "$p" 1; else cat "$p"; fi | toml_unsure; then intact=''
                    elif [ "$TOOL" != mcp-codex ] &&
                      grep -qE "^[^#]*model_provider[\"']?[[:space:]]*=[[:space:]]*[\"']tensorfactory[\"']" "$staged"; then intact=''
                    else : > "$staged.cut"; fi
                    # Nothing left of a file that setup made: no staged copy, so undo_files deletes it
                    if [ "$b" = absent ] && [ ! -s "$staged" ]; then rm -f "$staged"; fi ;;
-                 *) if [ -z "$paired" ] || [ "$k" != mark ]; then intact=''; fi ;;
+                 *) if [ -n "$whole" ] || [ "$k" != mark ]; then intact=''; fi ;;
                esac
              fi
              if [ -z "$intact" ]; then
@@ -2161,7 +2166,8 @@ mcp_in() {
       claude) next='To check it: claude mcp list' ;; codex) next='To check it, start codex and type /mcp' ;;
       cursor) next='Restart Cursor to use it' ;; vscode) next='To check it, run "MCP: List Servers" in VS Code' ;;
     esac
-    [ -z "$copies" ] || say "Our lines in $1's settings were changed since. I put them in again and kept a copy:$copies" >&2
+    # Only Codex has a file we cut in; it saves what the user picks for our server beside our lines
+    [ -z "$copies" ] || say "Our server in Codex was changed since. It is new again: what was set for it, such as a tool you always allow, is only in the copy:$copies" >&2
     say "$(name_of "$1") is connected to TensorFactory. $next"
     say "Undo: $ME mcp --uninstall $1"
   )
