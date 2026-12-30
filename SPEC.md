@@ -522,8 +522,9 @@ needs the menu:
   stays. A provider the user switched to in it stays with its model. The file as it was goes to a private
   `tensorfactory-backup.*` folder first, also before a second setup, and the message names it: what a person added to our
   own table goes with it. Three things still stop it, with nothing changed: unpaired markers (Codex takes a setting or
-  table out with the comments above it, so with our end marker when it is right below one of our blocks), text of several
-  lines (`"""` or `'''`) in the changed block, and a rest that still names our provider.
+  table out with the comments above it, so with our end marker when it is right below one of our blocks), lines in the
+  changed block that can be read wrong (`toml_unsure`, `$tomlUnsure`: a text or list of several lines, our model or table
+  spelled another way), and a rest that still names our provider. The copies are written before the file changes.
   Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
   that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
   and prints the path.

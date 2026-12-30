@@ -280,6 +280,9 @@ function Add-Block($Doc, [string]$Body, [int]$Offset = -1, [string]$Prefix = '#'
     Set-ToolFile $Doc $Doc.text
 }
 
+# Lines Get-TomlRest can read wrong: a text or list of several lines, our model or table spelled another way.
+$tomlUnsure = '(?m)"""|''''''|=[ \t]*\[(.*,)?[ \t]*(#.*)?\r?$|^[ \t]+model[ \t]*=|^[ \t]*["'']model["''][ \t]*=|' +
+    '^[ \t]*\[([ \t]+model_providers|["'']model_providers|model_providers([ \t]|\.[ \t]|\.["'']tensorfactory["'']|\.tensorfactory[ \t]))'
 function Remove-Blocks($File, [string]$Text) {
     $refused = "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
     $script:cutBlock = $false
@@ -289,8 +292,7 @@ function Remove-Blocks($File, [string]$Text) {
         $rest = ''
         if ($blocks.Count -ne 1) { Fail $refused }
         if ((Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
-            # In doubt it stays as it is: text of several lines can look like anything.
-            if ($Tool -notin 'codex','interpreter' -or $blocks[0].Value -match '"""|''''''') { Fail $refused }
+            if ($Tool -notin 'codex','interpreter' -or $blocks[0].Value -cmatch $tomlUnsure) { Fail $refused }
             $rest = Get-TomlRest $blocks[0].Value ($blocks[0].Index -gt 0)
             $script:cutBlock = $true
         }
@@ -312,9 +314,9 @@ function Get-TomlRest([string]$Block, [bool]$After) {
     $root = @(foreach ($line in $lines) { if ($line -match '^\s*\[') { break }; $line })
     $used = [bool]($root -cmatch '^model_provider\s*=\s*["'']tensorfactory["'']')
     $rest = @(foreach ($line in $lines) {
-        if ($line -match '^\s*\[') { $table = $true; $ours = $line -match '^\s*\[model_providers\.tensorfactory[\].]' }
+        if ($line -match '^\s*\[') { $table = $true; $ours = $line -cmatch '^\s*\[model_providers\.tensorfactory[\].]' }
         if ($table) { if (!$ours -or $line -match '^\s*#') { $line }; continue }
-        if ($line -match '^(model_provider|model)\s*=') { if (!$used) { $line }; continue }
+        if ($line -cmatch '^(model_provider|model)\s*=') { if (!$used) { $line }; continue }
         if ($line -and $line -cnotmatch $own) { $line }
     })
     if (!$rest.Count) { return '' }
@@ -341,6 +343,14 @@ function Install-Tool([string]$Tool, $Model, [string]$Key, $All) {
 
 # -Again: the tool is set up again right away (a second run or a repair). That setup backs up the file with the
 # user's edits, so the older copy, which can hold a token, isn't kept in a tensorfactory-backup folder.
+# Complete-Edits writes in the order of $edits. A copy goes first: when the process is killed, it is there already.
+function Save-Copy([string]$Path, [byte[]]$Bytes) {
+    $copy = Get-Edit $Path
+    $copy.After = $Bytes
+    $edits.Remove($copy.Path)
+    $edits.Insert(0, $copy.Path, $copy)
+}
+
 function Remove-Tool([string]$Tool, [switch]$Again) {
     $record = $records[$Tool]
     if (!$record) { return }
@@ -367,8 +377,8 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
         }
         if ($null -ne $old -and !$Again) {
             $copy = Join-Path $archive "$Tool/$n"
-            (Get-Edit $copy).After = $old
-            Say "Settings changed since setup. Keeping the original $($file.path) at $copy."
+            Save-Copy $copy $old
+            $script:copyNotes += "Settings changed since setup. Keeping the original $($file.path) at $copy."
         }
         $text = Get-Text $edit.After
         switch ($file.kind) {
@@ -378,8 +388,8 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
                 if ($cutBlock) {
                     # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now.
                     $copy = Join-Path $archive ([IO.Path]::GetFileName($file.path))
-                    (Get-Edit $copy).After = $edit.After
-                    Say "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it is now at $copy."
+                    Save-Copy $copy $edit.After
+                    $script:copyNotes += "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it was at $copy."
                 }
             }
             'own' {

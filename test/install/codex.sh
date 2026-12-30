@@ -121,13 +121,19 @@ awk -v w="$HOME/want" '{ print } /^args = / { while ((getline line < w) > 0) pri
 tf uninstall codex
 check "their comment in our block stays" same "$C" "$HOME/want"
 
-# in doubt the file stays as it is: text of several lines in our block, or our provider in a form we don't take out
-P='model_provider = "tensorfactory"'
-for new in "$P"'\nnotes = """\nmodel = mine\n\n[not a table]\n"""' "$P\nnotes = '''\nharness = x\n'''" "  $P" \
-  '"model_provider" = "tensorfactory"' 'notify = [\n  ["a"],\n]\n'"$P"; do
+# in doubt the file stays as it is: a text or list of several lines in our block, or a line of ours spelled another way
+# (<how our line starts>><what stands there instead>)
+P='model_provider = "tensorfactory"' M='model = ' T='[model_providers.tensorfactory]' W='wire_api = '
+for pair in "$P>$P"'\nnotes = """\nmodel = mine\n\n[not a table]\n"""' "$P>$P\nnotes = '''\nharness = x\n'''" "$P>  $P" \
+  "$P>"'"model_provider" = "tensorfactory"' "$P>"'notify = [\n  ["a"],\n]\n'"$P" "$M>"'x = [\n  ["a"],\n]\nmodel = "m"' \
+  "$M>"'x = [["a"],\n  ["b"]]\nmodel = "m"' "$M>"'"model" = "m"' "$M>"'  model = "m"' "$T>"'[model_providers."tensorfactory"]' \
+  "$T>"'[ model_providers.tensorfactory ]' "$T>"'["model_providers".tensorfactory]' "$W>"'x = [ # mine\n  ["a"],\n]\nwire_api = "responses"'; do
+  new=${pair#*>}
   new_home; paths
   tf setup codex
-  awk -v p="$P" -v t="$new" '$0 == p { print t; next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"; cp "$C" "$HOME/before"
+  awk -v p="${pair%%>*}" -v t="$new" 'index($0, p) == 1 { print t; next } { print }' "$C" > "$HOME/x"
+  if cmp -s "$C" "$HOME/x"; then fail "in doubt: $new" "nothing changed"; fi
+  cat "$HOME/x" > "$C"; cp "$C" "$HOME/before"
   for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
     # shellcheck disable=SC2086
     if sh "$SCRIPT" $c > "$HOME/out" 2>&1; then fail "in doubt, $c: refused: $new" "it ran"; else ok "in doubt, $c: refused: $new"; fi
@@ -153,6 +159,14 @@ for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
   check "added to our table, $c: ours comes out" [ "$(grep -c 'http_headers' "$C")" = 0 ]
   check "added to our table, $c: the folder is private" [ -n "$(find "$(dirname "$copy")" -prune -perm 700)" ]
 done
+check "remove: says that the copies stay" grep -q 'copies named above stay' "$HOME/out"
+# a second setup that is refused: nothing was put in again, so it doesn't say so and leaves no copy
+new_home; paths; seed
+tf setup codex; codex_writes "$C"; { echo 'profile = "mine"'; cat "$C"; } > "$HOME/x"; cat "$HOME/x" > "$C"
+if sh "$SCRIPT" setup codex > "$HOME/out" 2>&1; then fail "second setup with a profile set: refused" "it ran"; else ok "second setup with a profile set: refused"; fi
+check "second setup refused: untouched" same "$C" "$HOME/x"
+check "second setup refused: no word of a copy" [ "$(grep -c 'as it was just now' "$HOME/out")" = 0 ]
+check "second setup refused: no copy" [ -z "$(ls -d "$CONF"/tensorfactory-backup.* 2>/dev/null)" ]
 # nobody changed our blocks: no copy
 new_home; paths; seed
 tf setup codex; echo '# mine' >> "$C"; tf setup codex

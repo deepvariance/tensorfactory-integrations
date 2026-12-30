@@ -777,15 +777,20 @@ def check_codex_used(profile):
             left = file.read_text() if file.exists() else ''
             assert left == theirs, ascii((theirs, left))
             file.unlink(missing_ok=True)
-    # In doubt the file stays as it is: text of several lines in our block, or our provider in a form we don't take out.
+    # In doubt the file stays as it is: a text or list of several lines in our block, or a line of ours spelled another way.
     file = profile.home / TARGETS['codex']
-    ours = 'model_provider = "tensorfactory"'
-    for new in (ours + '\nnotes = """\nmodel = mine\n\n[not a table]\n"""', ours + "\nnotes = '''\nharness = x\n'''", '  ' + ours,
-                '"model_provider" = "tensorfactory"', 'notify = [\n  ["a"],\n]\n' + ours):
+    ours, table = 'model_provider = "tensorfactory"', '[model_providers.tensorfactory]'
+    for old, new in ((ours, ours + '\nnotes = """\nmodel = mine\n\n[not a table]\n"""'), (ours, ours + "\nnotes = '''\nharness = x\n'''"),
+                     (ours, '  ' + ours), (ours, '"model_provider" = "tensorfactory"'), (ours, 'notify = [\n  ["a"],\n]\n' + ours),
+                     ('\nmodel = ', '\nx = [\n  ["a"],\n]\nmodel = '), ('\nmodel = ', '\nx = [["a"],\n  ["b"]]\nmodel = '),
+                     ('\nmodel = ', '\n"model" = '), ('\nmodel = ', '\n  model = '), (table, '[model_providers."tensorfactory"]'),
+                     (table, '[ model_providers.tensorfactory ]'), (table, '["model_providers".tensorfactory]'),
+                     ('\nwire_api = ', '\nx = [ # mine\n  ["a"],\n]\nwire_api = ')):
         profile.run('setup', 'codex', '--yes', '--model', MODEL)
         good = file.read_bytes()
-        file.write_bytes(good.replace(ours.encode(), new.encode(), 1))
+        file.write_bytes(good.replace(old.encode(), new.encode(), 1))
         changed = file.read_bytes()
+        assert changed != good, new
         for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
             assert "isn't intact" in profile.expect_refusal(*words), new
             assert file.read_bytes() == changed, new
@@ -796,10 +801,40 @@ def check_codex_used(profile):
         profile.run('setup', 'codex', '--yes', '--model', MODEL)
         file.write_bytes(file.read_bytes().replace(b'wire_api', b'http_headers = { mine = "1" }\nwire_api'))
         changed = file.read_bytes()
-        copy = re.search(r'as it is now at (.+?config\.toml)\.', profile.run(*words).replace('\n', ''))
+        copy = re.search(r'as it was at (.+?config\.toml)\.', profile.run(*words).replace('\n', ''))
         assert copy and Path(copy.group(1)).read_bytes() == changed, words
         assert not file.exists() or b'http_headers' not in file.read_bytes(), words
-    profile.run('uninstall', 'codex', '--yes')
+    # A second setup that is refused wrote no copy, so it names none.
+    codex_writes(file)
+    file.write_bytes(b'profile = "mine"\n' + file.read_bytes())
+    changed = file.read_bytes()
+    assert ' at ' not in profile.expect_refusal('setup', 'codex', '--yes', '--model', MODEL) and file.read_bytes() == changed
+    # Keys and tables are case-sensitive: Model isn't ours. remove says that the copies stay.
+    file.write_bytes(changed.replace(b'profile = "mine"\n', b'').replace(b'\nmodel = ', b'\nModel = 1\nmodel = ', 1))
+    assert 'copies named above stay' in profile.run('remove', '--yes')
+    assert file.read_text().startswith('Model = 1\n'), ascii(file.read_text())
+    file.unlink()
+    # The copies are there before the file changes: the installer is killed at its first write after that.
+    for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
+        fresh = Profile(profile.home.parent / f'killed {words[0]}', profile.base)
+        used, kill = fresh.home / TARGETS['codex'], fresh.home / 'kill.ps1'
+        used.parent.mkdir()
+        used.write_bytes(b'approval_policy = "on-request"\n')
+        fresh.run('setup', 'codex', '--yes', '--model', MODEL)
+        used.write_bytes(used.read_bytes().replace(b'wire_api', b'http_headers = { mine = "1" }\nwire_api'))
+        changed = used.read_bytes()
+        kill.write_text('$global:testFile, $testScript, $testWords = $args; $global:testWas = [IO.File]::ReadAllText($testFile)\n'
+                        '[void](Set-PSBreakpoint -Command Write-PrivateFile -Action {\n'
+                        '    if ([IO.File]::ReadAllText($testFile) -cne $testWas) { [Diagnostics.Process]::GetCurrentProcess().Kill() } })\n'
+                        '& $testScript @testWords\n')
+        killed = subprocess.run([*SHELL, kill, used, ROOT / 'install.ps1', *words], cwd=fresh.home, stdin=subprocess.DEVNULL,
+                                env={**fresh.env, 'TENSORFACTORY_API_KEY': KEY}, capture_output=True, timeout=35)
+        # A second setup writes the file last, so there is nothing left to be killed at.
+        assert killed.returncode or words[0] == 'setup', ascii(killed.stdout + killed.stderr)
+        assert used.read_bytes() != changed, ascii(killed.stdout + killed.stderr)
+        copies = [p.read_bytes() for p in fresh.xdg.glob('tensorfactory-backup.*/**/*') if p.is_file()]
+        assert changed in copies, f'{words[0]}: killed after the file changed, and there was no copy yet'
+        assert words[0] == 'setup' or b'approval_policy = "on-request"\n' in copies, 'no copy of the original yet'
     # Open Interpreter gets only harness = "" from us: another harness and a context size are theirs.
     file, theirs = profile.home / TARGETS['interpreter'], 'harness = "mine"\nmodel_context_window = 65536\n'
     profile.run('setup', 'interpreter', '--yes', '--model', MODEL)
