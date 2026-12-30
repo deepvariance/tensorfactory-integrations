@@ -8,6 +8,8 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
   assistant can use our tools. `npx tensorfactory mcp --uninstall` takes it out again.
 - Fixed: `tf uninstall codex`, `tf remove` and a second `tf setup codex` also work when Codex has removed the setting or
   table right after one of our blocks. The same for Open Interpreter.
+- Fixed: on macOS and Linux, Codex didn't start after `tf setup codex` when its config file began with a byte order mark,
+  as some Windows editors save it.
 
 ## 0.7.2 (2026-12-30)
 

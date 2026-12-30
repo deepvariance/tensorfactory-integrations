@@ -824,6 +824,20 @@ def check_codex_used(profile):
     profile.run('uninstall', 'codex', '--yes')
     assert b'notes = """\n[x]\n"""\n' in file.read_bytes(), ascii(file.read_text())
     file.unlink()
+    # Our table with its name quoted or spaces in the brackets is still ours.
+    for name in (b'[model_providers."tensorfactory"]', b'[ model_providers . tensorfactory ]', b"['model_providers'.'tensorfactory']"):
+        file.write_bytes(b'approval_policy = "on-request"\n')
+        profile.run('setup', 'codex', '--yes', '--model', MODEL)
+        file.write_bytes(file.read_bytes().replace(b'[model_providers.tensorfactory]', name))
+        profile.run('uninstall', 'codex', '--yes')
+        assert file.read_bytes() == b'approval_policy = "on-request"\n', ascii((name, file.read_text()))
+    # A byte order mark: none in the middle of the file, and byte for byte back.
+    file.write_bytes(b'\xef\xbb\xbfapproval_policy = "on-request"\n')
+    profile.run('setup', 'codex', '--yes', '--model', MODEL)
+    assert b'\xef\xbb\xbf' not in file.read_bytes()[3:]
+    profile.run('uninstall', 'codex', '--yes')
+    assert file.read_bytes() == b'\xef\xbb\xbfapproval_policy = "on-request"\n'
+    file.unlink()
     # What a person added to our own table goes with our lines, so a copy of the file is kept and named.
     for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
         profile.run('setup', 'codex', '--yes', '--model', MODEL)

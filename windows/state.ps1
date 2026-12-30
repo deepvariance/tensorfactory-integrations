@@ -311,7 +311,7 @@ function Remove-Blocks($File, [string]$Text) {
 # address and our key variable. The text is read twice, as the order of the lines is free. As toml_rest in install.sh.
 function Get-TomlRest([string]$Text, $Parts) {
     $mcp = $Tool -like 'mcp-*'
-    $header = if ($mcp) { '^\s*\[mcp_servers\.tensorfactory[\].]' } else { '^\s*\[model_providers\.tensorfactory[\].]' }
+    $header = '^\s*\[\s*["'']?' + $(if ($mcp) { 'mcp_servers' } else { 'model_providers' }) + '["'']?\s*\.\s*["'']?tensorfactory["'']?\s*[\].]'
     # The root key setup adds for this tool besides the provider and the model.
     $own = if ($Tool -eq 'interpreter') { '^harness\s*=\s*""' } else { '^model_context_window\s*=' }
     $begins = @($Parts | ForEach-Object { $_.begin })

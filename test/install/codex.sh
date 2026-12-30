@@ -152,6 +152,29 @@ cp "$HOME/before" "$C"; tf setup codex; sed '/^# <<</d' "$C" > "$HOME/x"; cat "$
 if sh "$SCRIPT" uninstall codex > "$HOME/out" 2>&1; then fail "such text and a mark missing: refused" "it ran"; else ok "such text and a mark missing: refused"; fi
 check "such text and a mark missing: untouched" same "$C" "$HOME/x"
 
+# our table with its name quoted or spaces in the brackets is still ours
+for name in '[model_providers."tensorfactory"]' '[ model_providers . tensorfactory ]' "['model_providers'.'tensorfactory']"; do
+  new_home; paths; seed; cp "$C" "$HOME/before"
+  tf setup codex
+  awk -v t="$name" '$0 == "[model_providers.tensorfactory]" { print t; next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  tf uninstall codex
+  check "our table written as $name comes out" same "$C" "$HOME/before"
+done
+
+# a byte order mark: our block goes in front of it, and in the middle of the file it is an error
+BOM=$(printf '\357\273\277')
+new_home; paths; mkdir -p "$HOME/.codex"; printf '%sapproval_policy = "on-request"' "$BOM" > "$C"; cp "$C" "$HOME/before"
+tf setup codex
+check "byte order mark: none in the middle" [ "$(LC_ALL=C grep -c "$BOM" "$C")" = 0 ]
+check "byte order mark: their setting stays" grep -qx 'approval_policy = "on-request"' "$C"
+tf uninstall codex
+check "byte order mark: byte for byte back" same "$C" "$HOME/before"
+for first in 'model = "mine"' '[model_providers.tensorfactory]'; do
+  printf '%s%s\n' "$BOM" "$first" > "$C"; cp "$C" "$HOME/before"
+  if sh "$SCRIPT" setup codex > "$HOME/out" 2>&1; then fail "byte order mark, then $first: refused" "it ran"; else ok "byte order mark, then $first: refused"; fi
+  check "byte order mark, then $first: untouched" same "$C" "$HOME/before"
+done
+
 # what a person added to our own table or beside our model goes with our lines, so a copy of the file is kept and named
 for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
   new_home; paths; seed

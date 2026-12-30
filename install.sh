@@ -1075,6 +1075,8 @@ install_claude() {
 
 # cat_nl <file>: print the file (if any), ending it with a line break when its last line has none
 cat_nl() { if [ -s "$1" ]; then cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; fi; }
+# no_bom <file>: print it without the byte order mark some Windows editors save
+no_bom() { LC_ALL=C sed "1s/^$(printf '\357\273\277')//" "$1"; }
 # append_block <file>: add stdin to the end of the file as a marked block (comment prefix "#")
 append_block() {
   remember "$1" mark
@@ -1116,19 +1118,21 @@ install_pi() {
 # toml_names <file> <table>: the file defines <table>.tensorfactory in one of TOML's ways, or the whole table on one line
 # (`mcp_servers = { ... }`), which nothing can be added to. Codex doesn't start when we define it a second time.
 toml_names() {
-  [ -e "$1" ] && awk -v t="$2" '
+  [ -e "$1" ] && no_bom "$1" | awk -v t="$2" '
     { gsub(/[[:space:]"\047]/, "") }
     /^\[/ { sub(/#.*/, ""); at = $0; if (index($0, "[" t ".tensorfactory]") == 1 || index($0, "[" t ".tensorfactory.") == 1) f = 1 }
     at == "" && (index($0, t "=") == 1 || index($0, t ".tensorfactory=") == 1 || index($0, t ".tensorfactory.") == 1) { f = 1 }
     at == "[" t "]" && (index($0, "tensorfactory=") == 1 || index($0, "tensorfactory.") == 1) { f = 1 }
-    END { exit !f }' "$1"
+    END { exit !f }'
 }
 # Codex-style config.toml (Codex CLI and its fork Open Interpreter): root keys must come before the first table,
 # so they go in a block at the top, and the provider tables in a block at the end. The key is read by a command.
 # toml_install <file> <root keys we write, as an awk alternation> <wire_api> <extra root lines>
 toml_install() {
   c=$1
-  if [ -e "$c" ] && awk -v k="^[[:space:]]*($2)[[:space:]]*=" '/^[[:space:]]*\[/ { exit } $0 ~ k { f = 1 } END { exit !f }' "$c"; then
+  # Our block goes in front, and a byte order mark in the middle of the file is an error
+  : > "$TMP/theirs"; if [ -e "$c" ]; then no_bom "$c" > "$TMP/theirs"; fi
+  if awk -v k="^[[:space:]]*($2)[[:space:]]*=" '/^[[:space:]]*\[/ { exit } $0 ~ k { f = 1 } END { exit !f }' "$TMP/theirs"; then
     die "$c already sets one of $(echo "$2" | tr '|' ' '), so I won't touch it. Add TensorFactory by hand: see the README."
   fi
   if toml_names "$c" model_providers; then
@@ -1137,7 +1141,7 @@ toml_install() {
   remember "$c" mark
   {
     echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\n%s\n' "$MODEL" "$4"; echo "# $END_MARK"
-    cat_nl "$c"
+    cat_nl "$TMP/theirs"
     echo "# $BEGIN_MARK"
     printf '[model_providers.tensorfactory]\nname = "TensorFactory"\nbase_url = "%s"\nwire_api = "%s"\n\n' "$BASE_URL" "$3"
     printf '[model_providers.tensorfactory.auth]\ncommand = "cat"\nargs = ["%s"]\n' "$KEY_FILE"
@@ -1249,15 +1253,13 @@ toml_rest() {
     *) own='^model_context_window[[:space:]]*=' ;;
   esac
   awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v want="$want" -v own="$own" -v url="$MCP_URL" '
+      BEGIN { s = "[[:space:]]*"; q = "[\"\047]?"; name = "^" s "\\[" s q t q s "\\." s q "tensorfactory" q s "[].]" }
       function out() { print; n++; cut = 0; loose = /^[[:space:]]*(#|$)/ }
       NR > 1 && FNR == 1 { if (open || marks != want) all = 1; again = 1; open = table = named = 0 }
       index($0, b) { if (open) all = 1; open = 1; marks++; cut = 1; next }
       index($0, e) { if (!open) all = 1; open = 0; cut = 1; next }
       { head = /^[[:space:]]*\[/ }
-      head {
-        table = 1; at = $0; sub(/^[[:space:]]*/, "", at)
-        named = index(at, "[" t ".tensorfactory]") == 1 || index(at, "[" t ".tensorfactory.") == 1
-      }
+      head { table = 1; named = $0 ~ name }
       !again {
         if (!table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
         if (named && $0 ~ "^[[:space:]]*url[[:space:]]*=[[:space:]]*[\"\047]" url "[\"\047]") address = 1
