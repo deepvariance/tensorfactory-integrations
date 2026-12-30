@@ -821,9 +821,11 @@ def check_codex_used(profile):
     file.write_bytes(b'notes = """\n[x]\n"""\n')
     profile.run('setup', 'codex', '--yes', '--model', MODEL)
     good = file.read_bytes()
-    file.write_bytes(re.sub(rb'(?m)^# <<<.*\n', b'', good))
-    changed = file.read_bytes()
-    assert "isn't intact" in profile.expect_refusal('uninstall', 'codex', '--yes') and file.read_bytes() == changed
+    for marks in (rb'(?m)^# <<<.*\n', rb'(?m)^# (>>>|<<<) tensorfactory 1.*\n', rb'(?m)^# (>>>|<<<) tensorfactory 2.*\n'):
+        file.write_bytes(re.sub(marks, b'', good))
+        changed = file.read_bytes()
+        assert changed != good, marks
+        assert "isn't intact" in profile.expect_refusal('uninstall', 'codex', '--yes') and file.read_bytes() == changed, marks
     file.write_bytes(good)
     codex_writes(file)
     profile.run('uninstall', 'codex', '--yes')

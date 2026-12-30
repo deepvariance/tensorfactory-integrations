@@ -1299,6 +1299,8 @@ prepare_undo() {
              if [ -z "$paired" ] || [ "$k" != "mark $(block_sum "$p")" ]; then
                case $TOOL in
                  codex|interpreter|mcp-codex) toml_rest "$p" > "$staged"
+                   # A pair of marks can be gone too: toml_rest searched the whole file then ($want is its number of pairs)
+                   [ "$(grep -cF "$BEGIN_MARK" "$p")" = "$want" ] || paired=''
                    # When the rest still names our provider, we didn't find all of ours
                    if if [ -n "$paired" ]; then marked_lines "$p" 1; else cat "$p"; fi | toml_unsure; then intact=''
                    elif [ "$TOOL" != mcp-codex ] &&

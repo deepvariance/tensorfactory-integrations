@@ -158,6 +158,21 @@ cp "$HOME/before" "$C"; tf setup codex; sed '/^# <<</d' "$C" > "$HOME/x"; cat "$
 if sh "$SCRIPT" uninstall codex > "$HOME/out" 2>&1; then fail "such text and a mark missing: refused" "it ran"; else ok "such text and a mark missing: refused"; fi
 check "such text and a mark missing: untouched" same "$C" "$HOME/x"
 
+# both marks of one block gone: the same, whichever block it was
+for gone in 1 3; do
+  new_home; paths; seed
+  tf setup codex
+  awk -v g="$gone" '/^# (>>>|<<<)/ { n++; if (n == g || n == g + 1) next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  tf uninstall codex
+  check "both marks gone ($gone): ours comes out" [ "$(grep -ciE 'tensorfactory|^model' "$C")" = 0 ]
+  new_home; paths; seed
+  tf setup codex
+  awk -v g="$gone" 'BEGIN { print "notes = \"\"\"\nmodel = mine\n\"\"\"" }
+    /^# (>>>|<<<)/ { n++; if (n == g || n == g + 1) next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  if sh "$SCRIPT" uninstall codex > "$HOME/out" 2>&1; then fail "such text and both marks gone ($gone): refused" "it ran"; else ok "such text and both marks gone ($gone): refused"; fi
+  check "such text and both marks gone ($gone): untouched" same "$C" "$HOME/x"
+done
+
 # a byte order mark: our block goes in front of it, and in the middle of the file it is an error
 BOM=$(printf '\357\273\277')
 new_home; paths; mkdir -p "$HOME/.codex"; printf '%sapproval_policy = "on-request"' "$BOM" > "$C"; cp "$C" "$HOME/before"
