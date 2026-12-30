@@ -281,16 +281,23 @@ function Add-Block($Doc, [string]$Body, [int]$Offset = -1, [string]$Prefix = '#'
 }
 
 function Remove-Blocks($File, [string]$Text) {
+    $refused = "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
+    $script:cutBlock = $false
     foreach ($part in $File.parts) {
         $pattern = '(?ms)^' + [regex]::Escape($part.begin) + '\r?\n.*?^' + [regex]::Escape($part.end) + '(?:\r?\n|$)'
         $blocks = [regex]::Matches($Text, $pattern)
         $rest = ''
-        if ($blocks.Count -eq 1 -and $Tool -in 'codex','interpreter') { $rest = Get-TomlRest $blocks[0].Value ($blocks[0].Index -gt 0) }
-        elseif ($blocks.Count -ne 1 -or (Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
-            Fail "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
+        if ($blocks.Count -ne 1) { Fail $refused }
+        if ((Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
+            # In doubt it stays as it is: text of several lines can look like anything.
+            if ($Tool -notin 'codex','interpreter' -or $blocks[0].Value -match '"""|''''''') { Fail $refused }
+            $rest = Get-TomlRest $blocks[0].Value ($blocks[0].Index -gt 0)
+            $script:cutBlock = $true
         }
         $Text = $Text.Remove($blocks[0].Index, $blocks[0].Length).Insert($blocks[0].Index, $rest)
     }
+    # When the rest still names our provider, we didn't find all of ours.
+    if ($cutBlock -and $Text -cmatch '(?m)^[^#\r\n]*model_provider["'']?[ \t]*=[ \t]*["'']tensorfactory["'']') { Fail $refused }
     return $Text
 }
 
@@ -298,6 +305,8 @@ function Remove-Blocks($File, [string]$Text) {
 # /model, an MCP server. This gives what is in a block besides the keys and tables we wrote. The model is ours only while
 # our provider is in the block: one the user switched to stays, with its model, in whichever order they are.
 function Get-TomlRest([string]$Block, [bool]$After) {
+    # The root key setup adds for this tool besides the provider and the model.
+    $own = if ($Tool -eq 'interpreter') { '^harness\s*=\s*""' } else { '^model_context_window\s*=' }
     $table = $false; $ours = $false
     $lines = @($Block.TrimEnd() -split '\r?\n' | Select-Object -Skip 1 | Select-Object -SkipLast 1)   # without the markers
     $root = @(foreach ($line in $lines) { if ($line -match '^\s*\[') { break }; $line })
@@ -306,7 +315,7 @@ function Get-TomlRest([string]$Block, [bool]$After) {
         if ($line -match '^\s*\[') { $table = $true; $ours = $line -match '^\s*\[model_providers\.tensorfactory[\].]' }
         if ($table) { if (!$ours -or $line -match '^\s*#') { $line }; continue }
         if ($line -match '^(model_provider|model)\s*=') { if (!$used) { $line }; continue }
-        if ($line -notmatch '^(model_context_window|harness)\s*=|^$') { $line }
+        if ($line -and $line -cnotmatch $own) { $line }
     })
     if (!$rest.Count) { return '' }
     $nl = if ($Block.Contains("`r`n")) { "`r`n" } else { "`n" }
@@ -364,7 +373,15 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
         $text = Get-Text $edit.After
         switch ($file.kind) {
             'json' { $text = Undo-Json $file $text (Get-Text $old) }
-            'block' { $text = Remove-Blocks $file $text }
+            'block' {
+                $text = Remove-Blocks $file $text
+                if ($cutBlock) {
+                    # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now.
+                    $copy = Join-Path $archive ([IO.Path]::GetFileName($file.path))
+                    (Get-Edit $copy).After = $edit.After
+                    Say "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it is now at $copy."
+                }
+            }
             'own' {
                 if ($file.private) { Fail "The key file at $($file.path) was edited. Restore it before retrying." }
                 Say "Kept $($file.path) because you edited it after setup."

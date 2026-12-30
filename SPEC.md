@@ -519,8 +519,11 @@ needs the menu:
   Codex CLI and Open Interpreter are the exception, because they write into our blocks themselves: a new root key or table
   goes before the comment that ends the last one (a trusted folder, an MCP server, a pick in `/model`; seen in Codex
   0.179.0). When such a block changed, only the keys and tables we wrote come out (`toml_rest`, `Get-TomlRest`) and the rest
-  stays. A provider the user switched to in it stays with its model. Unpaired markers still stop it: Codex takes the
-  comments above a table out with it, so our first end marker goes when it removes the table the file began with.
+  stays. A provider the user switched to in it stays with its model. The file as it was goes to a private
+  `tensorfactory-backup.*` folder first, also before a second setup, and the message names it: what a person added to our
+  own table goes with it. Three things still stop it, with nothing changed: unpaired markers (Codex takes a setting or
+  table out with the comments above it, so with our end marker when it is right below one of our blocks), text of several
+  lines (`"""` or `'''`) in the changed block, and a rest that still names our provider.
   Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
   that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
   and prints the path.

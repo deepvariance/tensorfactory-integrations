@@ -121,6 +121,43 @@ awk -v w="$HOME/want" '{ print } /^args = / { while ((getline line < w) > 0) pri
 tf uninstall codex
 check "their comment in our block stays" same "$C" "$HOME/want"
 
+# in doubt the file stays as it is: text of several lines in our block, or our provider in a form we don't take out
+P='model_provider = "tensorfactory"'
+for new in "$P"'\nnotes = """\nmodel = mine\n\n[not a table]\n"""' "$P\nnotes = '''\nharness = x\n'''" "  $P" \
+  '"model_provider" = "tensorfactory"' 'notify = [\n  ["a"],\n]\n'"$P"; do
+  new_home; paths
+  tf setup codex
+  awk -v p="$P" -v t="$new" '$0 == p { print t; next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"; cp "$C" "$HOME/before"
+  for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
+    # shellcheck disable=SC2086
+    if sh "$SCRIPT" $c > "$HOME/out" 2>&1; then fail "in doubt, $c: refused: $new" "it ran"; else ok "in doubt, $c: refused: $new"; fi
+    check "in doubt, $c: says so" grep -q "isn't intact" "$HOME/out"
+    check "in doubt, $c: untouched" same "$C" "$HOME/before"
+  done
+done
+# such text outside our blocks is no reason to stop
+new_home; paths; mkdir -p "$HOME/.codex"; printf 'notes = """\n\n[not a table]\n"""\n' > "$C"; cp "$C" "$HOME/before"
+tf setup codex; codex_writes "$C"; tf uninstall codex
+check "text of several lines outside our block stays" sh -c "tail -n +2 '$C' | head -4 | cmp -s - '$HOME/before'"
+
+# what a person added to our own table or beside our model goes with our lines, so a copy of the file is kept and named
+for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
+  new_home; paths; seed
+  tf setup codex
+  awk '/^model = / { $0 = $0 " # my note" } { print } /^wire_api = / { print "http_headers = { mine = \"1\" }" }' "$C" > "$HOME/x"
+  cat "$HOME/x" > "$C"; cp "$C" "$HOME/before"
+  # shellcheck disable=SC2086
+  tf $c
+  copy=$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")
+  check "added to our table, $c: the copy is named and is the file" same "$copy" "$HOME/before"
+  check "added to our table, $c: ours comes out" [ "$(grep -c 'http_headers' "$C")" = 0 ]
+  check "added to our table, $c: the folder is private" [ -n "$(find "$(dirname "$copy")" -prune -perm 700)" ]
+done
+# nobody changed our blocks: no copy
+new_home; paths; seed
+tf setup codex; echo '# mine' >> "$C"; tf setup codex
+check "only outside our blocks: no copy" [ -z "$(ls -d "$CONF"/tensorfactory-backup.* 2>/dev/null)" ]
+
 # only /model was used in a file that setup made: nothing is left to keep
 new_home; paths
 tf setup codex; sed 's/^model = .*/model = "gpt-6-sol"/' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
