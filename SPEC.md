@@ -545,9 +545,10 @@ needs the menu:
   0.180.0). When such a block changed, only the keys and tables we wrote come out (`toml_rest`, `Get-TomlRest`) and the rest
   stays; with a marker missing, ours are looked for in the whole file. A provider the user switched to stays with its model.
   The file as it was goes to a private `tensorfactory-backup.*` folder first, also before a second setup, and the message
-  names it: what a person added to our own table goes with it. Two things still stop it, with nothing changed: text of
-  several lines (`"""` or `'''`) in the changed block, or with a marker missing anywhere, and a rest that still names our
-  provider.
+  names it: what a person added to our own table goes with it. Two things still stop it, with nothing changed: lines that
+  can be read wrong (`toml_unsure`, `$tomlUnsure`: a text or list of several lines, our model or table spelled another way)
+  in the changed block, or with a marker missing anywhere, and a rest that still names our provider. The copies are written
+  before the file changes.
   Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
   that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
   and prints the path.

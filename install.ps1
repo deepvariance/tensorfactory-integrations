@@ -11,6 +11,7 @@ $newLogin = $null
 $committed = $false
 $again = $false        # a setup from before is being set up again; nothing is written until the end
 $restoreFailed = $false
+$copyNotes = @()       # said once the copies are on the disk
 $exitCode = 0
 
 function Say([string]$Text) { [Console]::Out.WriteLine($Text) }
@@ -158,6 +159,7 @@ function Get-ReusedKeyAccess {
 function Finish-Changes {
     Complete-Edits
     $script:committed = $true
+    foreach ($note in $copyNotes) { Say $note }
 }
 
 function Show-Status {
@@ -424,6 +426,7 @@ function Invoke-Uninstall([string[]]$Names, [switch]$All, [switch]$Pick) {
     foreach ($name in $labels) { Say "Took TensorFactory out of $name." }
     if ($All) {
         Say 'Removed TensorFactory setup. Other files were left alone.'
+        if ($copyNotes) { Say "The copies named above stay. Delete them when you don't need them." }
         if ($env:TF_WRAPPER -eq 'npm') { Say 'To remove the command too: npm uninstall -g tensorfactory' }
         if ($env:TF_WRAPPER -eq 'pypi') { Say 'To remove the command too: uv tool uninstall tensorfactory, pipx uninstall tensorfactory or pip uninstall tensorfactory' }
     }

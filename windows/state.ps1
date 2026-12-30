@@ -282,6 +282,9 @@ function Add-Block($Doc, [string]$Body, [int]$Offset = -1, [string]$Prefix = '#'
     Set-ToolFile $Doc $Doc.text
 }
 
+# Lines Get-TomlRest can read wrong: a text or list of several lines, our model or table spelled another way.
+$tomlUnsure = '(?m)"""|''''''|=[ \t]*\[(.*,)?[ \t]*(#.*)?\r?$|^[ \t]+model[ \t]*=|^[ \t]*["'']model["''][ \t]*=|' +
+    ('^[ \t]*\[([ \t]+{0}|["'']{0}|{0}([ \t]|\.[ \t]|\.["'']tensorfactory["'']|\.tensorfactory[ \t]))' -f '(model_providers|mcp_servers)')
 function Remove-Blocks($File, [string]$Text) {
     $rest = $Text
     $inside = ''
@@ -295,9 +298,8 @@ function Remove-Blocks($File, [string]$Text) {
         $rest = $rest.Remove($blocks[0].Index, $blocks[0].Length)
     }
     if (!$cutBlock) { return $rest }
-    # In doubt it stays as it is: text of several lines can look like anything, and when the rest still names our provider,
-    # we didn't find all of ours.
-    if ($Tool -in 'codex','interpreter','mcp-codex' -and $inside -notmatch '"""|''''''') {
+    # When the rest still names our provider, we didn't find all of ours.
+    if ($Tool -in 'codex','interpreter','mcp-codex' -and $inside -cnotmatch $tomlUnsure) {
         $rest = Get-TomlRest $Text $File.parts
         if ($Tool -eq 'mcp-codex' -or $rest -cnotmatch '(?m)^[^#\r\n]*model_provider["'']?[ \t]*=[ \t]*["'']tensorfactory["'']') { return $rest }
     }
@@ -311,7 +313,7 @@ function Remove-Blocks($File, [string]$Text) {
 # address and our key variable. The text is read twice, as the order of the lines is free. As toml_rest in install.sh.
 function Get-TomlRest([string]$Text, $Parts) {
     $mcp = $Tool -like 'mcp-*'
-    $header = '^\s*\[\s*["'']?' + $(if ($mcp) { 'mcp_servers' } else { 'model_providers' }) + '["'']?\s*\.\s*["'']?tensorfactory["'']?\s*[\].]'
+    $header = if ($mcp) { '^\s*\[mcp_servers\.tensorfactory[\].]' } else { '^\s*\[model_providers\.tensorfactory[\].]' }
     # The root key setup adds for this tool besides the provider and the model.
     $own = if ($Tool -eq 'interpreter') { '^harness\s*=\s*""' } else { '^model_context_window\s*=' }
     $begins = @($Parts | ForEach-Object { $_.begin })
@@ -370,6 +372,14 @@ function Install-Tool([string]$Tool, $Model, [string]$Key, $All) {
     Set-Text (Join-Path $stateDir 'manifest.sha256') (Get-Digest ($utf8.GetBytes($manifest)))
 }
 
+# Complete-Edits writes in the order of $edits. A copy goes first: when the process is killed, it is there already.
+function Save-Copy([string]$Path, [byte[]]$Bytes) {
+    $copy = Get-Edit $Path
+    $copy.After = $Bytes
+    $edits.Remove($copy.Path)
+    $edits.Insert(0, $copy.Path, $copy)
+}
+
 # -Again: the tool is set up again right away (a second run or a repair). That setup backs up the file with the
 # user's edits, so the older copy, which can hold a token, isn't kept in a tensorfactory-backup folder.
 function Remove-Tool([string]$Tool, [switch]$Again) {
@@ -398,8 +408,8 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
         }
         if ($null -ne $old -and !$Again) {
             $copy = Join-Path $archive "$Tool/$n"
-            (Get-Edit $copy).After = $old
-            Say "Settings changed since setup. Keeping the original $($file.path) at $copy."
+            Save-Copy $copy $old
+            $script:copyNotes += "Settings changed since setup. Keeping the original $($file.path) at $copy."
         }
         $text = Get-Text $edit.After
         switch ($file.kind) {
@@ -409,8 +419,8 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
                 if ($cutBlock) {
                     # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now.
                     $copy = Join-Path $archive ([IO.Path]::GetFileName($file.path))
-                    (Get-Edit $copy).After = $edit.After
-                    Say "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it is now at $copy."
+                    Save-Copy $copy $edit.After
+                    $script:copyNotes += "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it was at $copy."
                 }
             }
             'own' {

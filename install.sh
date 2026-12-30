@@ -1240,6 +1240,12 @@ marked_lines() {
       END { if (open || bad || !n) exit 3 }' "$1"
 }
 block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
+# toml_unsure: stdin has lines toml_rest can read wrong: a text or list of several lines, our model or table spelled
+# another way. Then the file stays as it is.
+toml_unsure() {
+  s='[[:space:]]' q="[\"']" t='(model_providers|mcp_servers)'
+  grep -qE "\"\"\"|'''|=$s*\\[(.*,)?$s*(#.*)?\$|^$s+model$s*=|^$s*${q}model$q$s*=|^$s*\\[($s+$t|$q$t|$t($s|\\.$s|\\.${q}tensorfactory$q|\\.tensorfactory$s))"
+}
 # Codex and its fork Open Interpreter write into our blocks (a folder the user trusts, a pick in /model, an MCP server) and
 # take our marks out with a table beside them, as `codex mcp remove` does. toml_rest prints the file without our marks, keys
 # and tables, and with all the rest, wherever it is. With a mark missing it looks for ours in the whole file. The model is
@@ -1253,7 +1259,7 @@ toml_rest() {
     *) own='^model_context_window[[:space:]]*=' ;;
   esac
   awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v want="$want" -v own="$own" -v url="$MCP_URL" '
-      BEGIN { s = "[[:space:]]*"; q = "[\"\047]?"; name = "^" s "\\[" s q t q s "\\." s q "tensorfactory" q s "[].]" }
+      BEGIN { name = "^[[:space:]]*\\[" t "\\.tensorfactory[].]" }
       function out() { print; n++; cut = 0; loose = /^[[:space:]]*(#|$)/ }
       NR > 1 && FNR == 1 { if (open || marks != want) all = 1; again = 1; open = table = named = 0 }
       index($0, b) { if (open) all = 1; open = 1; marks++; cut = 1; next }
@@ -1293,9 +1299,8 @@ prepare_undo() {
              if [ -z "$paired" ] || [ "$k" != "mark $(block_sum "$p")" ]; then
                case $TOOL in
                  codex|interpreter|mcp-codex) toml_rest "$p" > "$staged"
-                   # In doubt it stays as it is: text of several lines can look like anything, and when the rest still
-                   # names our provider, we didn't find all of ours
-                   if if [ -n "$paired" ]; then marked_lines "$p" 1; else cat "$p"; fi | grep -qE "\"\"\"|'''"; then intact=''
+                   # When the rest still names our provider, we didn't find all of ours
+                   if if [ -n "$paired" ]; then marked_lines "$p" 1; else cat "$p"; fi | toml_unsure; then intact=''
                    elif [ "$TOOL" != mcp-codex ] &&
                      grep -qE "^[^#]*model_provider[\"']?[[:space:]]*=[[:space:]]*[\"']tensorfactory[\"']" "$staged"; then intact=''
                    else : > "$staged.cut"; fi
@@ -1526,6 +1531,7 @@ take_back() {
     if [ -e "$WAS/files/$row" ]; then mkdir -p "$(dirname "$p")"; cp -p "$WAS/files/$row" "$p"; else rm -f "$p"; fi
   done < "$WAS/state/manifest"
   rm -rf "$STATE"; mkdir -p "$TF_DIR/installs"; cp -pR "$WAS/state" "$STATE"
+  [ -z "$made" ] || rm -rf "$made"   # the file is back, so its copy isn't needed
   say "Your setup from before is unchanged."
 }
 # run_tool <tool>: set it up in a subshell. A setup that stops halfway is rolled back, so it leaves every file as it
@@ -1535,7 +1541,7 @@ try_tool() { set +e; run_tool "$1"; RC=$?; set -e; return 0; }
 run_tool() {
   (
     set -e
-    state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS=''
+    state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
     trap 'exit 1' INT TERM
     # Set up before: ours comes out and goes in again, so the same command brings models added since, or another --model.
@@ -1544,9 +1550,7 @@ run_tool() {
       had=$(picked_model); [ -n "$had" ] || had=$(setup_model "$TOOL")
       prepare_undo || exit 1
       keep_setup
-      uninstall repair > /dev/null
-      # On the error output: doctor throws the other away
-      [ -z "$copies" ] || say "Our lines in $TOOL's settings were changed after setup. I put them in again and kept a copy:$copies" >&2
+      uninstall repair > /dev/null; made=$archive
       # shellcheck disable=SC2030,SC2031  # on purpose: the model is this tool's alone, not the next one's
       if [ -z "$ASKED" ] && [ -n "$had" ] && [ "$had" != "$MODEL" ] && listed "$had"; then MODEL=$had; pick_model; fi
     fi
@@ -1559,6 +1563,8 @@ run_tool() {
     seal
     printf 'model=%s\nwhen=%s\nmanifest=%s\nmodels=%s\n' "$MODEL" "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" "$COUNT" > "$STATE/info"
     INSTALLING='' WAS=''
+    # On the error output: doctor throws the other away
+    [ -z "$copies" ] || say "Our lines in $TOOL's settings were changed after setup. I put them in again and kept a copy:$copies" >&2
     tool_hints
   )
 }
@@ -2038,13 +2044,14 @@ remove_everything() {
     fi
     for t in $list; do state_of "$t"; prepare_undo || return 1; done
     for t in $TOOLS; do archive_old_backup "$t"; done
-    KEEP_KEY=1
+    KEEP_KEY=1 left=''
     # Codex's setup and its MCP server share a file: the second one starts from what the first one left
-    for t in $list; do state_of "$t"; prepare_undo || return 1; uninstall remove; done
+    for t in $list; do state_of "$t"; prepare_undo || return 1; uninstall remove; left=$left$archive; done
     KEEP_KEY=''
     if [ -e "$KEY_FILE" ] || [ -e "$KEY_INFO" ]; then mkdir -p "$TF_DIR"; : > "$KEY_OWNED"; drop_key; fi   # yours too, here
     rm -rf "$TF_DIR"
     say "$(tick) Removed TensorFactory from this computer."
+    [ -z "$left" ] || say "The copies named above stay. Delete them when you don't need them."
   fi
   for f in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
     if [ -f "$f" ] && grep -q 'tensorfactory/api_key' "$f"; then
@@ -2116,15 +2123,14 @@ mcp_claude_out() {
 mcp_in() {
   (
     set -e
-    state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS=''
+    state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
     trap 'exit 1' INT TERM
     [ "$1" != claude ] || have claude || die "Claude Code isn't on this computer (no claude command). Install it first."
     if [ -s "$MANIFEST" ]; then
       prepare_undo || exit 1
       [ "$1" = claude ] || keep_setup   # Claude Code's entry isn't in a file we could put back
-      uninstall repair > /dev/null
-      [ -z "$copies" ] || say "Our lines in $1's settings were changed since. I put them in again and kept a copy:$copies" >&2
+      uninstall repair > /dev/null; made=$archive
     fi
     mkdir -p "$STATE"; : > "$MANIFEST"
     INSTALLING=1
@@ -2153,6 +2159,7 @@ mcp_in() {
       claude) next='To check it: claude mcp list' ;; codex) next='To check it, start codex and type /mcp' ;;
       cursor) next='Restart Cursor to use it' ;; vscode) next='To check it, run "MCP: List Servers" in VS Code' ;;
     esac
+    [ -z "$copies" ] || say "Our lines in $1's settings were changed since. I put them in again and kept a copy:$copies" >&2
     say "$(name_of "$1") is connected to TensorFactory. $next"
     say "Undo: $ME mcp --uninstall $1"
   )

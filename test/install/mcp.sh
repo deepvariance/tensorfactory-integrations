@@ -178,12 +178,19 @@ for c in 'mcp --uninstall codex' 'mcp codex'; do
   check "codex, added to our entry, $c: the copy is named and is the file" \
     same "$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")" "$HOME/x"
 done
-seed
-tf mcp codex; awk '{ print } /^bearer_token_env_var = / { print "notes = \"\"\"\n[x]\n\"\"\"" }' "$X" > "$HOME/x"; cat "$HOME/x" > "$X"
-for c in 'mcp --uninstall codex' 'mcp codex' 'remove --yes'; do
-  # shellcheck disable=SC2086
-  check "codex, text of several lines in our entry, $c: fails" fails $c
-  check "codex, text of several lines in our entry, $c: untouched" same "$X" "$HOME/x"
+for pair in 'bearer_token_env_var = >notes = """\n[x]\n"""\nbearer_token_env_var = "TENSORFACTORY_API_KEY"' \
+  'bearer_token_env_var = >args = [\n  ["x"],\n]\nbearer_token_env_var = "TENSORFACTORY_API_KEY"' \
+  '[mcp_servers.tensorfactory]>[mcp_servers."tensorfactory"]' '[mcp_servers.tensorfactory]>[ mcp_servers.tensorfactory ]'; do
+  seed
+  tf mcp codex
+  awk -v p="${pair%%>*}" -v t="${pair#*>}" 'index($0, p) == 1 { print t; next } { print }' "$X" > "$HOME/x"
+  if cmp -s "$X" "$HOME/x"; then fail "in doubt: ${pair#*>}" "nothing changed"; fi
+  cat "$HOME/x" > "$X"
+  for c in 'mcp --uninstall codex' 'mcp codex' 'remove --yes'; do
+    # shellcheck disable=SC2086
+    check "codex, in doubt, $c: fails: ${pair#*>}" fails $c
+    check "codex, in doubt, $c: untouched" same "$X" "$HOME/x"
+  done
 done
 
 # remove with a setup and the server in one file, in either order: neither comes back without its key
