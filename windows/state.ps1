@@ -304,6 +304,8 @@ function Remove-Blocks($File, [string]$Text) {
 function Get-TomlRest([string]$Text, $Parts) {
     $mcp = $Tool -like 'mcp-*'
     $header = if ($mcp) { '^\s*\[mcp_servers\.tensorfactory[\].]' } else { '^\s*\[model_providers\.tensorfactory[\].]' }
+    # The root key setup adds for this tool besides the provider and the model.
+    $own = if ($Tool -eq 'interpreter') { '^harness\s*=\s*""' } else { '^model_context_window\s*=' }
     $begins = @($Parts | ForEach-Object { $_.begin })
     $ends = @($Parts | ForEach-Object { $_.end })
     $lines = [regex]::Split($Text, '(?<=\n)')   # each with its line end
@@ -334,7 +336,7 @@ function Get-TomlRest([string]$Text, $Parts) {
             $ours = if ($table) { $named -and $mine -and $line -notmatch '^\s*#' }
                 elseif ($mcp) { $false }
                 elseif ($line -cmatch '^(model_provider|model)\s*=') { $used }
-                else { $line -cmatch '^(model_context_window|harness)\s*=' -or (!$line -and (!$all -or !$rest.Length)) }
+                else { $line -cmatch $own -or (!$line -and (!$all -or !$rest.Length)) }
             if ($ours) { $cut = $true; continue }
             if ($head -and $cut -and $rest.Length -and !$loose) { [void]$rest.Append($nl) }
         }

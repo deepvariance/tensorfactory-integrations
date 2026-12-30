@@ -1242,8 +1242,13 @@ block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
 # ours only while our provider is there: one the user switched to stays, with its model. The MCP server is ours only with
 # our address and our key variable. The file is read twice, as the order of the lines is free.
 toml_rest() {
-  case $TOOL in mcp-*) t=mcp_servers want=1 ;; *) t=model_providers want=2 ;; esac
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v want="$want" -v url="$MCP_URL" '
+  t=model_providers want=2
+  case $TOOL in   # own: the root key toml_install adds for this tool besides the provider and the model
+    mcp-*) t=mcp_servers want=1 own='' ;;
+    interpreter) own='^harness[[:space:]]*=[[:space:]]*""' ;;
+    *) own='^model_context_window[[:space:]]*=' ;;
+  esac
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v want="$want" -v own="$own" -v url="$MCP_URL" '
       function out() { print; n++; cut = 0; loose = /^[[:space:]]*(#|$)/ }
       NR > 1 && FNR == 1 { if (open || marks != want) all = 1; again = 1; open = table = named = 0 }
       index($0, b) { if (open) all = 1; open = 1; marks++; cut = 1; next }
@@ -1264,7 +1269,7 @@ toml_rest() {
       table { if (head && cut && n && !loose) print ""; out(); next }
       t == "mcp_servers" { out(); next }
       /^(model_provider|model)[[:space:]]*=/ { if (used) cut = 1; else out(); next }
-      /^(model_context_window|harness)[[:space:]]*=/ || ($0 == "" && (!all || !n)) { cut = 1; next }
+      $0 ~ own || ($0 == "" && (!all || !n)) { cut = 1; next }
       { out() }' "$1" "$1"
 }
 

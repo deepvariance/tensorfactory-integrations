@@ -798,6 +798,15 @@ def check_codex_used(profile):
             left = file.read_text() if file.exists() else ''
             assert left == theirs, ascii((theirs, left))
             file.unlink(missing_ok=True)
+    # Open Interpreter gets only harness = "" from us: another harness and a context size are theirs, with our marks or without.
+    file, theirs = profile.home / TARGETS['interpreter'], 'harness = "mine"\nmodel_context_window = 65536\n'
+    for marks in (True, False):
+        profile.run('setup', 'interpreter', '--yes', '--model', MODEL)
+        text = re.sub(r'(?m)^harness = .*\n', lambda _: theirs, file.read_bytes().decode())
+        file.write_bytes((text if marks else re.sub(r'(?m)^# (>>>|<<<) tensorfactory.*\n', '', text)).encode())
+        profile.run('uninstall', 'interpreter', '--yes')
+        assert file.read_text() == theirs, ascii((marks, file.read_text()))
+        file.unlink()
     file = profile.home / TARGETS['codex']
     profile.run('mcp', 'codex')
     codex_writes(file)
