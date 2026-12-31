@@ -4,6 +4,9 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
 
 ## Unreleased
 
+- Fixed: two setups at the same time could leave a tool that `tf uninstall` couldn't undo. The second one waits now.
+- Fixed: in a paste with more lines after `tf login`, the next line answered its question and replaced your key.
+- Changed: on macOS and Linux, `TENSORFACTORY_BASE_URL` takes plain `http` only for this computer, as on Windows.
 - Fixed: `npx tensorfactory mcp codex` stopped when Codex has a server of yours with a name like `"tensorfactory.x"`.
 - Changed: when you connect Codex a second time, the message says what stays and what is only in the copy.
 

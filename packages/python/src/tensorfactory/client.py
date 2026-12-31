@@ -49,6 +49,7 @@ _sleep = time.sleep
 # the API answers and every answer is a 5xx, it is broken, and the shorter time counts.
 RETRY_S = 20 * 60
 RETRY_5XX_S = 2 * 60
+RETRY_START_S = 60   # to start a run: nothing is charged yet, so the caller hears of a dead connection soon
 # Where feedback goes, as `tf feedback` sends it: an issue on the integrations repo, or an email
 ISSUES_URL = "https://github.com/deepvariance/tensorfactory-integrations/issues/new"
 SUPPORT_EMAIL = "support@tensorfactory.ai"
@@ -322,16 +323,17 @@ class TensorFactory:
         with self._open(method, target, body, headers=headers, timeout=timeout) as r:
             return r.status, _read(r)
 
-    def _again(self, send: Callable[[], Any]) -> Any:
-        """`send()`, tried again after a lost connection, a 429 or a 5xx: only for reading a started run, which goes on
-        and is charged whether or not one read fails. Waits `retry_after_s`, else 1, 2, then 4 s each time."""
-        start, limit, wait = _now(), RETRY_5XX_S, 1
+    def _again(self, send: Callable[[], Any], most: float = RETRY_S) -> Any:
+        """`send()`, tried again after a lost connection, a 429 or a 5xx, for `most` seconds: only for reading a started
+        run, which goes on and is charged whether or not one read fails, or for starting one under the same
+        Idempotency-Key, which answers the first run. Waits `retry_after_s`, else 1, 2, then 4 s each time."""
+        start, limit, wait = _now(), min(RETRY_5XX_S, most), 1
         while True:
             try:
                 return send()
             except TensorFactoryError as e:
                 if e._lost or e.status == 429:
-                    limit = RETRY_S
+                    limit = most
                 elif e.status < 500:
                     raise
                 pause = e.retry_after_s or wait
@@ -548,7 +550,8 @@ class TensorFactory:
         r = self.request("POST", "/embeddings", {"model": model, "input": input, **params})
         return [d["embedding"] for d in sorted(r["data"], key=lambda d: d["index"])]
 
-    def generate(self, model: str, *, path: str | os.PathLike | None = None, **fields: Any) -> dict[str, Any]:
+    def generate(self, model: str, *, path: str | os.PathLike | None = None, idempotency_key: str | None = None,
+                 **fields: Any) -> dict[str, Any]:
         """Makes an image (or a music track) and waits for it: POST /generations, then GET /generations/{id} until
         the run is over. Answers the finished generation; with `path`, also saves its first file there.
 
@@ -558,10 +561,15 @@ class TensorFactory:
         error type in `type` and the generation in `body`. A lost connection, a 429 or a 5xx while it waits is tried
         again for up to 20 minutes, or 2 when every answer is a 5xx; the error then has the run's id in `id`. Download
         the files within 10 minutes; each link works once.
+
+        Starting the run is tried again too, for up to a minute, and never pays twice: every try has the same key. To
+        call generate() again yourself for the same image, such as in a queue that retries, give it the same
+        `idempotency_key` each time (kept 24 hours).
         """
         body = {"model": model, **{k: _data_url(v, k) if k in IMAGE_FIELDS else v for k, v in fields.items()}}
-        # The same key on a retry would answer the first run: each call is a new image, so a new key.
-        gen = self.request("POST", "/generations", body, headers={"Idempotency-Key": str(uuid.uuid4())})
+        # The same key answers the first run: right for a retry, and a new call is a new image, so a new key.
+        key = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
+        gen = self._again(lambda: self.request("POST", "/generations", body, headers=key), RETRY_START_S)
         run = _seg(gen["id"], "generation")
         with _of_run(run):
             while gen["status"] in ("queued", "running"):
