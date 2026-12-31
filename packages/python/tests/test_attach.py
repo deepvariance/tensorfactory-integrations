@@ -1086,13 +1086,13 @@ class AttachTest(unittest.TestCase):
         self.assertTrue(restored, "the terminal is put back first")
         self.assertTrue(0 < text.find(RESET) < text.find(message), "and so is the screen")
 
-    def packs(self, box):
+    def packs(self, box, **env):
         """The stand-in runs cp's script with a real sh and tar, `box` in place of /workspace."""
         def program(conn, start):
             conn.send({"type": "ready"})
             flag, script, remote = start["args"]
             x = subprocess.run([start["command"], flag, script, remote.replace("/workspace", str(box))],
-                               capture_output=True, env={**os.environ, "COPYFILE_DISABLE": "1"}, check=False)
+                               capture_output=True, env={**os.environ, "COPYFILE_DISABLE": "1", **env}, check=False)
             for i in range(0, len(x.stdout), 65536):
                 conn.out(x.stdout[i:i + 65536])
             if x.stderr:
@@ -1194,6 +1194,20 @@ class AttachTest(unittest.TestCase):
         code, out, err = self.cli("cp", f"{SID}:a.txt", cwd=cwd)
         self.assertEqual((code, out.split(), os.listdir(cwd)), (0, [b"Saved", b"a.txt"], ["a.txt"]))
         self.assertRegex(err, r"^Some files changed while they were copied\.")
+
+    @unittest.skipIf(os.name == "nt", "a real sh")
+    def test_cp_does_not_follow_a_link_to_the_whole_sandbox(self):
+        box, cwd = self.folder(), self.folder()
+        (box / "results").symlink_to("/")
+        # in place of tar on the sandbox's side: this computer's / must never be packed
+        (box / "tar").write_text(f"#!/bin/sh\n: > '{box}/packed'\n")
+        (box / "tar").chmod(0o755)
+        self.api.sockets[ATTACH] = self.packs(box, PATH=f"{box}:{os.environ['PATH']}")
+        code, out, err = self.cli("cp", f"{SID}:results", cwd=cwd)
+        self.assertFalse((box / "packed").exists(), "nothing is packed")
+        self.assertEqual((code, out, err), (
+            1, b"", "/workspace/results is a link to the whole sandbox. cp needs a file or a folder.\n"))
+        self.assertEqual(os.listdir(cwd), [])
 
     def test_cp_never_writes_over_what_came_to_its_place_while_it_copied(self):
         file = self.tarball(("r", tarfile.REGTYPE, b"from the sandbox"))

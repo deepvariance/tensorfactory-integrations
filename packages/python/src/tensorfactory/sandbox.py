@@ -70,9 +70,9 @@ NO_TMUX = "This sandbox was made before programs could run in the background. Ma
 # -u: the image sets no UTF-8 locale, and tmux would draw underscores for a program's lines and symbols.
 ATTACH = ["sh", "-c", f"command -v tmux >/dev/null || {{ echo '{NO_TMUX}'; exit 1; }}; tmux has-session -t =bg || "
           "{ echo 'Nothing was started in the background here.'; exit 1; }; exec tmux -u attach -t =bg"]
-# cp: packs one file or folder, under its own name, a link as what it points to. 66: there is none.
-PACK = ('[ -e "$0" ] || exit 66; p=$(realpath -- "$0") && cd -- "$(dirname -- "$p")" && '
-        'exec tar -czf - -- "$(basename -- "$p")"')
+# cp: packs one file or folder, under its own name, a link as what it points to. 66: there is none. 67: a link to /.
+PACK = ('[ -e "$0" ] || exit 66; p=$(realpath -- "$0") || exit 2; [ "$p" != / ] || exit 67; '
+        'cd -- "$(dirname -- "$p")" && exec tar -czf - -- "$(basename -- "$p")"')
 
 
 class Exit(Exception):
@@ -707,6 +707,8 @@ def download(ctx: dict[str, Any], s: dict[str, Any], remote: str, target: Path) 
         code = outcome(s, result)
         if code == 66:
             raise Exit(1, f"There is no {clean(remote)} in sandbox {label(s)}.")
+        if code == 67:
+            raise Exit(1, f"{clean(remote)} is a link to the whole sandbox. cp needs a file or a folder.")
         if code not in (0, 1):  # 1: a file changed while tar read it
             raise Exit(1, f"Couldn't copy {clean(remote)} (exit {code}).")
         if here != 0:

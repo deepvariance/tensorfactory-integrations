@@ -70,8 +70,8 @@ const NO_TMUX = 'This sandbox was made before programs could run in the backgrou
 // -u: the image sets no UTF-8 locale, and tmux would draw underscores for a program's lines and symbols.
 const ATTACH = ['sh', '-c', `command -v tmux >/dev/null || { echo '${NO_TMUX}'; exit 1; }; tmux has-session -t =bg || { echo 'Nothing was started in the background here.'; exit 1; }; exec tmux -u attach -t =bg`];
 
-// cp: packs one file or folder, under its own name, a link as what it points to. 66: there is none.
-const PACK = '[ -e "$0" ] || exit 66; p=$(realpath -- "$0") && cd -- "$(dirname -- "$p")" && exec tar -czf - -- "$(basename -- "$p")"';
+// cp: packs one file or folder, under its own name, a link as what it points to. 66: there is none. 67: a link to /.
+const PACK = '[ -e "$0" ] || exit 66; p=$(realpath -- "$0") || exit 2; [ "$p" != / ] || exit 67; cd -- "$(dirname -- "$p")" && exec tar -czf - -- "$(basename -- "$p")"';
 
 /** A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json). */
 class Exit extends Error {
@@ -648,6 +648,7 @@ async function download(ctx, s, remote, target) {
     if (r.lost && here) throw failed();
     const code = outcome(s, r);
     if (code === 66) throw new Exit(1, `There is no ${clean(remote)} in sandbox ${label(s)}.`);
+    if (code === 67) throw new Exit(1, `${clean(remote)} is a link to the whole sandbox. cp needs a file or a folder.`);
     // 1: a file changed while tar read it
     if (code !== 0 && code !== 1) throw new Exit(1, `Couldn't copy ${clean(remote)} (exit ${code}).`);
     if (here !== 0) throw failed();

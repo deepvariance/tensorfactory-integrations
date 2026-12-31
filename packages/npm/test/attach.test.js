@@ -1223,10 +1223,10 @@ test('a live terminal the API ends for idleness says how to open it again, after
 });
 
 /** The stand-in runs cp's script with a real sh and tar, `dir` in place of /workspace. */
-const packs = (dir) => (conn, start) => {
+const packs = (dir, env = {}) => (conn, start) => {
   conn.send({ type: 'ready' });
   const [flag, script, remote] = start.args;
-  const x = spawnSync(start.command, [flag, script, remote.replace('/workspace', dir)], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 1e8 });
+  const x = spawnSync(start.command, [flag, script, remote.replace('/workspace', dir)], { env: { ...process.env, COPYFILE_DISABLE: '1', ...env }, maxBuffer: 1e8 });
   for (let i = 0; i < x.stdout.length; i += 65536) conn.out(x.stdout.subarray(i, i + 65536));
   if (x.stderr.length) conn.out(x.stderr, 'stderr');
   conn.exit(x.status);
@@ -1335,6 +1335,19 @@ test('cp says what went wrong and leaves nothing behind', async () => {
   const r = await cli(['sandbox', 'cp', `${ID}:a.txt`], { cwd });
   assert.deepEqual([r.status, r.stdout, fs.readdirSync(cwd)], [0, 'Saved a.txt\n', ['a.txt']]);
   assert.match(r.stderr, /^Some files changed while they were copied\./);
+});
+
+test('cp does not follow a link to the whole sandbox', posix, async () => {
+  const box = tmp();
+  fs.symlinkSync('/', path.join(box, 'results'));
+  // in place of tar on the sandbox's side: this computer's / must never be packed
+  fs.writeFileSync(path.join(box, 'tar'), `#!/bin/sh\n: > '${box}/packed'\n`, { mode: 0o755 });
+  program = packs(box, { PATH: `${box}:${process.env.PATH}` });
+  const cwd = tmp();
+  const r = await cli(['sandbox', 'cp', `${ID}:results`], { cwd });
+  assert.ok(!fs.existsSync(path.join(box, 'packed')), 'nothing is packed');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, '', '/workspace/results is a link to the whole sandbox. cp needs a file or a folder.\n']);
+  assert.deepEqual(fs.readdirSync(cwd), []);
 });
 
 test('cp never writes over what came to its place while it copied', async () => {

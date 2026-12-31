@@ -299,7 +299,7 @@ before any request.
 `cp` takes a relative path from `/workspace`. `<here>` is the current folder by default: a folder that exists gets the copy
 inside it, any other word is the copy's own name. A place that is taken, or whose folder does not exist, is exit 1 before any
 request. It attaches with `tty: false` and one script (`PACK` in both packages, a test holds
-them equal) that sends the file or folder as `tar -cz`, a link as what it points to, and ends with 66 when there is none. This
+them equal) that sends the file or folder as `tar -cz`, a link as what it points to, and ends with 66 when there is none and 67 when it is `/` or a link to it. This
 computer's own `tar` (on Windows `%SystemRoot%\System32\tar.exe`) unpacks it into a new folder `.tf-cp-…` beside the target.
 Only when both ended well and it holds exactly one file or folder, no link, does that go to its place: a file as a hard link,
 or as an exclusive copy on a disk without them, since a rename would write over a file that came there meanwhile. A folder is
