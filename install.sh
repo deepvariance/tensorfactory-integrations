@@ -205,39 +205,54 @@ began() {
 # take <file> <words>: makes that file with those words, unless it is there, so only one run can. The shell does it alone
 # (noclobber): the mkdir of Ubuntu 26.04 says yes to both of two that start at once.
 take() { (set -C; printf '%s\n' "$2" > "$1") 2>/dev/null; }
-# stale: the run that has the lock is gone: its process has ended, or its number is this run's (in a container every run
-# can be number 1) or another process's by now, or it was cut off before it wrote its number and nobody did in 10 s
-stale() {
-  owner='' since=''
-  read -r owner since 2>/dev/null < "$LOCK" || :
-  if [ -z "$owner" ]; then [ -e "$LOCK" ] && [ "$tries" -ge 10 ]; return; fi
+# one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
+# written, so it waits, 10 s at most. $LOCK has the name of the run that made it, "<pid>.<when it began>". When that run is
+# dead (killed, or the computer went off), the next one makes $LOCK.<that name> with its own name, and so on from there:
+# only one can come after a dead run, and no run takes away what another made.
+LOCK=$TF_DIR.lock LOCKED=''
+# last_run <name>: goes from the run of that name to the last one that came after. $who: its name, $ids: all on the way
+last_run() {
+  who=$1 ids=${1:-none} hops=0
+  while [ -e "$LOCK.${who:-none}" ] && [ "$hops" -lt 99 ]; do
+    who=$(cat "$LOCK.${who:-none}" 2>/dev/null) || who=''
+    ids="$ids ${who:-none}" hops=$((hops + 1))
+  done
+}
+# gone <name>: that run is dead: its process has ended, or its number is this run's (in a container every run can be
+# number 1) or another process's by now, or it was cut off before it wrote its name and nobody did in 10 s. A file that was
+# not there a second ago ($was) may only be about to get its name.
+gone() {
+  if [ -z "$1" ]; then [ "$tries" -ge 10 ] && [ "$ids" = "$was" ]; return; fi
+  owner=${1%%.*} since=${1#*.}
   [ "$owner" != "$$" ] || return 0
   now=$(began "$owner")
   if [ -z "$now" ]; then if kill -0 "$owner" 2>/dev/null; then return 1; fi; return 0; fi
   [ -n "$since" ] && [ "$now" != "$since" ]
 }
-# one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
-# written, so it waits, 10 s at most. A stale lock is taken over where it is: only one run can make .next beside it, and
-# that one looks again, so two that wait never both go on. One older than a minute is left from a run killed in between.
-LOCK=$TF_DIR.lock LOCKED=''
 one_at_a_time() {
   [ -z "$LOCKED" ] || return 0
   mkdir -p "$CONF_HOME"
-  mine="$$ $(began "$$")" tries=0
+  mine=$$.$(began "$$") tries=0 was=''
   until take "$LOCK" "$mine"; do
     [ -w "$CONF_HOME" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
-    if stale; then
-      [ -z "$(find "$LOCK.next" -prune -mmin +1 2>/dev/null)" ] || rm -f "$LOCK.next"
-      if take "$LOCK.next" "$mine"; then
-        if stale; then echo "$mine" > "$LOCK"; rm -f "$LOCK.next"; break; fi
-        rm -f "$LOCK.next"
-      fi
+    first=$(cat "$LOCK" 2>/dev/null) || first=''
+    last_run "$first"
+    if gone "$who" && take "$LOCK.${who:-none}" "$mine"; then
+      # a run that ends takes $LOCK away first: what was read above only counts while it is still there
+      if [ -e "$LOCK" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$first" ]; then LOCKED=$ids; return 0; fi
+      rm -f "$LOCK.${who:-none}"
     fi
     [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running. Wait until it is done, then run me again. If none is, delete $LOCK"
     [ "$tries" -gt 0 ] || say "Another TensorFactory setup is running. Waiting for it."
-    tries=$((tries + 1)); sleep 1
+    tries=$((tries + 1)) was=$ids; sleep 1
   done
   LOCKED=1
+}
+# $LOCK first, then the files of the dead runs before this one
+unlock() {
+  [ -n "$LOCKED" ] || return 0
+  rm -f "$LOCK"
+  for id in $LOCKED; do rm -f "$LOCK.$id"; done
 }
 
 # Only after confirmation, before this particular folder is reused or deleted. Leave other tools' copies in place.
@@ -258,7 +273,7 @@ cleanup() {
   if [ -n "$KEY_CREATED" ] && [ ! -d "$TF_DIR/installs" ]; then drop_key; fi
   rm -rf "$TMP"
   rmdir "$TF_DIR" 2>/dev/null || true
-  [ -z "$LOCKED" ] || rm -f "$LOCK"
+  unlock
 }
 # The key file is ours only if this script made it (KEY_OWNED marks that); a key the user put there stays.
 KEY_CREATED=''

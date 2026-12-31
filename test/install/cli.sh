@@ -180,8 +180,9 @@ two_setups() {
   { echo '-- one:'; cat "$HOME/one"; echo '-- two:'; cat "$HOME/two"; } > "$HOME/out"
   check "$1: both end well" [ "$rc" = 0 ]
   check "$1: one waited for the other" grep -q 'Waiting for it' "$HOME/one" "$HOME/two"
-  check "$1: no lock left" absent "$LOCK"
+  check "$1: no lock left" no_lock
 }
+no_lock() { ! ls "$LOCK" "$LOCK".* > /dev/null 2>&1; }
 for round in 1 2 3 4 5 6; do
   cli_home; LOCK=$CONF/tensorfactory.lock
   # the mkdir of Ubuntu 26.04 says yes to both of two that start at once: this one does every time
@@ -193,38 +194,54 @@ for round in 1 2 3 4 5 6; do
   check "two setups at once, round $round: undo brings the file back" same "$HOME/.aider.conf.yml" "$HOME/before"
 done
 cli_home; LOCK=$CONF/tensorfactory.lock; mkdir -p "$CONF"
-sh -c 'exit 0' & gone=$!; wait "$gone"; echo "$gone" > "$LOCK"
+sh -c 'exit 0' & gone=$!; wait "$gone"; echo "$gone.longago" > "$LOCK"
 tf setup aider
 check "a killed run's lock: taken over" grep -q '^openai-api-base: ' "$HOME/.aider.conf.yml"
-check "a killed run's lock: gone" absent "$LOCK"
+check "a killed run's lock: gone" no_lock
 # a lock left behind whose number means nothing any more: cut off before it was written, this very run's own (in a container
 # every run can be number 1), or another process's by now
 printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
 : > "$LOCK"
 check "a lock with no number: taken over after the wait" tf setup aider
 # shellcheck disable=SC2016  # the inner sh's own number
-check "a lock with our own number: taken over" sh -c 'echo "$$" > "$1"; exec sh "$2" setup aider' sh "$LOCK" "$SCRIPT"
-echo "$$ longago" > "$LOCK"
+check "a lock with our own number: taken over" sh -c 'echo "$$." > "$1"; exec sh "$2" setup aider' sh "$LOCK" "$SCRIPT"
+echo "$$.longago" > "$LOCK"
 check "a lock whose number is another process's now: taken over" tf setup aider
-# a run killed while it took a dead lock over leaves .next beside it: a new one may be another run's, an old one is nobody's
-echo "$gone" > "$LOCK"; : > "$LOCK.next"
-check "a takeover going on: this run waits, then stops" fails setup aider
-check "a takeover going on: left alone" [ -e "$LOCK.next" ]
-touch -t 202601010000 "$LOCK.next"
-check "a takeover cut off: taken over" tf setup aider
-check "none of these locks is left" absent "$LOCK"
-check "nor a takeover" absent "$LOCK.next"
+# a run that came after a dead one: while it goes on this run waits, and when it is dead too this run comes after it
+eval "$(sed -n '/^began() {/,/^}/p' "$SCRIPT")"
+check "when a process started is known here" [ -n "$(began "$$")" ]
+echo "$gone.longago" > "$LOCK"; echo "$$.$(began "$$")" > "$LOCK.$gone.longago"
+check "one after a dead one goes on: this run waits, then stops" fails setup aider
+check "one after a dead one goes on: left alone" [ -e "$LOCK.$gone.longago" ]
+echo "$gone.later" > "$LOCK.$gone.longago"; : > "$LOCK.$gone.later"
+check "two dead ones and one cut off: taken over" tf setup aider
+check "none of these locks is left" no_lock
 # two find the same dead lock at once: one takes it over, the other waits for it
 rm "$HOME/bin/sleep"
 for round in 1 2 3 4 5 6; do
   tf uninstall aider
-  echo "$gone" > "$LOCK"
+  echo "$gone.longago" > "$LOCK"
   two_setups "two at a dead lock, round $round"
 done
+# both see that the run is dead before either comes after it, and the slower one goes on only when the other has the lock,
+# or has already ended
+# shellcheck disable=SC2016  # for the script it writes
+printf '#!/bin/sh\ncase $* in *"-p $GONE") ;; *) exec /bin/ps "$@" ;; esac
+i=0; wait_for() { until "$@" || [ "$i" -ge 100 ]; do i=$((i + 1)); sleep 0.05; done; }
+if (set -C; : > "$HOME/first") 2>/dev/null; then wait_for [ -e "$HOME/second" ]
+elif (set -C; : > "$HOME/second") 2>/dev/null; then
+  if [ "$UNTIL" = has ]; then wait_for [ -s "$LOCK.$GONE.longago" ]; else wait_for [ ! -e "$LOCK" ]; fi
+fi\n' > "$HOME/bin/ps"; chmod +x "$HOME/bin/ps"
+export LOCK GONE UNTIL; GONE=$gone
+for UNTIL in has ended; do
+  tf uninstall aider; rm -f "$HOME/first" "$HOME/second"
+  echo "$gone.longago" > "$LOCK"
+  two_setups "two at a dead lock, the slower one when the other $UNTIL"
+  check "two at a dead lock, the slower one when the other $UNTIL: both saw it" [ -e "$HOME/second" ]
+done
+rm "$HOME/bin/ps"
 # a lock as a run that goes on writes it
-eval "$(sed -n '/^began() {/,/^}/p' "$SCRIPT")"
-check "when a process started is known here" [ -n "$(began "$$")" ]
-echo "$$ $(began "$$")" > "$LOCK"; cp "$HOME/.aider.conf.yml" "$HOME/before"
+echo "$$.$(began "$$")" > "$LOCK"; cp "$HOME/.aider.conf.yml" "$HOME/before"
 printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
 for words in 'uninstall aider' 'setup aider' 'doctor --yes' 'mcp codex'; do
   # shellcheck disable=SC2086  # the command and its words
