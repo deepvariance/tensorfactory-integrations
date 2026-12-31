@@ -54,6 +54,8 @@ function Can-Ask {
 
 function Ask([string]$Prompt) {
     if (!(Can-Ask)) { Fail 'This command needs a terminal.' }
+    # In a paste with more lines after `login`, the next line is not the answer to its question
+    if ($command -eq 'login' -and !$env:TF_TTY_IN) { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } }
     if ($env:TF_TTY_OUT) { [IO.File]::AppendAllText($env:TF_TTY_OUT, $Prompt, $utf8) }
     else { [Console]::Out.Write($Prompt) }
     if ($env:TF_TTY_IN) {

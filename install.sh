@@ -275,6 +275,16 @@ tty_open() {
 raw_on() { if [ -n "$TTY_SAVED" ]; then stty -icanon -echo min 1 time 0 <&3 2>/dev/null || :; printf '\033[?25l' >&4; fi; }
 raw_off() { if [ -n "$TTY_SAVED" ]; then stty "$TTY_SAVED" <&3 2>/dev/null || :; printf '\033[?25h' >&4; fi; }
 tty_restore() { if [ -n "$TTY_OPEN" ]; then raw_off; if [ -t 3 ]; then stty echo <&3 2>/dev/null || :; fi; fi; }
+# drop_typed: before a question of `login`, forgets what was typed ahead of it: a terminal types a paste line by line,
+# and the next line would say yes to a new key, or name this computer
+drop_typed() {
+  [ "$CMD" = login ] || return 0
+  tty_open
+  [ -t 3 ] && typed=$(stty -g <&3 2>/dev/null) || return 0
+  stty -icanon -echo min 0 time 0 <&3 2>/dev/null || :
+  while [ -n "$(read_byte)" ]; do :; done
+  stty "$typed" <&3 2>/dev/null || :
+}
 LIVE=''
 tick() { paint 32 '✓'; }
 cross() { paint 31 '✗'; }
@@ -643,6 +653,7 @@ login() {
   host=$(hostname 2>/dev/null || uname -n); host=${host%%.*}
   machine=$(printf '%s' "$host" | tr -cd 'A-Za-z0-9._ -' | cut -c1-40)
   if can_ask; then
+    drop_typed
     ask_line 'Name for this computer (shown on the new key)' "${machine:-my-computer}"
     machine=$(printf '%s' "$ANSWER" | tr -cd 'A-Za-z0-9._ -' | cut -c1-40)
   fi
@@ -2395,7 +2406,8 @@ case $CMD in
     fi ;;
   login)
     YES=''; can_ask || die "login needs a terminal. Set TENSORFACTORY_API_KEY instead."
-    key_ok_file
+    one_at_a_time
+    key_ok_file; drop_typed
     if [ -s "$KEY_FILE" ] && ! ask_yes "Replace the saved key with a new one from your browser?"; then say "Kept the saved key."; exit 0; fi
     mkdir -p "$TMP/old"
     for f in "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"; do if [ -e "$f" ]; then cp -p "$f" "$TMP/old/"; fi; done

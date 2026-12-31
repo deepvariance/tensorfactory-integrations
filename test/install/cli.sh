@@ -328,6 +328,22 @@ tf setup
 check "login: polls again on pending, stops on approval" [ "$(paste -sd, "$HOME/polls")" = pending,approved ]
 check "login: saves the approved key" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
 
+# a paste with more lines after `tf login`: the next lines answer neither of its two questions
+paste_after_login() {
+  PTY_AHEAD=$(printf '\ntf sandbox run\nls') PTY_WAIT=$1 "$PY" "$ROOT/test/install/pty_run.py" "$HOME/keys" "$HOME/tty-out" -- \
+    env TERM=xterm TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh "$SCRIPT" login
+}
+cli_home; unset TENSORFACTORY_API_KEY; keys 'n'
+cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
+mkdir -p "$CONF/tensorfactory"; printf 'tf_kept' > "$CONF/tensorfactory/api_key"; chmod 600 "$CONF/tensorfactory/api_key"
+check "login: a paste goes on after it" paste_after_login 'Replace the saved key'
+check "login: the paste doesn't replace the key" [ "$(cat "$CONF/tensorfactory/api_key")" = tf_kept ]
+rm "$CONF/tensorfactory/api_key"; keys 'my box\n'
+# shellcheck disable=SC2016  # the fake curl's script, expanded when it runs
+printf '#!/bin/sh\nfor a; do case $a in @*login-req.json) cp "${a#@}" "$HOME/asked" ;; esac; done\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+check "login: a paste goes on after it, no key yet" paste_after_login 'Name for this computer'
+check "login: the paste doesn't name this computer" jq_is "$HOME/asked" .machine 'my box'
+
 # rate limited while polling: back off and keep waiting (a 429 has no file:// form, so a fake curl answers it once)
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY
 cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
