@@ -264,7 +264,8 @@ drop_key() {
   rm -f "$KEY_FILE" "$KEY_OWNED" "$KEY_INFO"
 }
 trap cleanup EXIT
-trap 'exit 1' HUP INT PIPE TERM
+# The first one shuts out the rest: a closed window sends two, and the second could end the run before cleanup's first line
+trap 'trap "" HUP INT PIPE TERM; exit 1' HUP INT PIPE TERM
 umask 077
 
 # ---------- the terminal ----------
@@ -1593,7 +1594,7 @@ run_tool() {
     set -e
     state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' HUP INT PIPE TERM
+    trap 'trap "" HUP INT PIPE TERM; exit 1' HUP INT PIPE TERM
     # Set up before: ours comes out and goes in again, so the same command brings models added since, or another --model.
     # Without one it keeps the model picked in the tool, else the one of the last setup, while that is still listed.
     if [ -s "$MANIFEST" ]; then
@@ -2175,7 +2176,7 @@ mcp_in() {
     set -e
     state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' HUP INT PIPE TERM
+    trap 'trap "" HUP INT PIPE TERM; exit 1' HUP INT PIPE TERM
     [ "$1" != claude ] || have claude || die "Claude Code isn't on this computer (no claude command). Install it first."
     if [ -s "$MANIFEST" ]; then
       prepare_undo || exit 1

@@ -231,7 +231,9 @@ for MOMENT in folder list; do
   check "stopped at the $MOMENT of its record: the next setup works" sh "$SCRIPT" setup aider
   rm -rf "$CONF/tensorfactory/installs/aider"; cp "$HOME/before" "$HOME/.aider.conf.yml"; tf setup aider
   cp "$HOME/.aider.conf.yml" "$HOME/ours"; cp -R "$CONF/tensorfactory" "$HOME/state"; cp "$HOME/told-mkdir" "$HOME/bin/mkdir"
-  check "set up before, stopped at the $MOMENT: ends" fails setup aider --model deepseek/deepseek-v4.1-flash
+  # in dash, where a rollback that reads a list that is not there ends half-way. The sh of macOS goes on
+  # shellcheck disable=SC2016  # the inner sh's own words
+  check "set up before, stopped at the $MOMENT: ends" fails_sh 'exec "$(command -v dash || command -v sh)" "$1" setup aider --model deepseek/deepseek-v4.1-flash' "$SCRIPT"
   check "set up before, stopped at the $MOMENT: it was told" [ -e "$HOME/told" ]
   rm -f "$HOME/bin/mkdir" "$HOME/told"
   check "set up before, stopped at the $MOMENT: the tool's file is as before" same "$HOME/.aider.conf.yml" "$HOME/ours"
