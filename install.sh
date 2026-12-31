@@ -197,8 +197,9 @@ require_records() {
 }
 
 # one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
-# written, so it waits, 10 s at most, and then stops. Only the run that made $LOCK deletes it: after kill -9 or a power cut
-# a person does. Every way to take it over that we tried let two runs in at some moment, and that costs a settings file.
+# written, so it waits, 10 s at most, and then stops. Only the run that made $LOCK deletes it. After kill -9 or a power cut
+# a person does, and one who deletes a lock that is in use lets a second run in. Every way to take it over that we tried
+# let two runs in at some moment, and that costs a settings file.
 LOCK=$TF_DIR.lock LOCKED=''
 # take_lock: the shell makes the file itself (noclobber), so only one run can. The mkdir of Ubuntu 26.04 says yes to both of
 # two that start at once.
@@ -236,7 +237,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
 # Each tool is set up in a subshell that rolls back only that tool when it stops halfway (run_tool).
 cleanup() {
   # To the end, whatever fails: when the window is closed the terminal is gone, and more than one signal comes.
-  set +e; trap '' HUP INT TERM
+  set +e; trap '' HUP INT PIPE TERM
   tty_restore
   # Revoking a key made during a cancelled sign-in still needs the private temp directory.
   if [ -n "$KEY_CREATED" ] && [ ! -d "$TF_DIR/installs" ]; then drop_key; fi
@@ -263,7 +264,7 @@ drop_key() {
   rm -f "$KEY_FILE" "$KEY_OWNED" "$KEY_INFO"
 }
 trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT PIPE TERM
 umask 077
 
 # ---------- the terminal ----------
@@ -1571,8 +1572,8 @@ keep_setup() {
 }
 # take_back: the end of a setup that failed. What it wrote goes, and the setup from before comes back as it was.
 take_back() {
-  trap '' HUP INT TERM   # a second one must not stop it half-way
-  if [ -n "$INSTALLING" ]; then INSTALLING=''; seal; uninstall > /dev/null 2>&1 || true; fi
+  trap '' HUP INT PIPE TERM   # a second one must not stop it half-way
+  if [ -n "$INSTALLING" ]; then INSTALLING=''; [ ! -e "$MANIFEST" ] || seal; uninstall > /dev/null 2>&1 || true; fi
   [ -n "$WAS" ] || return 0
   row=0
   while IFS='	' read -r p _; do
@@ -1592,7 +1593,7 @@ run_tool() {
     set -e
     state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' HUP INT TERM
+    trap 'exit 1' HUP INT PIPE TERM
     # Set up before: ours comes out and goes in again, so the same command brings models added since, or another --model.
     # Without one it keeps the model picked in the tool, else the one of the last setup, while that is still listed.
     if [ -s "$MANIFEST" ]; then
@@ -1603,10 +1604,10 @@ run_tool() {
       # shellcheck disable=SC2030,SC2031  # on purpose: the model is this tool's alone, not the next one's
       if [ -z "$ASKED" ] && [ -n "$had" ] && [ "$had" != "$MODEL" ] && listed "$had"; then MODEL=$had; pick_model; fi
     fi
+    INSTALLING=1   # first, so that a stop from here on takes the folder away again
     mkdir -p "$STATE"; : > "$MANIFEST"
     GOOSE_HINT='' OMP_HINT='' HERMES_HINT='' COUNT=''
     if ! one_model "$TOOL" && [ "$TOOL" != hermes ]; then COUNT=$(count_all); fi   # how many models its own list gets
-    INSTALLING=1
     "install_$TOOL"
     [ "$COUNT" != 1 ] || COUNT=''
     seal
@@ -2174,15 +2175,15 @@ mcp_in() {
     set -e
     state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' HUP INT TERM
+    trap 'exit 1' HUP INT PIPE TERM
     [ "$1" != claude ] || have claude || die "Claude Code isn't on this computer (no claude command). Install it first."
     if [ -s "$MANIFEST" ]; then
       prepare_undo || exit 1
       [ "$1" = claude ] || keep_setup   # Claude Code's entry isn't in a file we could put back
       uninstall repair > /dev/null; made=$archive
     fi
+    INSTALLING=1   # first, so that a stop from here on takes the folder away again
     mkdir -p "$STATE"; : > "$MANIFEST"
-    INSTALLING=1
     echo '[]' > "$TMP/all.json"   # jq_set also hands a tool the models
     case $1 in codex) c=${CODEX_HOME:-$HOME/.codex}/config.toml ;; *) c=$(mcp_file "$1") ;; esac
     if mcp_named "$c"; then

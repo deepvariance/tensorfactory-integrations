@@ -210,6 +210,34 @@ for SIGNAL in HUP INT TERM; do
   check "stopped by $SIGNAL: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
 done
 rm "$HOME/bin/curl" "$HOME/tensorfactory-pid"
+# nobody reads what it says any more (tf --yes | head -1): dash ended at the next word then, without cleaning up, so it runs
+# in dash here. Python hands the signal on as it is in a terminal: some CI runners start their steps with it turned off
+fake_tool codex
+"$PY" -c 'import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))' "$(command -v dash || command -v sh)" "$SCRIPT" --yes 2>&1 | :
+check "nobody reads it: no lock left" no_lock
+rm -f "$LOCK" "$HOME/bin/codex"; check "nobody reads it: the next setup works" tf setup aider
+tf uninstall aider
+# stopped as its record begins, by a mkdir that says so to the setup: when the folder is there, and when the empty list of
+# files is too. A first setup leaves nothing that stops the next one, and a setup from before comes back whole
+# shellcheck disable=SC2016  # for the script it writes
+printf '#!/bin/sh\n/bin/mkdir "$@" || exit\ncase "$*" in *installs/aider) [ "$MOMENT" = folder ] || : > "$HOME/.config/tensorfactory/installs/aider/manifest"; : > "$HOME/told"; kill -TERM "$PPID" ;; esac\n' > "$HOME/told-mkdir"; chmod +x "$HOME/told-mkdir"
+export MOMENT
+for MOMENT in folder list; do
+  cp "$HOME/told-mkdir" "$HOME/bin/mkdir"
+  check "stopped at the $MOMENT of its record: ends" fails setup aider
+  check "stopped at the $MOMENT of its record: it was told" [ -e "$HOME/told" ]
+  rm -f "$HOME/bin/mkdir" "$HOME/told"
+  check "stopped at the $MOMENT of its record: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
+  check "stopped at the $MOMENT of its record: the next setup works" sh "$SCRIPT" setup aider
+  rm -rf "$CONF/tensorfactory/installs/aider"; cp "$HOME/before" "$HOME/.aider.conf.yml"; tf setup aider
+  cp "$HOME/.aider.conf.yml" "$HOME/ours"; cp -R "$CONF/tensorfactory" "$HOME/state"; cp "$HOME/told-mkdir" "$HOME/bin/mkdir"
+  check "set up before, stopped at the $MOMENT: ends" fails setup aider --model deepseek/deepseek-v4.1-flash
+  check "set up before, stopped at the $MOMENT: it was told" [ -e "$HOME/told" ]
+  rm -f "$HOME/bin/mkdir" "$HOME/told"
+  check "set up before, stopped at the $MOMENT: the tool's file is as before" same "$HOME/.aider.conf.yml" "$HOME/ours"
+  check "set up before, stopped at the $MOMENT: and so is our record" diff -r "$CONF/tensorfactory" "$HOME/state"
+  rm -rf "$HOME/state"; tf uninstall aider
+done
 # the window is closed: at a question, where the terminal has to be set right again and is gone, and while a tool that was
 # set up before is changed, which must be undone whole
 closed() { "$PY" "$ROOT/test/install/pty_run.py" /dev/null "$HOME/tty-out" -- env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh "$SCRIPT" "$@"; }
@@ -240,8 +268,9 @@ stays() {   # <what>: the lock is there
   check "$1: nor the tool's own file" same "$HOME/.aider.conf.yml" "$HOME/before"
 }
 echo "$$" > "$LOCK"; stays "a lock"; check "a lock: stays" grep -qx "$$" "$LOCK"
-: > "$LOCK.next"; touch -t 202601010000 "$LOCK" "$LOCK.next"
-stays "an old lock with a .next"; check "an old lock with a .next: stays" [ -s "$LOCK" ]; check "and so does .next" [ -e "$LOCK.next" ]; rm "$LOCK.next"
+/bin/sleep 0 & gone=$!; wait "$gone"   # the number of a run that has ended
+echo "$gone" > "$LOCK"; : > "$LOCK.next"; touch -t 202601010000 "$LOCK" "$LOCK.next"
+stays "an old lock with a .next"; check "an old lock with a .next: stays" grep -qx "$gone" "$LOCK"; check "and so does .next" [ -e "$LOCK.next" ]; rm "$LOCK.next"
 : > "$LOCK"; stays "an empty lock"; check "an empty lock: stays" [ -e "$LOCK" ]
 echo "$$" > "$LOCK"; chmod 000 "$LOCK"; stays "a lock we can't read"; chmod 600 "$LOCK"; check "a lock we can't read: stays" grep -qx "$$" "$LOCK"; rm "$LOCK"
 # a link or a folder in the lock's place: refused at once, and it stays
