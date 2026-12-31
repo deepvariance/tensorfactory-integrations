@@ -155,6 +155,19 @@ cli_home; TENSORFACTORY_BASE_URL=https://example.test/v1 sh "$SCRIPT" status > "
 check "other host: says the key is sent there" says 'your API key is sent there'
 cli_home; tf status
 check "own host: no note" not_in 'is sent there' "$HOME/out"
+# over http only to this computer, and nothing is asked before that is checked
+for url in http://example.test/v1 http://localhost.example.test/v1 http://localhost:x@example.test/v1 https://tensorfactory.ai@example.test/v1; do
+  cli_home
+  TENSORFACTORY_BASE_URL=$url
+  check "base URL $url: refused" fails status
+  check "base URL $url: says why" grep -qE 'Use HTTPS for|plain address without' "$HOME/out"
+done
+for url in http://localhost:9/v1 http://127.0.0.1:9/v1 'http://[::1]:9/v1'; do
+  cli_home
+  TENSORFACTORY_BASE_URL=$url
+  tf status
+  check "base URL $url: taken, with the note" says 'your API key is sent there'
+done
 # one run at a time: a second one waits for the first, a dead one's lock is taken over, and none is left behind
 LOCK_DIR=$HOME/none
 for round in 1 2 3 4 5 6; do

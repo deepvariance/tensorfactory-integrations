@@ -2370,10 +2370,14 @@ show_main_menu() {
 }
 
 # ---------- main ----------
-# TENSORFACTORY_BASE_URL may point anywhere (a deliberate override): say so when the key would go to another host
+# TENSORFACTORY_BASE_URL may point anywhere (a deliberate override): say so when the key would go to another host. Over
+# http anyone on the way could read it, so that is for this computer only
 case $BASE_URL in
   https://tensorfactory.ai/*|https://api.tensorfactory.ai/*|file://*) ;;
-  *) printf 'tensorfactory: note: TENSORFACTORY_BASE_URL is %s, so your API key is sent there.\n' "$BASE_URL" >&2 ;;
+  *@*) die "TENSORFACTORY_BASE_URL must be a plain address without credentials." ;;
+  https://*|http://localhost[:/]*|http://127.0.0.1[:/]*|'http://[::1]'[:/]*)
+    printf 'tensorfactory: note: TENSORFACTORY_BASE_URL is %s, so your API key is sent there.\n' "$BASE_URL" >&2 ;;
+  *) die "Use HTTPS for TENSORFACTORY_BASE_URL (HTTP only for localhost)." ;;
 esac
 case $CMD in
   status) status; exit 0 ;;
