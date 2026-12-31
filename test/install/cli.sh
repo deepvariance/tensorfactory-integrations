@@ -186,7 +186,34 @@ sh -c 'exit 0' & gone=$!; wait "$gone"; echo "$gone" > "$LOCK_DIR/pid"
 tf setup aider
 check "a killed run's lock: taken over" grep -q '^openai-api-base: ' "$HOME/.aider.conf.yml"
 check "a killed run's lock: gone" absent "$LOCK_DIR"
-mkdir "$LOCK_DIR"; echo "$$" > "$LOCK_DIR/pid"; cp "$HOME/.aider.conf.yml" "$HOME/before"
+# a lock left behind whose number means nothing any more: cut off before it was written, this very run's own (in a container
+# every run can be number 1), or another process's by now
+printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
+mkdir "$LOCK_DIR"
+check "a lock with no number: taken over after the wait" tf setup aider
+mkdir "$LOCK_DIR"; : > "$LOCK_DIR/pid"
+check "a lock with an empty number: taken over after the wait" tf setup aider
+mkdir "$LOCK_DIR"
+# shellcheck disable=SC2016  # the inner sh's own number
+check "a lock with our own number: taken over" sh -c 'echo "$$" > "$1/pid"; exec sh "$2" setup aider' sh "$LOCK_DIR" "$SCRIPT"
+mkdir "$LOCK_DIR"; echo "$$ longago" > "$LOCK_DIR/pid"
+check "a lock whose number is another process's now: taken over" tf setup aider
+check "none of these locks is left" absent "$LOCK_DIR"
+# two find the same dead lock at once: one takes it over, the other waits for it
+rm "$HOME/bin/sleep"
+for round in 1 2 3 4 5 6; do
+  tf uninstall aider; cp "$HOME/.aider.conf.yml" "$HOME/before" 2>/dev/null || : > "$HOME/before"
+  mkdir "$LOCK_DIR"; echo "$gone" > "$LOCK_DIR/pid"
+  sh "$SCRIPT" setup aider > "$HOME/one" 2>&1 & one=$!
+  sh "$SCRIPT" setup aider > "$HOME/two" 2>&1 & two=$!
+  rc=0; wait "$one" || rc=1; wait "$two" || rc=1
+  check "two at a dead lock, round $round: both end well" [ "$rc" = 0 ]
+  check "two at a dead lock, round $round: no lock left" absent "$LOCK_DIR"
+done
+# a lock as a run that goes on writes it
+eval "$(sed -n '/^began() {/,/^}/p' "$SCRIPT")"
+check "when a process started is known here" [ -n "$(began "$$")" ]
+mkdir "$LOCK_DIR"; echo "$$ $(began "$$")" > "$LOCK_DIR/pid"; cp "$HOME/.aider.conf.yml" "$HOME/before"
 printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
 for words in 'uninstall aider' 'setup aider' 'doctor --yes' 'mcp codex'; do
   # shellcheck disable=SC2086  # the command and its words

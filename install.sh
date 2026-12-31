@@ -196,22 +196,43 @@ require_records() {
   for tool in $TOOLS; do record_ok "$tool" || die "$(record_fix)"; done
 }
 
+# began <pid>: when that process started, in one word, to tell it from a later one with its number. Nothing when it is
+# gone or the system doesn't say
+began() {
+  if [ -r "/proc/$1/stat" ]; then sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d ' ' -f 20
+  else LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | tr -d ' '; fi
+}
+# stale: the run that has the lock is gone: its process has ended, or its number is this run's (in a container every run
+# can be number 1) or another process's by now, or it was cut off before it wrote its number and nobody did in 10 s
+stale() {
+  owner='' since=''
+  read -r owner since 2>/dev/null < "$LOCK/pid" || :
+  if [ -z "$owner" ]; then [ "$tries" -ge 10 ]; return; fi
+  [ "$owner" != "$$" ] || return 0
+  now=$(began "$owner")
+  if [ -z "$now" ]; then if kill -0 "$owner" 2>/dev/null; then return 1; fi; return 0; fi
+  [ -n "$since" ] && [ "$now" != "$since" ]
+}
 # one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
-# written, so it waits, 10 s at most. A lock whose run is gone (killed, or the computer went off) is taken over.
+# written, so it waits, 10 s at most. A stale lock is taken over where it is: only one run can make next/ in it, and that
+# one looks again, so two that wait never both go on.
 LOCK=$TF_DIR.lock LOCKED=''
 one_at_a_time() {
   [ -z "$LOCKED" ] || return 0
   mkdir -p "$CONF_HOME"
-  tries=0
+  mine="$$ $(began "$$")" tries=0
   until mkdir "$LOCK" 2>/dev/null; do
     [ -d "$LOCK" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
-    owner=$(cat "$LOCK/pid" 2>/dev/null) || owner=''
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+    if stale && mkdir "$LOCK/next" 2>/dev/null; then
+      if stale; then break; fi
+      rmdir "$LOCK/next" 2>/dev/null || :   # gone when that run has just ended
+    fi
     [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running. Wait until it is done, then run me again. If none is, delete $LOCK"
     [ "$tries" -gt 0 ] || say "Another TensorFactory setup is running. Waiting for it."
     tries=$((tries + 1)); sleep 1
   done
-  LOCKED=1; echo "$$" > "$LOCK/pid"
+  LOCKED=1; echo "$mine" > "$LOCK/pid"
+  rmdir "$LOCK/next" 2>/dev/null || :
 }
 
 # Only after confirmation, before this particular folder is reused or deleted. Leave other tools' copies in place.
