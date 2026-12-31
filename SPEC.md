@@ -248,7 +248,7 @@ says to resume it, resume on one not `stopped`, stop on one not `running`), 429 
 live sandboxes or CPU cores), 429 `rate_limited` with `retry_after_s` (too many creates in a minute),
 503 `sandbox_unavailable` with `retry_after_s` (nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 
-**Commands.** Each but `run`, `attach` and `ssh` takes `--json`, which prints the API's answer unchanged. `<name>` is a
+**Commands.** Each but `run`, `attach`, `ssh` and `cp` takes `--json`, which prints the API's answer unchanged. `<name>` is a
 sandbox's name or its id. A word that starts with `sbx_` is an id and goes into the path as it is. Any other word is
 looked up in `GET /sandboxes`, and only the id found there reaches a path: none is `You have no sandbox named <name>.`,
 more than one is `N sandboxes are named <name>. Use an id: <id> or <id>`, both exit 1. One with
@@ -282,6 +282,7 @@ An idle time is said in minutes, or in seconds when it is no whole number of the
 | `create [options] [--open opencode\|omp\|pi\|shell\|none]` | In a terminal the same as `run` without a program, but `on_exit` does not count: it always stops. With `none`, `--json` or no terminal it prints the sandbox. A word that is not an option is exit 2 and names `run` |
 | `list`, `get <name>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
 | `exec <name> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
+| `cp <name>:<path> [<here>]` | Copies one file or folder out of the sandbox, resumed first as ssh does, and prints `Saved <place>`. See below. There is no copy into a sandbox: `run <file>` uploads one |
 | `stop <name>`, `resume <name>`, `rm <name>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
 | `settings` | `GET /sandbox-settings`: what a new sandbox gets without options, and `price_per_hour_usd` for that size |
 
@@ -294,6 +295,16 @@ extension (`.py` python3, `.js` `.mjs` `.cjs` node, `.sh` bash), or else as
 `sh -c 'chmod +x "$0" && exec "$0" "$@"' <path> [args]`. A first word with a space in it that is not a file is a prompt:
 exit 2 with `run takes a file or a program.` and how to give OpenCode a task (`tf sandbox run --keep opencode run '<task>'`),
 before any request.
+
+`cp` takes a relative path from `/workspace`. `<here>` is the current folder by default: a folder that exists gets the copy
+inside it, any other word is the copy's own name. A place that is taken, or whose folder does not exist, is exit 1 before any
+request, so `cp` never writes over a file. It attaches with `tty: false` and one script (`PACK` in both packages, a test holds
+them equal) that sends the file or folder as `tar -cz`, a link as what it points to, and ends with 66 when there is none. This
+computer's own `tar` (on Windows `%SystemRoot%\System32\tar.exe`) unpacks it into a new folder `.tf-cp-…` beside the target.
+Only when both ended well and it holds exactly one file or folder, no link, is that moved to its place. The folder is deleted
+in every other case, after Ctrl-C and a lost connection too. The archive is not trusted: without `-P` neither GNU tar nor
+bsdtar writes outside the folder, by a file's name or through a link. A link inside the copy stays the link it was, wherever it
+points. Exit 1 of the remote tar means a file changed while it was read: the copy is kept and stderr says so.
 
 `--bg` sends one script through `exec` (`BACKGROUND` in both packages, a test holds them equal). It starts the program
 in tmux's session `bg`, in `/workspace`, each program in a window of its own that stays when the program ends, so its

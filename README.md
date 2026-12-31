@@ -104,6 +104,7 @@ tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox,
 tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter          # another terminal in the same sandbox
+tf sandbox cp sleepy-otter:results   # copies that file or folder from /workspace to where you are
 tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
 tf sandbox rm sleepy-otter
 ```

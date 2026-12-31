@@ -6,9 +6,10 @@
  * Authorization header of a request to the base URL: never printed, never in argv, never in an error message
  * (fetch puts an invalid header value in its error text, so the key is checked before it reaches fetch).
  * Redirects are refused so the header cannot follow one to another host. No retries: a create is not idempotent.
- * ssh, run and create's command form talk to one program in the sandbox over a WebSocket (lib/attach.js).
+ * ssh, run, cp and create's command form talk to one program in the sandbox over a WebSocket (lib/attach.js).
  */
 'use strict';
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -68,6 +69,9 @@ tmux capture-pane -p -S - -t =bg: | sed '/^$/d;/^Pane is dead/d' | tail -n 20`;
 const NO_TMUX = 'This sandbox was made before programs could run in the background. Make a new one.';
 // -u: the image sets no UTF-8 locale, and tmux would draw underscores for a program's lines and symbols.
 const ATTACH = ['sh', '-c', `command -v tmux >/dev/null || { echo '${NO_TMUX}'; exit 1; }; tmux has-session -t =bg || { echo 'Nothing was started in the background here.'; exit 1; }; exec tmux -u attach -t =bg`];
+
+// cp: packs one file or folder, under its own name, a link as what it points to. 66: there is none.
+const PACK = '[ -e "$0" ] || exit 66; p=$(realpath -- "$0") && cd -- "$(dirname -- "$p")" && exec tar -czf - -- "$(basename -- "$p")"';
 
 /** A stop with an exit code and a message. `body` is the API's JSON answer, when there was one (shown with --json). */
 class Exit extends Error {
@@ -142,16 +146,19 @@ Commands:
                          A new terminal, bash unless you name a program
   exec <name> [--cwd <path>] [--timeout <s>] -- <command>...
                          Run one command, for scripts. For pipes or redirects: -- sh -c '<script>'
+  cp <name>:<path> [<here>]
+                         Copy a file or folder out of a sandbox to this computer, into the current folder unless you
+                         name a place. A path without a / at the start is in /workspace
   create [options]       Make a sandbox and open it, as run does. In a script, or with --open none or --json,
                          it only prints it
   list, get <name>       Your sandboxes, or one of them
   stop, resume <name>    A stopped sandbox is not charged. Its files stay until it is deleted, which can be 7 days
-                         after it was made. A program in the background goes on after a resume. attach, ssh and
-                         run --in resume it first
+                         after it was made. A program in the background goes on after a resume. attach, ssh, cp
+                         and run --in resume it first
   rm <name>              Delete it
   settings               What a new sandbox gets without options, and its price
 
-<name> is a sandbox's name or its id. Every command but run, attach and ssh takes --json to print the API's answer unchanged.
+<name> is a sandbox's name or its id. Every command but run, attach, ssh and cp takes --json to print the API's answer unchanged.
 
 Sign in with: ${n} login (or set TENSORFACTORY_API_KEY)
 API address: TENSORFACTORY_BASE_URL (default ${DEFAULT_BASE_URL})
@@ -580,6 +587,67 @@ async function upload(ctx, s, file, remote) {
 }
 
 /**
+ * Copies `remote` out of the sandbox to `target`, which does not exist yet. The sandbox packs it and this computer's own
+ * tar unpacks it into a new folder beside the target, so nothing you have is touched and a copy cut off leaves nothing.
+ * What comes is not trusted: tar refuses names that lead out of that folder, and one file or folder is all that is taken.
+ */
+async function download(ctx, s, remote, target) {
+  const unwritten = (why) => new Exit(1, `Couldn't write ${clean(target)}: ${clean(why)}`);
+  let dir = null;
+  try {
+    dir = fs.mkdtempSync(path.join(path.dirname(target), '.tf-cp-'));
+    const ws = await connectAttach(ctx, s.id);
+    if (!ws) return ctx.halted;
+    // Windows would take a tar.exe in the current folder first
+    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+    const own = process.getuid && process.getuid() === 0 ? ['--no-same-owner', '--no-same-permissions'] : [];
+    const child = spawn(tar, ['-xzf', '-', ...own, '-C', dir], { stdio: ['pipe', 'ignore', 'pipe'] });
+    let said = ''; // tar's last words, for a copy that only failed here
+    child.stderr.on('data', (d) => (said = (said + d).slice(-1000)));
+    child.stdin.on('error', () => {}); // 'close' says why
+    const unpacked = new Promise((resolve) => {
+      const end = (code) => {
+        if (code !== 0) ws.close(1000);
+        resolve(code);
+      };
+      child.on('error', () => end('missing'));
+      child.on('close', end);
+    });
+    const r = await attach.session(ws, { type: 'start', command: 'sh', args: ['-c', PACK, remote], tty: false }, {
+      ready: () => ws.send({ type: 'close_stdin' }),
+      stdout: child.stdin,
+      stderr: process.stderr,
+    });
+    if (r.code === undefined && child.exitCode === null) child.kill();
+    child.stdin.end();
+    const here = await unpacked;
+    if (ctx.halted) return ctx.halted;
+    if (here === 'missing') throw new Exit(1, 'cp needs the program tar on this computer.');
+    const failed = () => unwritten(said.trim().split('\n').at(-1) || 'tar was ended');
+    if (r.lost && here) throw failed();
+    const code = outcome(s, r);
+    if (code === 66) throw new Exit(1, `There is no ${clean(remote)} in sandbox ${label(s)}.`);
+    // 1: a file changed while tar read it
+    if (code !== 0 && code !== 1) throw new Exit(1, `Couldn't copy ${clean(remote)} (exit ${code}).`);
+    if (here !== 0) throw failed();
+    const got = fs.readdirSync(dir);
+    const st = got.length === 1 ? fs.lstatSync(path.join(dir, got[0])) : null;
+    if (!st || !(st.isFile() || st.isDirectory())) throw new Exit(1, `The sandbox sent something else than ${clean(remote)}. Nothing was saved.`);
+    fs.renameSync(path.join(dir, got[0]), target);
+    if (code === 1) process.stderr.write('Some files changed while they were copied. Copy again when nothing writes to them.\n');
+    return 0;
+  } catch (err) {
+    throw err.syscall ? unwritten(err.code) : err;
+  } finally {
+    try {
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      process.stderr.write(`Couldn't delete ${clean(dir)}, a copy that is not whole.\n`);
+    }
+  }
+}
+
+/**
  * Runs one program without a tty: its stdout and stderr go to ours, our stdin goes to it when it is not a terminal.
  * Answers its exit code, or ctx.halted when a signal ended it (guarded).
  */
@@ -890,6 +958,36 @@ const COMMANDS = {
     if (!terminal()) throw usageError(`ssh needs a terminal.${steps(['Without one', `${me()} sandbox run --in ${shellQuote(clean(name))} <file or program>`])}\n`);
     Object.assign(ctx, connect());
     return openTerminal(ctx, await running(ctx, name), words);
+  },
+  async cp(ctx, args) {
+    const { values, positionals } = parse(args, {});
+    if (values.help) return help();
+    if (values.json) throw usageError('cp takes no --json.');
+    const [from = '', to = '.'] = positionals;
+    const at = from.indexOf(':');
+    if (positionals.length > 2 || at < 1 || at === from.length - 1) {
+      throw usageError(`cp copies out of a sandbox to this computer.${steps(['For example', `${me()} sandbox cp <name>:results`])}\n`);
+    }
+    const remote = path.posix.resolve('/workspace', from.slice(at + 1));
+    if (remote === '/') throw usageError('cp needs a file or a folder, not the whole sandbox.');
+    const look = (file, stat) => {
+      try {
+        return stat(file);
+      } catch {
+        return null;
+      }
+    };
+    const target = look(to, fs.statSync)?.isDirectory() ? path.join(to, path.posix.basename(remote)) : path.resolve(to);
+    if (look(target, fs.lstatSync)) throw new Exit(1, `${clean(target)} is there already. Name another place, or move it away.`);
+    if (!look(path.dirname(target), fs.statSync)?.isDirectory()) throw new Exit(1, `There is no folder ${clean(path.dirname(target))}.`);
+    Object.assign(ctx, connect());
+    const s = await running(ctx, from.slice(0, at));
+    return guarded(ctx, '', async () => {
+      const code = await download(ctx, s, remote, target);
+      if (code === 0) process.stdout.write(`Saved ${clean(target)}\n`);
+      if (ctx.started) process.stderr.write(charged(ctx.started, 'runs'));
+      return code;
+    });
   },
   stop: (ctx, args) => change(ctx, args, 'stop', 'POST', '/stop'),
   resume: (ctx, args) => change(ctx, args, 'resume', 'POST', '/resume'),

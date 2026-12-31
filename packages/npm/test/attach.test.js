@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 
 const attach = require('../lib/attach.js');
 const bin = path.join(__dirname, '..', 'bin', 'tensorfactory.js');
@@ -1219,4 +1220,169 @@ test('a live terminal the API ends for idleness says how to open it again, after
   assert.ok(r.stdout.replace(/\r/g, '').includes(`${message}\nA sandbox stops when it is idle for 5 minutes.\n\n  Stop it now     tensorfactory sandbox stop ${ID}\n  Open it again   tensorfactory sandbox ssh ${ID}\nexit=1`), r.stdout);
   assert.ok(r.restored, 'the terminal is put back first');
   assert.ok(r.stdout.indexOf(RESET) > 0 && r.stdout.indexOf(RESET) < r.stdout.indexOf(message), 'and so is the screen');
+});
+
+/** The stand-in runs cp's script with a real sh and tar, `dir` in place of /workspace. */
+const packs = (dir) => (conn, start) => {
+  conn.send({ type: 'ready' });
+  const [flag, script, remote] = start.args;
+  const x = spawnSync(start.command, [flag, script, remote.replace('/workspace', dir)], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 1e8 });
+  for (let i = 0; i < x.stdout.length; i += 65536) conn.out(x.stdout.subarray(i, i + 65536));
+  if (x.stderr.length) conn.out(x.stderr, 'stderr');
+  conn.exit(x.status);
+};
+
+/** A .tar.gz of [name, type, text or link target] entries, for archives no honest tar makes. Types: 0 file, 2 link, 5 folder. */
+function tarball(...entries) {
+  const blocks = entries.flatMap(([name, type, text = '']) => {
+    const head = Buffer.alloc(512);
+    const put = (at, s) => head.write(s, at, 'latin1');
+    const body = type === '0' ? Buffer.from(text) : Buffer.alloc(0);
+    put(0, name);
+    put(100, '0000755\0');
+    put(108, '0000000\0');
+    put(116, '0000000\0');
+    put(124, `${body.length.toString(8).padStart(11, '0')}\0`);
+    put(136, '00000000000\0');
+    put(148, '        ');
+    put(156, type);
+    if (type === '2') put(157, text);
+    put(257, 'ustar\x0000');
+    put(148, `${head.reduce((a, b) => a + b, 0).toString(8).padStart(6, '0')}\0 `);
+    return [head, body, Buffer.alloc((512 - (body.length % 512)) % 512)];
+  });
+  return zlib.gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+}
+
+/** The stand-in sends `bytes` as what the sandbox packed, then ends with `code`. */
+const sends = (bytes, code = 0) => (conn) => {
+  conn.send({ type: 'ready' });
+  conn.out(bytes);
+  conn.exit(code);
+};
+
+test('cp brings a folder or a file as it is, and never over something there', posix, async () => {
+  const box = tmp();
+  const big = crypto.randomBytes(3 * 1024 * 1024);
+  fs.mkdirSync(path.join(box, '-my results', 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(box, '-my results', 'deep', 'big.bin'), big);
+  fs.writeFileSync(path.join(box, '-my results', 'go.sh'), 'echo go\n', { mode: 0o755 });
+  fs.symlinkSync('deep/big.bin', path.join(box, '-my results', 'latest'));
+  fs.symlinkSync('-my results', path.join(box, 'link'));
+  program = packs(box);
+  const cwd = tmp();
+  let r = await cli(['sandbox', 'cp', `${ID}:-my results/`], { cwd });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'Saved -my results\n', '']);
+  assert.ok(fs.readFileSync(path.join(cwd, '-my results', 'deep', 'big.bin')).equals(big));
+  assert.equal(fs.statSync(path.join(cwd, '-my results', 'go.sh')).mode & 0o777, 0o755);
+  assert.equal(fs.readlinkSync(path.join(cwd, '-my results', 'latest')), 'deep/big.bin');
+  assert.deepEqual(starts()[0].args.slice(2), ['/workspace/-my results']);
+
+  // one file, by its full path, under a new name; then a link, into a folder that is there
+  r = await cli(['sandbox', 'cp', `${ID}:/workspace/-my results/go.sh`, 'mine.sh'], { cwd });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(path.join(cwd, 'mine.sh'), 'utf8'), 'echo go\n');
+  fs.mkdirSync(path.join(cwd, 'out'));
+  r = await cli(['sandbox', 'cp', `${ID}:link`, 'out'], { cwd });
+  assert.equal(r.stdout, `Saved ${path.join('out', 'link')}\n`, r.stderr);
+  assert.ok(fs.lstatSync(path.join(cwd, 'out', 'link')).isDirectory(), 'what the link points to, not the link');
+
+  seen = [];
+  fs.writeFileSync(path.join(cwd, 'mine.sh'), 'changed by me\n');
+  r = await cli(['sandbox', 'cp', `${ID}:go.sh`, 'mine.sh'], { cwd });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /mine\.sh is there already\. Name another place, or move it away\.\n$/);
+  r = await cli(['sandbox', 'cp', `${ID}:go.sh`, 'no/such/place'], { cwd });
+  assert.match(r.stderr, /^There is no folder .*such\.\n$/);
+  assert.deepEqual(seen, [], 'both are known before anything is asked');
+  assert.equal(fs.readFileSync(path.join(cwd, 'mine.sh'), 'utf8'), 'changed by me\n');
+  assert.deepEqual(fs.readdirSync(cwd).sort(), ['-my results', 'mine.sh', 'out'], 'nothing else is left');
+});
+
+test('cp takes a stopped sandbox up again and says that it runs', async () => {
+  reply = (r) => (r.method === 'UPGRADE' ? [101] : [200, { ...BOX, status: r.method === 'GET' ? 'stopped' : 'running' }]);
+  program = sends(tarball(['a.txt', '0', 'hi']));
+  const cwd = tmp();
+  const r = await cli(['sandbox', 'cp', `${ID}:a.txt`], { cwd });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'Saved a.txt\n', `Sandbox ${ID} is stopped. Resuming it.\n${LEFT}`]);
+  assert.equal(fs.readFileSync(path.join(cwd, 'a.txt'), 'utf8'), 'hi');
+});
+
+test('cp says what went wrong and leaves nothing behind', async () => {
+  const whole = tarball(['a.txt', '0', crypto.randomBytes(200_000).toString('hex')]);
+  const cut = (conn) => {
+    conn.send({ type: 'ready' });
+    conn.out(whole.subarray(0, 100_000));
+    setTimeout(() => conn.socket.destroy(), 100);
+  };
+  for (const [what, says] of [
+    [sends('', 66), new RegExp(`^There is no /workspace/a\\.txt in sandbox ${ID}\\.\n$`)],
+    [sends(whole, 2), /^Couldn't copy \/workspace\/a\.txt \(exit 2\)\.\n$/],
+    [sends(whole.subarray(0, 100_000)), /^Couldn't write a\.txt: \S.*\n$/],
+    [sends('no archive at all, whatever it says it is'), /^Couldn't write a\.txt: \S.*\n$/],
+    [cut, /^Connection lost\. The sandbox may still be running\./],
+  ]) {
+    program = what;
+    const cwd = tmp();
+    const r = await cli(['sandbox', 'cp', `${ID}:a.txt`], { cwd });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, says);
+    assert.deepEqual([r.stdout, fs.readdirSync(cwd)], ['', []], r.stderr);
+  }
+  // tar's 1: a file changed while it was read. The copy is there, and the person knows.
+  program = sends(whole, 1);
+  const cwd = tmp();
+  const r = await cli(['sandbox', 'cp', `${ID}:a.txt`], { cwd });
+  assert.deepEqual([r.status, r.stdout, fs.readdirSync(cwd)], [0, 'Saved a.txt\n', ['a.txt']]);
+  assert.match(r.stderr, /^Some files changed while they were copied\./);
+});
+
+test('cp: no archive writes outside its folder, whatever a sandbox sends', async () => {
+  for (const [what, make] of [
+    ['a name that goes up', () => [['../evil', '0', 'x']]],
+    ['a full path', (out) => [[path.join(out, 'evil').replaceAll('\\', '/'), '0', 'x']]],
+    ['a link out, then a file through it', (out) => [['r', '5'], ['r/l', '2', out], ['r/l/evil', '0', 'x']]],
+    ['a link up, then a file through it', () => [['r', '5'], ['r/l', '2', '../..'], ['r/l/evil', '0', 'x']]],
+    ['a link in place of the folder', (out) => [['r', '2', out]]],
+    ['two things', () => [['r', '0', 'x'], ['.zshrc', '0', 'x']]],
+    ['nothing', () => []],
+  ]) {
+    const cwd = tmp();
+    const out = tmp();
+    program = sends(tarball(...make(out)));
+    const r = await cli(['sandbox', 'cp', `${ID}:r`], { cwd });
+    const left = fs.readdirSync(cwd);
+    assert.deepEqual(fs.readdirSync(out), [], `${what}: outside is untouched`);
+    assert.ok(!left.includes('evil') && !left.includes('.zshrc') && !left.some((f) => f.startsWith('.tf-cp-')), `${what}: ${left}`);
+    assert.ok(!left.includes('r') || !fs.lstatSync(path.join(cwd, 'r')).isSymbolicLink(), `${what}: no link in its place`);
+    if (r.status !== 0) assert.deepEqual(left, [], what);
+  }
+});
+
+test('Ctrl-C during cp ends it with nothing left', posix, async () => {
+  const cwd = tmp();
+  let child;
+  program = (conn) => {
+    conn.send({ type: 'ready' });
+    conn.out(tarball(['a.txt', '0', 'hi']).subarray(0, 20));
+    setTimeout(() => child.kill('SIGINT'), 200);
+  };
+  const r = await cli(['sandbox', 'cp', `${ID}:a.txt`], { cwd, spawned: (c) => (child = c) });
+  assert.deepEqual([r.status, r.stdout, r.stderr, fs.readdirSync(cwd)], [130, '', '', []]);
+});
+
+test('cp into a folder that takes no files says so', { skip: posix.skip || process.getuid() === 0 }, async () => {
+  const cwd = tmp();
+  fs.chmodSync(cwd, 0o555);
+  const r = await cli(['sandbox', 'cp', `${ID}:a.txt`], { cwd });
+  assert.deepEqual([r.status, r.stderr], [1, "Couldn't write a.txt: EACCES\n"]);
+  assert.equal(sessions.length, 0);
+});
+
+test('cp asked wrongly says how it goes, and asks nothing', async () => {
+  for (const args of [[], [ID], ['a.txt', `${ID}:a.txt`], [`${ID}:`], [':a.txt'], [`${ID}:a`, 'b', 'c'], [`${ID}:/`], [`${ID}:..`], ['--json', `${ID}:a`]]) {
+    const r = await cli(['sandbox', 'cp', ...args], { cwd: tmp() });
+    assert.equal(r.status, 2, args.join(' '));
+  }
+  assert.deepEqual(seen, []);
 });

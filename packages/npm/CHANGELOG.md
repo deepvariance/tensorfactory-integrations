@@ -4,6 +4,8 @@ All notable changes to the npm package `tensorfactory` (commands `tensorfactory`
 
 ## Unreleased
 
+- New: `tf sandbox cp sleepy-otter:results` copies a file or folder out of a sandbox to your computer. It never writes over
+  something you have.
 - Fixed: two setups at the same time could leave a tool that `tf uninstall` couldn't undo. The second one waits now.
 - Fixed: in a paste with more lines after `tf login`, the next line answered its question and replaced your key.
 - Changed: on macOS and Linux, `TENSORFACTORY_BASE_URL` takes plain `http` only for this computer, as on Windows.

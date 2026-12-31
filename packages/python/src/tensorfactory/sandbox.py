@@ -3,21 +3,27 @@ npm package's lib/sandbox.js (SPEC.md §4.6), except the wording of network fail
 on Windows too.
 
 The key comes from TENSORFACTORY_API_KEY or the setup's key file and leaves this process only as the Authorization
-header of a request to the base URL (client.py). Nothing is retried: a create is not idempotent. run, attach and ssh
+header of a request to the base URL (client.py). Nothing is retried: a create is not idempotent. run, attach, ssh and cp
 talk to one program in the sandbox over a WebSocket (attach.py).
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
+import posixpath
 import re
+import shutil
 import signal
+import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, NoReturn
 
 from . import attach
@@ -64,6 +70,9 @@ NO_TMUX = "This sandbox was made before programs could run in the background. Ma
 # -u: the image sets no UTF-8 locale, and tmux would draw underscores for a program's lines and symbols.
 ATTACH = ["sh", "-c", f"command -v tmux >/dev/null || {{ echo '{NO_TMUX}'; exit 1; }}; tmux has-session -t =bg || "
           "{ echo 'Nothing was started in the background here.'; exit 1; }; exec tmux -u attach -t =bg"]
+# cp: packs one file or folder, under its own name, a link as what it points to. 66: there is none.
+PACK = ('[ -e "$0" ] || exit 66; p=$(realpath -- "$0") && cd -- "$(dirname -- "$p")" && '
+        'exec tar -czf - -- "$(basename -- "$p")"')
 
 
 class Exit(Exception):
@@ -142,16 +151,19 @@ Commands:
                          A new terminal, bash unless you name a program
   exec <name> [--cwd <path>] [--timeout <s>] -- <command>...
                          Run one command, for scripts. For pipes or redirects: -- sh -c '<script>'
+  cp <name>:<path> [<here>]
+                         Copy a file or folder out of a sandbox to this computer, into the current folder unless you
+                         name a place. A path without a / at the start is in /workspace
   create [options]       Make a sandbox and open it, as run does. In a script, or with --open none or --json,
                          it only prints it
   list, get <name>       Your sandboxes, or one of them
   stop, resume <name>    A stopped sandbox is not charged. Its files stay until it is deleted, which can be 7 days
-                         after it was made. A program in the background goes on after a resume. attach, ssh and
-                         run --in resume it first
+                         after it was made. A program in the background goes on after a resume. attach, ssh, cp
+                         and run --in resume it first
   rm <name>              Delete it
   settings               What a new sandbox gets without options, and its price
 
-<name> is a sandbox's name or its id. Every command but run, attach and ssh takes --json to print the API's answer unchanged.
+<name> is a sandbox's name or its id. Every command but run, attach, ssh and cp takes --json to print the API's answer unchanged.
 
 Sign in with: {n} login (or set TENSORFACTORY_API_KEY)
 API address: TENSORFACTORY_BASE_URL (default {DEFAULT_BASE_URL})
@@ -623,6 +635,75 @@ def upload(ctx: dict[str, Any], s: dict[str, Any], file: Path, remote: str) -> N
         raise Exit(1, f"Couldn't upload {clean(str(file))} to {remote} (exit {code}).")
 
 
+def download(ctx: dict[str, Any], s: dict[str, Any], remote: str, target: Path) -> int:
+    """Copies `remote` out of the sandbox to `target`, which does not exist yet. The sandbox packs it and this computer's
+    own tar unpacks it into a new folder beside the target, so nothing you have is touched and a copy cut off leaves
+    nothing. What comes is not trusted: tar refuses names that lead out of that folder, and one file or folder is all
+    that is taken."""
+    def unwritten(why: str) -> Exit:
+        return Exit(1, f"Couldn't write {clean(str(target))}: {clean(why)}")
+
+    child = None
+    tmp = None
+    said = tempfile.TemporaryFile()  # tar's last words, for a copy that only failed here
+    try:
+        ctx["open"] = True
+        if ctx["halted"]:
+            return ctx["halted"]
+        tmp = Path(tempfile.mkdtemp(prefix=".tf-cp-", dir=target.parent))
+        ws = connect_attach(ctx, s["id"])
+        # Windows would take a tar.exe in the current folder first
+        tar = str(Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")) if os.name == "nt" else "tar"
+        own = ["--no-same-owner", "--no-same-permissions"] if hasattr(os, "getuid") and os.getuid() == 0 else []
+        try:
+            child = subprocess.Popen([tar, "-xzf", "-", *own, "-C", str(tmp)], stdin=subprocess.PIPE,
+                                     stdout=subprocess.DEVNULL, stderr=said)
+        except OSError:
+            ws.close()
+            raise Exit(1, "cp needs the program tar on this computer.") from None
+        frame = {"type": "start", "command": "sh", "args": ["-c", PACK, remote], "tty": False}
+        result = attach.run(ws, frame, None, SimpleNamespace(buffer=child.stdin), sys.stderr)
+        if result is None or result[0] == "error":
+            child.kill()
+        try:
+            child.stdin.close()
+        except OSError:
+            pass  # its exit code says why
+        here = child.wait()
+        said.seek(0)
+        failed = unwritten((said.read().decode("utf-8", "replace").strip() or "tar was ended").split("\n")[-1])
+        if result is not None and result[0] == "closed":
+            raise failed
+        code = outcome(s, result)
+        if code == 66:
+            raise Exit(1, f"There is no {clean(remote)} in sandbox {label(s)}.")
+        if code not in (0, 1):  # 1: a file changed while tar read it
+            raise Exit(1, f"Couldn't copy {clean(remote)} (exit {code}).")
+        if here != 0:
+            raise failed
+        got = list(tmp.iterdir())
+        if len(got) != 1 or got[0].is_symlink() or not (got[0].is_file() or got[0].is_dir()):
+            raise Exit(1, f"The sandbox sent something else than {clean(remote)}. Nothing was saved.")
+        got[0].rename(target)
+        if code == 1:
+            sys.stderr.write("Some files changed while they were copied. Copy again when nothing writes to them.\n")
+        return 0
+    except KeyboardInterrupt:
+        return ctx["halted"]
+    except OSError as e:
+        raise unwritten(errno.errorcode.get(e.errno or 0, str(e))) from None
+    finally:
+        ctx["open"] = False
+        if child is not None and child.poll() is None:
+            child.kill()
+            child.wait()
+        said.close()
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if tmp.exists():
+                sys.stderr.write(f"Couldn't delete {clean(str(tmp))}, a copy that is not whole.\n")
+
+
 def run_program(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int:
     """Runs one program without a tty: its stdout and stderr go to ours, our stdin goes to it when it is not a
     terminal. Answers its exit code, or ctx["halted"] when a signal ended it (guarded)."""
@@ -1012,6 +1093,39 @@ def cmd_ssh(ctx: dict[str, Any], args: list[str]) -> int | str:
     return open_terminal(ctx, running(ctx, name), words)
 
 
+def cmd_cp(ctx: dict[str, Any], args: list[str]) -> int | str:
+    values, positionals = parse(args, {})
+    if values.get("help"):
+        return help_text()
+    if values.get("json"):
+        raise usage_error("cp takes no --json.")
+    name, _, there = (positionals[0] if positionals else "").partition(":")
+    if len(positionals) > 2 or not name or not there:
+        raise usage_error("cp copies out of a sandbox to this computer."
+                          f"{steps(('For example', f'{me()} sandbox cp <name>:results'))}\n")
+    remote = posixpath.normpath(posixpath.join("/workspace", there))
+    if not remote.strip("/"):
+        raise usage_error("cp needs a file or a folder, not the whole sandbox.")
+    to = Path(positionals[1] if len(positionals) > 1 else ".")
+    target = to / posixpath.basename(remote) if os.path.isdir(to) else Path(os.path.abspath(to))
+    if os.path.lexists(target):
+        raise Exit(1, f"{clean(str(target))} is there already. Name another place, or move it away.")
+    if not os.path.isdir(target.parent):
+        raise Exit(1, f"There is no folder {clean(str(target.parent))}.")
+    ctx["client"] = connect()
+    s = running(ctx, name)
+
+    def work() -> int:
+        code = download(ctx, s, remote, target)
+        if code == 0:
+            sys.stdout.write(f"Saved {clean(str(target))}\n")
+        if ctx["started"]:
+            sys.stderr.write(charged(ctx["started"], "runs"))
+        return code
+
+    return guarded(ctx, "", work)
+
+
 def change(command: str, method: str, suffix: str) -> Callable[[dict[str, Any], list[str]], int | str]:
     def run(ctx: dict[str, Any], args: list[str]) -> int | str:
         values, positionals = parse(args, {})
@@ -1055,6 +1169,7 @@ COMMANDS = {
     "get": cmd_get,
     "exec": cmd_exec,
     "ssh": cmd_ssh,
+    "cp": cmd_cp,
     "stop": change("stop", "POST", "/stop"),
     "resume": change("resume", "POST", "/resume"),
     "rm": change("rm", "DELETE", ""),

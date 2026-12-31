@@ -158,6 +158,7 @@ tf sandbox run job.py   # uploads job.py, runs it in a new sandbox, then deletes
 tf sandbox run --bg opencode     # starts it in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter   # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter      # another terminal in the same sandbox
+tf sandbox cp sleepy-otter:results   # copies that file or folder from /workspace to where you are
 ```
 
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox

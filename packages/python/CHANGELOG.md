@@ -4,6 +4,8 @@ All notable changes to the PyPI package `tensorfactory` (the Python client, and 
 
 ## Unreleased
 
+- New: `tf sandbox cp sleepy-otter:results` copies a file or folder out of a sandbox to your computer. It never writes over
+  something you have.
 - New: `generate()` tries again for up to a minute when the start of a run fails on the way, always under one key, so it
   never pays twice. Give it your own `idempotency_key` when you call it again for the same image.
 - Fixed: two setups at the same time could leave a tool that `tf uninstall` couldn't undo. The second one waits now.
