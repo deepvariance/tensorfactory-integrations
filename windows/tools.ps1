@@ -5,6 +5,14 @@ $tools = [ordered]@{
     crush = 'Crush'; omp = 'oh-my-pi'; hermes = 'Hermes Agent'; openclaw = 'OpenClaw'; droid = 'Factory Droid'
     claude = 'Claude Code'
 }
+# The assistants `mcp` connects to our MCP server. The record of each is named mcp-<name>, beside the tools' own.
+$assistants = [ordered]@{ claude = 'Claude Code'; codex = 'Codex CLI'; cursor = 'Cursor'; vscode = 'VS Code' }
+$mcpUrl = 'https://tensorfactory.ai/mcp'
+$claudeHeaders = '{"Authorization":"Bearer ${TENSORFACTORY_API_KEY}"}'   # of our entry in Claude Code, which fills in the variable
+function Get-Label([string]$Name) {
+    if ($tools.Contains($Name)) { return $tools[$Name] }
+    return "$($assistants[$Name -creplace '^mcp-', ''])'s MCP servers"
+}
 # These hold one model for a custom provider, so setup asks which. The others get every chat model that calls
 # tools in their own model list (Hermes reads ours live), and the user picks there.
 $oneModel = @('cline','aider','interpreter','codex')
@@ -12,7 +20,7 @@ $oneModel = @('cline','aider','interpreter','codex')
 # The models a tool's own list gets (Get-AllModels), less those too small for the tool. A tool that holds one
 # model, and Hermes, get none.
 function Get-ToolModels([string]$Tool, $All) {
-    if ($Tool -in $oneModel -or $Tool -eq 'hermes') { return $null }
+    if ($Tool -in $oneModel -or $Tool -eq 'hermes' -or !$tools.Contains($Tool)) { return $null }
     $least = 0
     if ($Tool -eq 'droid') { $least = 16385 }
     if ($Tool -eq 'claude') { $least = 64000 }
@@ -159,6 +167,66 @@ function Test-Tool([string]$Tool) {
     return [IO.Directory]::Exists($dir) -and [IO.Directory]::GetFileSystemEntries($dir).Length -gt 0
 }
 
+# Claude Code's own command, from PATH, or nothing. Not its claude.ps1: that one needs a policy that allows scripts.
+function Find-Claude {
+    $names = @('claude')
+    if ($onWindows) { $names = @('claude.exe','claude.cmd') }
+    foreach ($entry in ([string]$env:PATH -split [IO.Path]::PathSeparator)) {
+        $dir = $entry.Trim().Trim('"')
+        foreach ($name in $names) { if ($dir -and [IO.File]::Exists("$dir/$name")) { return "$dir/$name" } }
+    }
+}
+
+# Run `claude mcp <words>` and say whether it worked. The entry goes in through its input, because Windows PowerShell
+# drops the quotes of JSON in an argument.
+function Invoke-ClaudeMcp([string]$Claude, [string[]]$Words, [string]$Entry = '') {
+    $ErrorActionPreference = 'Continue'   # a line on its error output is no error of ours
+    $script:claudeSaid = @($Entry | & $Claude mcp @Words 2>&1) | Select-Object -Last 1
+    return $LASTEXITCODE -eq 0
+}
+
+# Take our server out of Claude Code. One of that name with another address, or another way to sign in, is the user's,
+# made after ours: it stays.
+function Remove-ClaudeMcp {
+    $path = Join-Path (Use-Path $env:CLAUDE_CONFIG_DIR $userDir) '.claude.json'
+    $text = Get-Text (Get-FileBytes $path)
+    if ($text) {
+        try {
+            $entry = Get-JsonChild (Get-JsonChild (Get-JsonTree $text $path) 'mcpServers') 'tensorfactory'
+            $headers = Get-JsonChild $entry 'headers'
+            $ours = !$entry -or ((Get-JsonString $text $entry @('url')) -ceq $mcpUrl -and !(Get-JsonChild $entry 'headersHelper') -and
+                $headers -and (Get-JsonHash $text $headers) -eq (Get-JsonHash $claudeHeaders))
+        } catch { $ours = $false }
+        if (!$ours) { Say "The server named tensorfactory in Claude Code isn't ours any more, so it stays."; return }
+    }
+    $claude = Find-Claude
+    if (!$claude) { Say "Claude Code isn't on this computer any more, so its settings still name our server."; return }
+    if (Invoke-ClaudeMcp $claude @('remove','-s','user','tensorfactory')) { return }
+    # It also refuses when there is no such server, and then nothing is left to do.
+    if ($text -and $entry) { Fail "Claude Code didn't take our server out: $claudeSaid. Its record and the key stay, so you can try again." }
+}
+
+# The settings of the assistant (mcp-codex, mcp-cursor or mcp-vscode) have a server with our name.
+function Test-McpName([string]$Tool, [string]$Text, [string]$Path) {
+    if ($Tool -eq 'mcp-codex') { return Test-TomlName $Text 'mcp_servers' }
+    $at = switch ($Tool) { 'mcp-cursor' { 'mcpServers','TensorFactory' } 'mcp-vscode' { 'servers','tensorfactory' } }
+    return $at -and $Text.Trim() -and [bool](Get-JsonChild (Get-JsonChild (Get-JsonTree $Text $Path) $at[0]) $at[1])
+}
+
+# The text defines <table>.tensorfactory in one of TOML's ways, or the whole table on one line (mcp_servers = { ... }),
+# which nothing can be added to. Codex doesn't start when we define it a second time.
+function Test-TomlName([string]$Text, [string]$Table) {
+    $at = ''
+    foreach ($raw in $Text -split '\r?\n') {
+        $line = $raw -replace '[\s"'']', ''
+        if ($line -cmatch "^\[$Table\.tensorfactory[\].]") { return $true }
+        if ($line -match '^\[') { $at = $line -replace '#.*', '' }
+        elseif (!$at -and $line -cmatch "^$Table(=|\.tensorfactory[.=])") { return $true }
+        elseif ($at -ceq "[$Table]" -and $line -cmatch '^tensorfactory[.=]') { return $true }
+    }
+    return $false
+}
+
 function Select-File([string]$Stem, [string]$Preferred, [string]$Alternate) {
     if ((Test-StagedFile "$Stem.$Alternate") -and !(Test-StagedFile "$Stem.$Preferred")) { return "$Stem.$Alternate" }
     return "$Stem.$Preferred"
@@ -293,7 +361,7 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
         { $_ -in 'codex','interpreter' } {
             $doc = New-ToolFile (Join-Path $dir 'config.toml') 'block'
             $root = ($doc.text -split '(?m)^\s*\[', 2)[0]
-            if ($root -match '(?m)^\s*(model|model_provider|profile|harness|model_context_window)\s*=' -or $doc.text -match '(?m)^\s*\[model_providers\.tensorfactory') {
+            if ($root -match '(?m)^\s*(model|model_provider|profile|harness|model_context_window)\s*=' -or (Test-TomlName $doc.text 'model_providers')) {
                 Fail "$Tool already has model settings. Configure the provider manually."
             }
             $wire = 'responses'; $extra = "model_context_window = $ctx"
@@ -410,6 +478,25 @@ function Set-ToolConfig([string]$Tool, $Model, [string]$Key, $List) {
                 ANTHROPIC_DEFAULT_OPUS_MODEL = $start; ANTHROPIC_DEFAULT_SONNET_MODEL = $start; ANTHROPIC_DEFAULT_HAIKU_MODEL = $start
                 ANTHROPIC_DEFAULT_FABLE_MODEL = $start; CLAUDE_CODE_AUTO_MODE_MODEL = $start; CLAUDE_CODE_MAX_CONTEXT_TOKENS = [string]$window }
             foreach ($name in @($values.Keys)[($values.Count - 1)..0]) { Set-JsonField $doc @('env', $name) $values[$name] }
+        }
+        # The assistants of `mcp`. Claude Code's entry goes in by its own command (Invoke-Mcp); this file marks that.
+        'mcp-claude' { Set-OwnedFile (Join-Path $stateDir 'connected') 'claude' }
+        'mcp-codex' {
+            $doc = New-ToolFile (Join-Path (Get-ToolDir 'codex') 'config.toml') 'block'
+            if (Test-McpName $Tool $doc.text) { Fail "$($doc.file.path) already has a server named tensorfactory, or all its servers on one line, so I won't touch it." }
+            Add-Block $doc "[mcp_servers.tensorfactory]`nurl = `"$mcpUrl`"`nbearer_token_env_var = `"$keyVar`""
+        }
+        'mcp-cursor' {
+            $doc = Open-Json (Join-Path $userDir '.cursor/mcp.json')
+            if (Test-McpName $Tool $doc.text $doc.file.path) { Fail "$($doc.file.path) already has a server named tensorfactory, so I won't touch it." }
+            Set-JsonField $doc @('mcpServers','TensorFactory') ([ordered]@{
+                url = $mcpUrl; headers = @{ Authorization = 'Bearer ${env:TENSORFACTORY_API_KEY}' } })
+        }
+        'mcp-vscode' {
+            $doc = Open-Json (Join-Path $roaming 'Code/User/mcp.json')
+            if (Test-McpName $Tool $doc.text $doc.file.path) { Fail "$($doc.file.path) already has a server named tensorfactory, so I won't touch it." }
+            Set-JsonField $doc @('servers','tensorfactory') ([ordered]@{
+                type = 'http'; url = $mcpUrl; headers = @{ Authorization = 'Bearer ${env:TENSORFACTORY_API_KEY}' } })
         }
     }
 }

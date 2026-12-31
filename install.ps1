@@ -28,6 +28,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
   $cmd setup --yes              set up every tool found here without asking
   $cmd uninstall <tool>...      undo setup for these tools
   $cmd uninstall                take TensorFactory out of every tool
+  $cmd mcp <assistant>...       connect an assistant to our MCP server (claude, codex, cursor, vscode; --uninstall undoes it)
   $cmd remove                   remove setups, records and the saved key
   $cmd status                   show the saved key location and tool status
   $cmd models                   see service status, model prices and context sizes
@@ -39,6 +40,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
 
 Tools: $($tools.Keys -join ' ')
 Set TENSORFACTORY_API_KEY or sign in. The saved key is private to your account.
+mcp always connects to $mcpUrl, whatever TENSORFACTORY_BASE_URL says.
 Use --yes for unattended removal. Exit status: 0 success, 1 failure, 2 bad usage.
 "@
 }
@@ -87,10 +89,14 @@ function Select-Tools([switch]$Removing) {
         }
         $options += $others
     }
+    Select-Names $options $chosen $tools
+}
+
+function Select-Names([string[]]$options, $chosen, $labels) {
     if (!$options.Count) { return }
     for ($i = 0; $i -lt $options.Count; $i++) {
         $tick = if ($chosen[$options[$i]]) { 'x' } else { ' ' }
-        Say "  $($i+1)) [$tick] $($tools[$options[$i]])"
+        Say "  $($i+1)) [$tick] $($labels[$options[$i]])"
     }
     $answer = Ask 'Numbers to tick or untick (e.g. 1 3), all, or Enter to continue: '
     if ($answer -eq 'all') { return $options }
@@ -171,6 +177,7 @@ function Show-Status {
         else { $status = 'not found' }
         Say "    $($tools[$name]): $status"
     }
+    foreach ($name in $records.Keys) { if (!$tools.Contains($name)) { Say "    $(Get-Label $name): connected on $($records[$name].date)" } }
     if (!$records.Count) { Say "Set it up with: $cmd setup" }
 }
 
@@ -297,8 +304,7 @@ function Invoke-Setup([string[]]$Names, [string]$Id, [switch]$Guided) {
     if ($pending -contains 'droid') { Say 'Pick one in Droid under Custom Models in /model.' }
     if ($pending -contains 'hermes') { Say "Switch Hermes to any other model with /model custom:<id>. $cmd models lists the ids." }
     if (@($pending | Where-Object { $_ -notin 'opencode','kilo','cline','aider','hermes','claude' }).Count) {
-        Say 'Start these clients with TENSORFACTORY_API_KEY set. In PowerShell, load the saved key before opening them:'
-        Say ('  $env:TENSORFACTORY_API_KEY = [IO.File]::ReadAllText(''' + $keyFile.Replace("'", "''") + ''').Trim()')
+        Show-KeyLine
         if ($pending -contains 'omp') { Say 'Check the variable is nonempty before running omp. An unset key can be treated as literal text.' }
         if ($pending -contains 'openclaw') { Say 'A separate OpenClaw Gateway needs this variable in its own environment.' }
     }
@@ -307,19 +313,85 @@ function Invoke-Setup([string[]]$Names, [string]$Id, [switch]$Guided) {
     }
 }
 
+function Show-KeyLine {
+    Say 'Start these clients with TENSORFACTORY_API_KEY set. In PowerShell, load the saved key before opening them:'
+    Say ('  $env:TENSORFACTORY_API_KEY = [IO.File]::ReadAllText(''' + $keyFile.Replace("'", "''") + ''').Trim()')
+}
+
+# mcp: give an assistant our tools through our MCP server. Its own model stays: changing that is what setup does.
+# All in one go, like setup. Only Claude Code's entry is outside it, because Claude Code writes that itself.
+function Invoke-Mcp([string[]]$Names, [switch]$Undo) {
+    if ($Undo) {
+        if (!$Names.Count) { $Names = @($assistants.Keys | Where-Object { $records.ContainsKey("mcp-$_") }) }
+        if (!$Names.Count) { Say 'No assistant is connected by this script. Nothing to do.'; return }
+        Invoke-Uninstall @($Names | ForEach-Object { "mcp-$_" })
+        return
+    }
+    if (!$Names.Count) {
+        if (!(Can-Ask)) { Fail "mcp needs a terminal. Name the assistant instead: $cmd mcp claude, codex, cursor or vscode." }
+        $chosen = @{}
+        foreach ($name in $assistants.Keys) {
+            $found = switch ($name) {
+                'claude' { [bool](Find-Claude) }
+                'codex' { Test-Tool 'codex' }
+                'cursor' { [IO.Directory]::Exists((Join-Path $userDir '.cursor')) }
+                'vscode' { [IO.Directory]::Exists((Join-Path $roaming 'Code/User')) }
+            }
+            $chosen[$name] = $found -and !$records.ContainsKey("mcp-$name")
+        }
+        Say 'Which assistants should get the TensorFactory tools?'
+        $Names = @(Select-Names @($assistants.Keys) $chosen $assistants)
+        if (!$Names.Count) { Say 'Nothing picked.'; return }
+    }
+    $claude = $null
+    if ($Names -contains 'claude') {
+        $claude = Find-Claude
+        if (!$claude) { Fail "Claude Code isn't on this computer (no claude command). Install it first." }
+    }
+    [void](Get-InstallerKey)
+    $reusedKey = Get-ReusedKeyAccess
+    $had = $records.ContainsKey('mcp-claude')
+    foreach ($name in $Names) {
+        if ($records.ContainsKey("mcp-$name")) { $script:again = $true; Remove-Tool "mcp-$name" -Again }
+        Install-Tool "mcp-$name" @{ id = ''; context = 0 } '' @()
+    }
+    if ($claude) {
+        if ($had) {
+            $script:again = $false   # from here a failure can leave Claude Code without the entry it had
+            Remove-ClaudeMcp
+        }
+        # Any other server of that name is the user's: Claude Code refuses to add a second one.
+        $entry = '{"type":"http","url":"' + $mcpUrl + '","headers":' + $claudeHeaders + '}'
+        if (!(Invoke-ClaudeMcp $claude @('add-json','-s','user','tensorfactory','-') $entry)) { Fail "claude mcp add-json failed: $claudeSaid" }
+    }
+    try { Finish-Changes } catch {
+        $why = $_
+        if ($claude) { try { Remove-ClaudeMcp } catch { Say "$_".Replace('tf:', '') } }
+        throw $why
+    }
+    $next = @{ claude = 'To check it: claude mcp list'; codex = 'To check it, start codex and type /mcp'
+        cursor = 'Restart Cursor to use it'; vscode = 'To check it, run "MCP: List Servers" in VS Code' }
+    foreach ($name in $Names) {
+        Say "$($assistants[$name]) is connected to TensorFactory. $($next[$name])"
+        Say "Undo: $cmd mcp --uninstall $name"
+    }
+    Show-KeyLine
+}
+
 function Invoke-Uninstall([string[]]$Names, [switch]$All, [switch]$Pick) {
     if ($Pick) {
         if (!$records.Count) { Say 'Nothing to take out.'; return }
         $Names = @(Select-Tools -Removing)
         if (!$Names.Count) { Say 'Nothing picked.'; return }
-    } elseif (!$Names.Count) { $Names = @($records.Keys) }
+    } elseif (!$Names.Count) { $Names = @($records.Keys | Where-Object { $All -or $tools.Contains($_) }) }
     $selected = @($Names | Where-Object { $records.ContainsKey($_) })
     $hasKey = [IO.File]::Exists($keyFile)
     if (!$selected.Count -and !($All -and ($hasKey -or [IO.File]::Exists($ownerFile) -or [IO.File]::Exists($keyInfo)))) {
         Say 'Nothing to remove.'; return
     }
     if ($All) { Say 'Remove TensorFactory completely. This includes the saved key and setup records.' }
-    if ($selected.Count) { Say "Restore settings for: $($selected -join ', ')" }
+    $labels = @($selected | ForEach-Object { if ($tools.Contains($_)) { $_ } else { Get-Label $_ } })
+    if ($selected.Count) { Say "Restore settings for: $($labels -join ', ')" }
     if (!$yes) {
         if (!(Can-Ask) -or $env:TF_TTY_IN) { Fail 'Add --yes to confirm unattended removal.' }
         if ((Ask 'Continue? [y/N] ') -notin 'y','yes') { Say 'Kept everything.'; return }
@@ -347,10 +419,11 @@ function Invoke-Uninstall([string[]]$Names, [switch]$All, [switch]$Pick) {
             $file.AfterAccess = $reusedKey.access
         }
     }
+    if ($selected -contains 'mcp-claude') { Remove-ClaudeMcp }   # before the records go: when it fails, all stays for another try
     Finish-Changes
     if ($revoke) { Invoke-Revoke $revoke }
     elseif ($drop -and $hasKey) { Say 'Deleted the saved key. It may still be active. Revoke it at https://tensorfactory.ai/settings/keys.' }
-    foreach ($name in $selected) { Say "Took TensorFactory out of $name." }
+    foreach ($name in $labels) { Say "Took TensorFactory out of $name." }
     if ($All) {
         Say 'Removed TensorFactory setup. Other files were left alone.'
         if ($copyNotes) { Say "The copies named above stay. Delete them when you don't need them." }
@@ -465,7 +538,7 @@ function Stop-UnknownCommand([string]$Word) {
 
 function Invoke-Installer {
     $command = ''; $names = @(); $id = ''; $undo = $false
-    $commands = @('setup','status','models','doctor','speedtest','feedback','login','remove','uninstall','update')
+    $commands = @('setup','status','models','doctor','speedtest','feedback','login','remove','uninstall','update','mcp')
     for ($i = 0; $i -lt $argv.Count; $i++) {
         $arg = $argv[$i]
         if ($arg -in '--help','-h') { Show-Help; return }
@@ -474,9 +547,15 @@ function Invoke-Installer {
         elseif ($arg -eq '--model' -or $arg.StartsWith('--model=')) {
             if ($arg -eq '--model') { $i++; $id = $argv[$i] } else { $id = $arg.Substring(8) }
             if (!$id -or $id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._:/@%+=~-]*\z') { Usage-Error '--model needs a valid model id.' }
+        } elseif ($command -eq 'mcp' -and !$arg.StartsWith('-')) {
+            $name = $arg.ToLowerInvariant()
+            if ($name -eq 'claude-code') { $name = 'claude' }
+            if (!$assistants.Contains($name)) { Usage-Error "I don't know the assistant '$arg'. Pick one of: $($assistants.Keys -join ' ')" }
+            if ($name -notin $names) { $names += $name }
         } elseif ($arg -in $commands) {
             if ($command) { Usage-Error 'One command at a time, please.' }
             $command = $arg.ToLowerInvariant()
+            if ($command -eq 'mcp' -and $names.Count) { Usage-Error "Name the assistant after mcp: $cmd mcp $($assistants.Keys -join ', ')" }
         } elseif ($tools.Contains($arg)) {
             if ($arg -notin $names) { $names += $arg.ToLowerInvariant() }
         } elseif ($arg.StartsWith('-')) {
@@ -487,11 +566,11 @@ function Invoke-Installer {
             Usage-Error "I don't know the tool '$arg'. Pick one of: $($tools.Keys -join ' ')"
         } else { Usage-Error "$command takes no other words (got '$arg')." }
     }
-    if ($undo) {
+    if ($undo -and $command -ne 'mcp') {
         if ($command -and $command -ne 'uninstall') { Usage-Error 'Use --uninstall with tool names, not another command.' }
         $command = 'uninstall'
     }
-    if ($names.Count -and $command -notin '','setup','uninstall') { Usage-Error "$command takes no tool names." }
+    if ($names.Count -and $command -notin '','setup','uninstall','mcp') { Usage-Error "$command takes no tool names." }
     if ($id -and $command -notin '','setup','speedtest') { Usage-Error "$command takes no model id." }
     if (!$command -and !$names.Count -and !$yes -and !(Can-Ask)) { Show-Help; $script:exitCode = 2; return }
     # Avoid searching PSModulePath for built-ins on a cold Windows PowerShell
@@ -499,7 +578,7 @@ function Invoke-Installer {
     if ($PSVersionTable.PSEdition -eq 'Desktop' -and $PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1) {
         $modules = "$PSHOME\Modules"
         Import-Module "$modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -Scope Local -Cmdlet Join-Path,Start-Process
-        Import-Module "$modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -Scope Local -Cmdlet ConvertFrom-Json,ConvertTo-Json,Read-Host,Select-Object,Sort-Object,Start-Sleep
+        Import-Module "$modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -Scope Local -Cmdlet ConvertFrom-Json,ConvertTo-Json,Out-String,Read-Host,Select-Object,Sort-Object,Start-Sleep
         Import-Module "$modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -Scope Local -Cmdlet Get-Acl,Set-Acl
     }
     if ($command -eq 'update') { Invoke-Update; return }   # needs no key and no records
@@ -546,6 +625,7 @@ function Invoke-Installer {
             Finish-Changes
             Say "Signed in. Saved a private key to $keyFile."
         }
+        'mcp' { Invoke-Mcp $names -Undo:$undo }
         'remove' { Invoke-Uninstall -All }
         'uninstall' { Invoke-Uninstall $names -Pick:$fromMenu }
         default { Invoke-Setup $names $id -Guided:(!$yes -and !$names.Count) }

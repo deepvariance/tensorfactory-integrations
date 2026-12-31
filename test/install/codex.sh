@@ -54,6 +54,15 @@ for theirs in 'model = "theirs"\nmodel_provider = "ollama"\n' 'model_provider = 
   check "their choice stays: ${theirs:-none}" same "$C" "$HOME/want"
 done
 
+# our provider in a form that isn't a table, or all providers on one line: a second definition stops Codex from starting
+for form in '[model_providers]\ntensorfactory = { name = "x" }' 'model_providers = { x = { name = "x" } }'; do
+  new_home; paths; mkdir -p "$HOME/.codex"
+  # shellcheck disable=SC2059  # the forms hold line breaks
+  printf "$form\n" > "$C"; cp "$C" "$HOME/orig"
+  if sh "$SCRIPT" setup codex > "$HOME/out" 2>&1; then fail "refused: $form" "it ran"; else ok "refused: $form"; fi
+  check "untouched: $form" same "$C" "$HOME/orig"
+done
+
 # CODEX_HOME moves the config
 new_home; C=$HOME/elsewhere/config.toml
 (CODEX_HOME=$HOME/elsewhere; export CODEX_HOME; tf codex)
@@ -141,10 +150,62 @@ for pair in "$P>$P"'\nnotes = """\nmodel = mine\n\n[not a table]\n"""' "$P>$P\nn
     check "in doubt, $c: untouched" same "$C" "$HOME/before"
   done
 done
-# such text outside our blocks is no reason to stop
+# such text outside our blocks is no reason to stop, but with a mark missing the whole file is searched, and then it is
 new_home; paths; mkdir -p "$HOME/.codex"; printf 'notes = """\n\n[not a table]\n"""\n' > "$C"; cp "$C" "$HOME/before"
-tf setup codex; codex_writes "$C"; tf uninstall codex
+tf setup codex; codex_writes "$C"; cp "$C" "$HOME/used"; tf uninstall codex
 check "text of several lines outside our block stays" sh -c "tail -n +2 '$C' | head -4 | cmp -s - '$HOME/before'"
+cp "$HOME/before" "$C"; tf setup codex; sed '/^# <<</d' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+if sh "$SCRIPT" uninstall codex > "$HOME/out" 2>&1; then fail "such text and a mark missing: refused" "it ran"; else ok "such text and a mark missing: refused"; fi
+check "such text and a mark missing: untouched" same "$C" "$HOME/x"
+
+# both marks of one block gone: the same, whichever block it was
+for gone in 1 3; do
+  new_home; paths; seed
+  tf setup codex
+  awk -v g="$gone" '/^# (>>>|<<<)/ { n++; if (n == g || n == g + 1) next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  tf uninstall codex
+  check "both marks gone ($gone): ours comes out" [ "$(grep -ciE 'tensorfactory|^model' "$C")" = 0 ]
+  new_home; paths; seed
+  tf setup codex
+  awk -v g="$gone" 'BEGIN { print "notes = \"\"\"\nmodel = mine\n\"\"\"" }
+    /^# (>>>|<<<)/ { n++; if (n == g || n == g + 1) next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  if sh "$SCRIPT" uninstall codex > "$HOME/out" 2>&1; then fail "such text and both marks gone ($gone): refused" "it ran"; else ok "such text and both marks gone ($gone): refused"; fi
+  check "such text and both marks gone ($gone): untouched" same "$C" "$HOME/x"
+done
+
+# a table under ours outside our marks goes with ours: alone, Codex doesn't start with it
+for name in '[model_providers.tensorfactory.http_headers]' '[model_providers."tensorfactory".http_headers]'; do
+  new_home; paths; seed; cp "$C" "$HOME/before"
+  tf setup codex; printf '\n%s\nmine = "1"\n' "$name" >> "$C"; cp "$C" "$HOME/x"
+  case $name in
+    *'"tensorfactory"'*)
+      if sh "$SCRIPT" uninstall codex > "$HOME/out" 2>&1; then fail "outside our marks: refused: $name" "it ran"; else ok "outside our marks: refused: $name"; fi
+      check "outside our marks: untouched: $name" same "$C" "$HOME/x" ;;
+    *) tf uninstall codex
+      check "outside our marks: comes out" [ "$(grep -v '^$' "$C")" = "$(grep -v '^$' "$HOME/before")" ]
+      check "outside our marks: a copy is kept" same "$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")" "$HOME/x" ;;
+  esac
+done
+# the top block deleted by hand: another provider's model and context size are the user's
+new_home; paths; tf setup codex
+awk '/^# (>>>|<<<)/ { n++; if (n <= 2) next } n < 2 { next } { print }' "$C" > "$HOME/x"
+printf 'model = "mine"\nmodel_context_window = 400000\n' | cat - "$HOME/x" > "$C"
+tf uninstall codex
+check "top block deleted: their model and context size stay" [ "$(grep -v '^$' "$C")" = "$(printf 'model = "mine"\nmodel_context_window = 400000')" ]
+
+# a byte order mark: our block goes in front of it, and in the middle of the file it is an error
+BOM=$(printf '\357\273\277')
+new_home; paths; mkdir -p "$HOME/.codex"; printf '%sapproval_policy = "on-request"' "$BOM" > "$C"; cp "$C" "$HOME/before"
+tf setup codex
+check "byte order mark: none in the middle" [ "$(LC_ALL=C grep -c "$BOM" "$C")" = 0 ]
+check "byte order mark: their setting stays" grep -qx 'approval_policy = "on-request"' "$C"
+tf uninstall codex
+check "byte order mark: byte for byte back" same "$C" "$HOME/before"
+for first in 'model = "mine"' '[model_providers.tensorfactory]'; do
+  printf '%s%s\n' "$BOM" "$first" > "$C"; cp "$C" "$HOME/before"
+  if sh "$SCRIPT" setup codex > "$HOME/out" 2>&1; then fail "byte order mark, then $first: refused" "it ran"; else ok "byte order mark, then $first: refused"; fi
+  check "byte order mark, then $first: untouched" same "$C" "$HOME/before"
+done
 
 # what a person added to our own table or beside our model goes with our lines, so a copy of the file is kept and named
 for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
@@ -171,6 +232,16 @@ check "second setup refused: no copy" [ -z "$(ls -d "$CONF"/tensorfactory-backup
 new_home; paths; seed
 tf setup codex; echo '# mine' >> "$C"; tf setup codex
 check "only outside our blocks: no copy" [ -z "$(ls -d "$CONF"/tensorfactory-backup.* 2>/dev/null)" ]
+
+# the file began with a table, and Codex took it out since: the mark that ends our first block went with it
+new_home; paths; mkdir -p "$HOME/.codex"
+printf '[mcp_servers.old]\ncommand = "echo"\n\n[mcp_servers.keep]\ncommand = "echo"\n' > "$C"
+tf setup codex; codex_drops "$C" '[mcp_servers.old]'
+tf setup codex
+check "first table gone: a second setup works" [ "$(grep -c '^model_provider = "tensorfactory"$' "$C")" = 1 ]
+tf uninstall codex
+printf '[mcp_servers.keep]\ncommand = "echo"\n' > "$HOME/want"
+check "first table gone: only ours comes out" same "$C" "$HOME/want"
 
 # only /model was used in a file that setup made: nothing is left to keep
 new_home; paths

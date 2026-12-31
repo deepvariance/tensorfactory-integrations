@@ -16,8 +16,10 @@ TOOLS="opencode cline kilo zed goose aider pi interpreter codex qwen crush omp h
 # These hold one model for a custom provider, so setup asks which. The others get every chat model that calls tools in
 # their own model list (Hermes reads ours live), and the user picks there.
 ONE_MODEL="cline aider interpreter codex"
-BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)'
-END_MARK='<<< tensorfactory'
+# The assistants `mcp` connects to our MCP server. Each has a record in installs/mcp-<name>, beside the tools'
+MCP_APPS="claude codex cursor vscode"
+MCP_URL=https://tensorfactory.ai/mcp
+BEGIN_MARK='' END_MARK=''   # around our lines in a text file (state_of)
 UA='TensorFactory-installer/2'   # the User-Agent of every request this script makes
 KEYS_URL=https://tensorfactory.ai/settings/keys   # the API keys page, where a key is made or revoked
 SANDBOX_URL=https://tensorfactory.ai/settings/sandbox-configuration
@@ -61,7 +63,8 @@ name_of() {
     aider) echo Aider ;; pi) echo Pi ;; interpreter) echo 'Open Interpreter' ;; codex) echo 'Codex CLI' ;;
     qwen) echo 'Qwen Code' ;; crush) echo Crush ;; omp) echo 'oh-my-pi' ;;
     hermes) echo 'Hermes Agent' ;; openclaw) echo OpenClaw ;; droid) echo 'Factory Droid' ;;
-    claude) echo 'Claude Code' ;; *) echo "$1" ;;
+    claude) echo 'Claude Code' ;; cursor) echo Cursor ;; vscode) echo 'VS Code' ;;
+    mcp-*) echo "$(name_of "${1#mcp-}")'s MCP servers" ;; *) echo "$1" ;;
   esac
 }
 
@@ -76,6 +79,7 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
   $ME setup --yes              set up every tool found on this computer, without asking
   $ME uninstall <tool>...      put these tools' files back the way they were
   $ME uninstall                take TensorFactory out of every tool
+  $ME mcp <assistant>...       connect an assistant to our MCP server (claude, codex, cursor, vscode; --uninstall undoes it)
   $ME remove                   remove everything this command put on this computer, the saved key too
   $ME status                   show where TensorFactory is set up
   $ME models                   the service and each model: up or not, prices, speed (type to search)
@@ -88,12 +92,13 @@ Set up TensorFactory in your coding tools, check the service, time a model, or t
 Tools: $TOOLS
 The API key comes from TENSORFACTORY_API_KEY, a browser sign-in, or a key you paste. It is kept in $KEY_FILE
 (only you can read it).
+mcp always connects to $MCP_URL, whatever TENSORFACTORY_BASE_URL says.
 Exit status: 0 when it worked, 1 when something failed, 2 for a bad option, command or tool name.
 EOF
 }
 
 # ---------- arguments ----------
-COMMANDS='setup status models speedtest doctor login uninstall remove feedback update'
+COMMANDS='setup status models speedtest doctor login uninstall remove feedback update mcp'
 # known <list> <word>: one whole name of the list. A quoted "uninstall remove" is no name, though the list holds both.
 known() {
   case $2 in ''|*[!a-z]*) return 1 ;; esac
@@ -124,7 +129,7 @@ unknown_command() {
 
   $label   $ME $near"
 }
-TOOL_LIST='' MODE=install MODEL='' YES='' CMD=''
+TOOL_LIST='' MCP_LIST='' MODE=install MODEL='' YES='' CMD=''
 while [ $# -gt 0 ]; do
   case $1 in
     --uninstall) MODE=uninstall ;;
@@ -133,7 +138,11 @@ while [ $# -gt 0 ]; do
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) bad_usage "unknown option $1 (try --help)" ;;
-    *) if known "$COMMANDS" "$1"; then
+    *) if [ "$CMD" = mcp ]; then
+         a=$1; [ "$a" != claude-code ] || a=claude
+         known "$MCP_APPS" "$a" || bad_usage "I don't know the assistant '$1'. Pick one of: $MCP_APPS"
+         known "$MCP_LIST" "$a" || MCP_LIST="${MCP_LIST:+$MCP_LIST }$a"
+       elif known "$COMMANDS" "$1"; then
          [ -z "$CMD" ] || bad_usage "one command at a time, please"
          CMD=$1
        elif known "$TOOLS" "$1"; then
@@ -153,7 +162,14 @@ case $CMD in ''|setup|uninstall) ;; *) [ -z "$TOOL_LIST" ] || bad_usage "$CMD ta
 ASKED=$MODEL   # the --model given, if any
 
 TOOL='' STATE='' MANIFEST=''
-state_of() { TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest; }
+state_of() {
+  TOOL=$1; STATE=$TF_DIR/installs/$1; MANIFEST=$STATE/manifest
+  # Codex's config can hold a setup's block and the MCP server's: neither mark may be part of the other's
+  case $1 in
+    mcp-*) BEGIN_MARK='>>> mcp: tensorfactory (added by install.sh; remove with: install.sh mcp --uninstall)' END_MARK='<<< mcp: tensorfactory' ;;
+    *) BEGIN_MARK='>>> tensorfactory (added by install.sh; remove with: install.sh TOOL --uninstall)' END_MARK='<<< tensorfactory' ;;
+  esac
+}
 set_up() { [ -s "$TF_DIR/installs/$1/manifest" ]; }
 setup_model() { sed -n 's/^model=//p' "$TF_DIR/installs/$1/info" 2>/dev/null || :; }
 one_model() { case " $ONE_MODEL " in *" $1 "*) ;; *) return 1 ;; esac; }
@@ -1059,6 +1075,8 @@ install_claude() {
 
 # cat_nl <file>: print the file (if any), ending it with a line break when its last line has none
 cat_nl() { if [ -s "$1" ]; then cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; fi; }
+# no_bom <file>: print it without the byte order mark some Windows editors save
+no_bom() { LC_ALL=C sed "1s/^$(printf '\357\273\277')//" "$1"; }
 # append_block <file>: add stdin to the end of the file as a marked block (comment prefix "#")
 append_block() {
   remember "$1" mark
@@ -1097,20 +1115,33 @@ install_pi() {
   jq_set "$PI_DIR/settings.json" '[["defaultProvider"],["defaultModel"]]' '.defaultProvider = "tensorfactory" | .defaultModel = $model'
 }
 
+# toml_names <file> <table>: the file defines <table>.tensorfactory in one of TOML's ways, or the whole table on one line
+# (`mcp_servers = { ... }`), which nothing can be added to. Codex doesn't start when we define it a second time.
+toml_names() {
+  [ -e "$1" ] && no_bom "$1" | awk -v t="$2" '
+    { gsub(/[[:space:]"\047]/, "") }
+    /^\[/ { sub(/#.*/, ""); at = $0; if (index($0, "[" t ".tensorfactory]") == 1 || index($0, "[" t ".tensorfactory.") == 1) f = 1 }
+    at == "" && (index($0, t "=") == 1 || index($0, t ".tensorfactory=") == 1 || index($0, t ".tensorfactory.") == 1) { f = 1 }
+    at == "[" t "]" && (index($0, "tensorfactory=") == 1 || index($0, "tensorfactory.") == 1) { f = 1 }
+    END { exit !f }'
+}
 # Codex-style config.toml (Codex CLI and its fork Open Interpreter): root keys must come before the first table,
 # so they go in a block at the top, and the provider tables in a block at the end. The key is read by a command.
 # toml_install <file> <root keys we write, as an awk alternation> <wire_api> <extra root lines>
 toml_install() {
   c=$1
-  if [ -e "$c" ] && awk -v k="^[[:space:]]*($2)[[:space:]]*=" '/^[[:space:]]*\[/ { exit } $0 ~ k { f = 1 } END { exit !f }' "$c"; then
+  # Our block goes in front, and a byte order mark in the middle of the file is an error
+  : > "$TMP/theirs"; if [ -e "$c" ]; then no_bom "$c" > "$TMP/theirs"; fi
+  if awk -v k="^[[:space:]]*($2)[[:space:]]*=" '/^[[:space:]]*\[/ { exit } $0 ~ k { f = 1 } END { exit !f }' "$TMP/theirs"; then
     die "$c already sets one of $(echo "$2" | tr '|' ' '), so I won't touch it. Add TensorFactory by hand: see the README."
   fi
-  if has_key "$c" '^[[:space:]]*\[model_providers\.tensorfactory'; then die "$c already has a tensorfactory provider."; fi
+  if toml_names "$c" model_providers; then
+    die "$c already has a tensorfactory provider, or all its providers on one line, so I won't touch it."; fi
   safe_path "$KEY_FILE"
   remember "$c" mark
   {
     echo "# $BEGIN_MARK"; printf 'model_provider = "tensorfactory"\nmodel = "%s"\n%s\n' "$MODEL" "$4"; echo "# $END_MARK"
-    cat_nl "$c"
+    cat_nl "$TMP/theirs"
     echo "# $BEGIN_MARK"
     printf '[model_providers.tensorfactory]\nname = "TensorFactory"\nbase_url = "%s"\nwire_api = "%s"\n\n' "$BASE_URL" "$3"
     printf '[model_providers.tensorfactory.auth]\ncommand = "cat"\nargs = ["%s"]\n' "$KEY_FILE"
@@ -1169,11 +1200,13 @@ install_crush() {
 # Surgical undo when someone changed a file after install: JSON gets our keys back to their old values; marked text loses its block.
 undo_json() {  # $1 file, $2 backup or absent, $3 the JSON list of key paths install set
   old_file=$2; [ "$old_file" != absent ] || old_file=/dev/null
-  jq --slurpfile old "$old_file" --argjson paths "$3" --arg tool "$TOOL" '
+  case $TOOL in mcp-*) entry=$(mcp_entry) ;; *) entry=null ;; esac
+  jq --slurpfile old "$old_file" --argjson paths "$3" --arg tool "$TOOL" --argjson entry "$entry" '
     # Decide against the current document, not one with half of a provider/model pair already restored.
     . as $current |
     def switched($p):
       if $tool == "claude" then ($current.apiKeyHelper // "" | tostring | contains("/tensorfactory/api_key") | not)
+      elif $tool | startswith("mcp-") then (try ($current | getpath($p)) catch null) as $now | $now != null and $now != $entry
       elif $p == ["model"] or $p == ["agents","defaults","model","primary"] then
         (($current | getpath($p)) // "" | tostring | startswith("tensorfactory/") | not)
       elif $tool == "pi" and ($p == ["defaultProvider"] or $p == ["defaultModel"]) then $current.defaultProvider != "tensorfactory"
@@ -1210,35 +1243,47 @@ block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
 # toml_unsure: stdin has lines toml_rest can read wrong: a text or list of several lines, our model or table spelled
 # another way. Then the file stays as it is.
 toml_unsure() {
-  s='[[:space:]]' q="[\"']"
-  grep -qE "\"\"\"|'''|=$s*\\[(.*,)?$s*(#.*)?\$|^$s+model$s*=|^$s*${q}model$q$s*=|^$s*\\[($s+model_providers|${q}model_providers|model_providers($s|\\.$s|\\.${q}tensorfactory$q|\\.tensorfactory$s))"
+  s='[[:space:]]' q="[\"']" t='(model_providers|mcp_servers)'
+  grep -qE "\"\"\"|'''|=$s*\\[(.*,)?$s*(#.*)?\$|^$s+model$s*=|^$s*${q}model$q$s*=|^$s*\\[($s+$t|$q$t|$t($s|\\.$s|\\.${q}tensorfactory$q|\\.tensorfactory$s))"
 }
-# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
-# /model, an MCP server. toml_rest prints the file without the keys and tables we wrote, and with all the rest, wherever
-# it is. The model is ours only while our provider is in the block: one the user switched to stays, with its model. So the
-# file is read twice, as their order is free.
-toml_rest() {
-  case $TOOL in   # the root key toml_install adds for this tool besides the provider and the model
+# Codex and its fork Open Interpreter write into our blocks (a folder the user trusts, a pick in /model, an MCP server) and
+# take our marks out with a table beside them, as `codex mcp remove` does. toml_rest prints the file without our marks, keys
+# and tables, and with all the rest, wherever it is; with $whole set it looks for ours in the whole file. The model is
+# ours only while our provider is there: one the user switched to stays, with its model. The MCP server is ours only with
+# our address and our key variable. The file is read twice, as the order of the lines is free.
+# toml_where <file> <its lines outside our marks> comes first: it sets t and own for toml_rest, and whole when a pair of
+# marks is gone or a table of ours is outside them (Codex saves a tool the user always allows in one).
+toml_where() {
+  t=model_providers want=2 sp='[[:space:]]*' quo="[\"']?"
+  case $TOOL in   # own: the root key toml_install adds for this tool besides the provider and the model
+    mcp-*) t=mcp_servers want=1 own='' ;;
     interpreter) own='^harness[[:space:]]*=[[:space:]]*""' ;;
     *) own='^model_context_window[[:space:]]*=' ;;
   esac
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v own="$own" '
-      function out() { print; n++; loose = /^[[:space:]]*(#|$)/ }
-      index($0, b) { open = 1; table = 0; next }
-      index($0, e) { open = 0; next }
-      NR == FNR {
-        if (/^[[:space:]]*\[/) table = 1
-        if (open && !table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
+  if [ "$(grep -cF "$BEGIN_MARK" "$1")" != "$want" ] ||
+    grep -qE "^$sp\\[$sp$quo$t$quo$sp\\.$sp${quo}tensorfactory$quo${sp}[].]" "$2"; then whole=1; fi
+}
+toml_rest() {
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v all="$whole" -v own="$own" -v url="$MCP_URL" '
+      BEGIN { name = "^[[:space:]]*\\[" t "\\.tensorfactory[].]" }
+      function out() { print; n++; cut = 0; loose = /^[[:space:]]*(#|$)/ }
+      NR > 1 && FNR == 1 { again = 1; table = named = 0 }
+      index($0, b) { open = cut = 1; next }
+      index($0, e) { open = 0; cut = 1; next }
+      { head = /^[[:space:]]*\[/ }
+      head { table = 1; named = $0 ~ name }
+      !again {
+        if (!table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
+        if (named && $0 ~ "^[[:space:]]*url[[:space:]]*=[[:space:]]*[\"\047]" url "[\"\047]") address = 1
+        if (named && /^[[:space:]]*bearer_token_env_var[[:space:]]*=[[:space:]]*["\047]TENSORFACTORY_API_KEY["\047]/) key = 1
         next
       }
-      !open { out(); next }
-      /^[[:space:]]*\[/ {
-        table = 1; ours = /^[[:space:]]*\[model_providers\.tensorfactory[].]/
-        if (!ours && n && !loose) print ""
-      }
-      table { if (!ours || /^[[:space:]]*#/) out(); next }
-      /^(model_provider|model)[[:space:]]*=/ { if (!used) out(); next }
-      $0 ~ own || $0 == "" { next }
+      !all && !open { out(); next }
+      table && named && (t != "mcp_servers" || (address && key)) { if (/^[[:space:]]*#/) out(); else cut = 1; next }
+      table { if (head && cut && n && !loose) print ""; out(); next }
+      t == "mcp_servers" { out(); next }
+      /^(model_provider|model)[[:space:]]*=/ { if (used) cut = 1; else out(); next }
+      ($0 ~ own && (!all || used)) || ($0 == "" && (!all || !n)) { cut = 1; next }
       { out() }' "$1" "$1"
 }
 
@@ -1256,22 +1301,23 @@ prepare_undo() {
       own) : > "$staged" ;;
       json*) have jq || die "jq is needed to undo $p"
         if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
-      mark*) intact=1
-             if ! marked_lines "$p" 0 > "$staged"; then intact=''
-             elif [ "$k" != "mark $(block_sum "$p")" ]; then
+      mark*) whole='' intact=1; marked_lines "$p" 0 > "$staged" || whole=1
+             case $TOOL in codex|interpreter|mcp-codex) toml_where "$p" "$staged" ;; esac
+             if [ -n "$whole" ] || [ "$k" != "mark $(block_sum "$p")" ]; then
                case $TOOL in
-                 codex|interpreter) toml_rest "$p" > "$staged"
+                 codex|interpreter|mcp-codex) toml_rest "$p" > "$staged"
                    # When the rest still names our provider, we didn't find all of ours
-                   if marked_lines "$p" 1 | toml_unsure ||
+                   if if [ -z "$whole" ]; then marked_lines "$p" 1; else cat "$p"; fi | toml_unsure; then intact=''
+                   elif [ "$TOOL" != mcp-codex ] &&
                      grep -qE "^[^#]*model_provider[\"']?[[:space:]]*=[[:space:]]*[\"']tensorfactory[\"']" "$staged"; then intact=''
                    else : > "$staged.cut"; fi
                    # Nothing left of a file that setup made: no staged copy, so undo_files deletes it
                    if [ "$b" = absent ] && [ ! -s "$staged" ]; then rm -f "$staged"; fi ;;
-                 *) [ "$k" = mark ] || intact='' ;;
+                 *) if [ -n "$whole" ] || [ "$k" != mark ]; then intact=''; fi ;;
                esac
              fi
              if [ -z "$intact" ]; then
-               say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
+               say "The TensorFactory block in $p isn't intact. I left ${TOOL#mcp-} alone. Move your edits outside the block, restore its original lines and markers, then try again."
                return 1
              fi ;;
     esac
@@ -1316,18 +1362,21 @@ undo_files() {
 }
 
 uninstall() {
+  case $TOOL in mcp-*) from=$(name_of "$TOOL") ;; *) from=$TOOL ;; esac
   if [ ! -s "$MANIFEST" ]; then
     archive_old_backup "$TOOL"
-    say "TensorFactory isn't set up in $TOOL by this script."; rm -rf "$STATE"
+    say "TensorFactory isn't set up in $from by this script."; rm -rf "$STATE"
   else
     if [ $# -eq 0 ] && ! prepare_undo; then return 1; fi
+    [ "$TOOL" != mcp-claude ] || mcp_claude_out
+    if mcp_named "$TMP/undo-$TOOL-1"; then say "The server named tensorfactory in $(name_of "${TOOL#mcp-}") isn't ours any more, so it stays."; fi
     undo_files "$@"
     remove_made_folders
     rm -rf "$STATE"
     if [ -n "$kept" ]; then
-      say "Took TensorFactory out of $TOOL. These files changed after setup, so I removed only our lines:$kept"
+      say "Took TensorFactory out of $from. These files changed after setup, so I removed only our lines:$kept"
     else
-      say "Took TensorFactory out of $TOOL. Every file is back the way it was."
+      say "Took TensorFactory out of $from. Every file is back the way it was."
     fi
   fi
   rmdir "$TF_DIR/installs" 2>/dev/null || true
@@ -1610,6 +1659,9 @@ status() {
       else say "    $(tick) $(printf '%-17s' "$n") set up with $m${w:+ on $w}"; fi
     elif why=$(found "$t"); then say "    $(paint 33 '·') $(printf '%-17s' "$n") found ($why), not set up"
     else say "    $(dim "- $(printf '%-17s' "$n") not found")"; fi
+  done
+  for a in $(mcp_connected); do
+    say "    $(tick) $(name_of "mcp-$a"): connected on $(sed -n 's/^when=//p' "$TF_DIR/installs/mcp-$a/info")"
   done
   [ -n "$(installed_tools)" ] || say "Set it up with: $ME"
 }
@@ -1984,7 +2036,7 @@ take_out_tools() {
 # record of this script's; then what is left for you to do: a profile line that reads the key, the command itself
 remove_everything() {
   require_records
-  list=$(installed_tools)
+  list=$(installed_tools)$(for a in $(mcp_connected); do printf 'mcp-%s ' "$a"; done)
   if [ -z "$list" ] && [ ! -e "$KEY_FILE" ] && [ ! -d "$TF_DIR" ]; then say "Nothing of TensorFactory's is on this computer."
   else
     say "$(bold 'Remove TensorFactory completely.') This takes away:"
@@ -2000,7 +2052,8 @@ remove_everything() {
     for t in $list; do state_of "$t"; prepare_undo || return 1; done
     for t in $TOOLS; do archive_old_backup "$t"; done
     KEEP_KEY=1 left=''
-    for t in $list; do state_of "$t"; uninstall remove; left=$left$archive; done
+    # Codex's setup and its MCP server share a file: the second one starts from what the first one left
+    for t in $list; do state_of "$t"; prepare_undo || return 1; uninstall remove; left=$left$archive; done
     KEEP_KEY=''
     if [ -e "$KEY_FILE" ] || [ -e "$KEY_INFO" ]; then mkdir -p "$TF_DIR"; : > "$KEY_OWNED"; drop_key; fi   # yours too, here
     rm -rf "$TF_DIR"
@@ -2015,6 +2068,141 @@ remove_everything() {
     npm) say "$(dim 'To remove this command too: npm uninstall -g tensorfactory (nothing to do if you ran it with npx)')" ;;
     pypi) say "$(dim 'To remove this command too: uv tool uninstall tensorfactory, pipx uninstall tensorfactory or pip uninstall tensorfactory (nothing to do if you ran it with uvx)')" ;;
   esac
+}
+
+# ---------- the MCP server ----------
+# `mcp` gives an assistant our tools. Its own model stays: changing that is what setup does. Claude Code gets the server
+# from its own command, because the file it is in holds much that Claude Code changes while it runs. The others get one
+# entry in their settings, with the backup and the undo every tool has.
+mcp_connected() { for a in $MCP_APPS; do if set_up "mcp-$a"; then echo "$a"; fi; done; }
+mcp_file() {
+  case $1 in
+    cursor) echo "$HOME/.cursor/mcp.json" ;;
+    vscode) if [ "$(uname)" = Darwin ]; then echo "$HOME/Library/Application Support/Code/User/mcp.json"
+            else echo "$CONF_HOME/Code/User/mcp.json"; fi ;;
+  esac
+}
+mcp_found() {
+  case $1 in
+    claude) have claude ;;
+    codex) have codex || [ -d "${CODEX_HOME:-$HOME/.codex}" ] ;;
+    cursor) have cursor || [ -d "${TF_APPS:-/Applications}/Cursor.app" ] || [ -d "$HOME/.cursor" ] ;;
+    vscode) have code || [ -d "${TF_APPS:-/Applications}/Visual Studio Code.app" ] || [ -d "$(dirname "$(mcp_file vscode)")" ] ;;
+  esac
+}
+# mcp_named <file>: the file of the assistant in $TOOL has a server with our name
+mcp_named() {
+  case $TOOL in
+    mcp-codex) toml_names "$1" mcp_servers ;;
+    mcp-cursor) jq -e '.mcpServers.TensorFactory' "$1" ;;
+    mcp-vscode) jq -e '.servers.tensorfactory' "$1" ;;
+    *) return 1 ;;
+  esac > /dev/null 2>&1
+}
+# mcp_entry: what we add for Cursor or VS Code, which fill in the variable
+mcp_entry() {
+  # shellcheck disable=SC2016  # ${env:...} is for the assistant, $url for jq
+  jq -cn --arg url "$MCP_URL" --arg tool "$TOOL" '(if $tool == "mcp-vscode" then {type: "http"} else {} end)
+    + {url: $url, headers: {Authorization: "Bearer ${env:TENSORFACTORY_API_KEY}"}}'
+}
+claude_mcp() { claude mcp "$@" > "$TMP/mcp" 2>&1 < /dev/null; }   # what it says is in $TMP/mcp
+# claude_entry: what we add to Claude Code. It runs headersHelper when it connects, so the key stays in our file and the
+# shell needs no variable.
+claude_entry() {
+  jq -cn --arg url "$MCP_URL" --arg file "$KEY_FILE" '{type: "http", url: $url,
+    headersHelper: ("printf \u0027{\"Authorization\":\"Bearer %s\"}\u0027 \"$(cat \u0027" + $file + "\u0027)\"")}'
+}
+# Takes our server out of Claude Code. One of that name with another address, or another way to sign in, is the user's,
+# made after ours: it stays.
+mcp_claude_out() {
+  f=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+  if [ -e "$f" ] && ! jq -e --argjson ours "$(claude_entry)" 'def what: [.url, .headersHelper, .headers];
+      .mcpServers.tensorfactory | . == null or what == ($ours | what)' "$f" > /dev/null 2>&1; then
+    say "The server named tensorfactory in Claude Code isn't ours any more, so it stays."; return 0; fi
+  if claude_mcp remove -s user tensorfactory; then return 0; fi
+  if ! have claude; then say "Claude Code isn't on this computer any more, so its settings still name our server."
+  # It also refuses when there is no such server, and then nothing is left to do
+  elif jq -e '.mcpServers.tensorfactory' "$f" > /dev/null 2>&1; then
+    die "Claude Code didn't take our server out: $(tail -1 "$TMP/mcp"). Its record and the key stay, so you can try again."
+  fi
+}
+# mcp_in <assistant>: connect it, in a subshell that takes everything back when it stops halfway, as run_tool does
+mcp_in() {
+  (
+    set -e
+    state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
+    trap take_back EXIT
+    trap 'exit 1' INT TERM
+    [ "$1" != claude ] || have claude || die "Claude Code isn't on this computer (no claude command). Install it first."
+    if [ -s "$MANIFEST" ]; then
+      prepare_undo || exit 1
+      [ "$1" = claude ] || keep_setup   # Claude Code's entry isn't in a file we could put back
+      uninstall repair > /dev/null; made=$archive
+    fi
+    mkdir -p "$STATE"; : > "$MANIFEST"
+    INSTALLING=1
+    echo '[]' > "$TMP/all.json"   # jq_set also hands a tool the models
+    case $1 in codex) c=${CODEX_HOME:-$HOME/.codex}/config.toml ;; *) c=$(mcp_file "$1") ;; esac
+    if mcp_named "$c"; then
+      die "$c already has a server named tensorfactory$([ "$1" != codex ] || echo ', or all its servers on one line'), so I won't touch it."; fi
+    # shellcheck disable=SC2016  # $entry is for jq
+    case $1 in
+      claude)
+        have jq || die "jq is needed to connect Claude Code. Install jq and run me again."
+        safe_path "$KEY_FILE"
+        # Ours from before is out by now, so a server of that name is the user's: Claude Code refuses to add a second one.
+        # The record comes after, or taking back a failed start would remove theirs.
+        claude_mcp add-json -s user tensorfactory "$(claude_entry)" || die "claude mcp add-json failed: $(tail -1 "$TMP/mcp")"
+        remember "$STATE/connected" own; echo claude > "$STATE/connected" ;;
+      codex)
+        printf '[mcp_servers.tensorfactory]\nurl = "%s"\nbearer_token_env_var = "TENSORFACTORY_API_KEY"\n' "$MCP_URL" | append_block "$c" ;;
+      cursor) jq_set "$c" '[["mcpServers","TensorFactory"]]' '.mcpServers.TensorFactory = $entry' --argjson entry "$(mcp_entry)" ;;
+      vscode) jq_set "$c" '[["servers","tensorfactory"]]' '.servers.tensorfactory = $entry' --argjson entry "$(mcp_entry)" ;;
+    esac
+    seal
+    printf 'when=%s\nmanifest=%s\n' "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" > "$STATE/info"
+    INSTALLING='' WAS=''
+    case $1 in
+      claude) next='To check it: claude mcp list' ;; codex) next='To check it, start codex and type /mcp' ;;
+      cursor) next='Restart Cursor to use it' ;; vscode) next='To check it, run "MCP: List Servers" in VS Code' ;;
+    esac
+    # Only Codex has a file we cut in; it saves what the user picks for our server beside our lines
+    [ -z "$copies" ] || say "Our server in Codex was changed since. It is new again: what was set for it, such as a tool you always allow, is only in the copy:$copies" >&2
+    say "$(name_of "$1") is connected to TensorFactory. $next"
+    say "Undo: $ME mcp --uninstall $1"
+  )
+}
+run_mcp() {
+  for a in $MCP_APPS; do record_ok "mcp-$a" || die "$(record_fix)"; done
+  if [ "$MODE" = uninstall ]; then
+    MCP_LIST=${MCP_LIST:-$(mcp_connected)}
+    [ -n "$MCP_LIST" ] || { say "No assistant is connected by this script. Nothing to do."; return 0; }
+    for a in $MCP_LIST; do state_of "mcp-$a"; uninstall; done
+    return 0
+  fi
+  if [ -z "$MCP_LIST" ]; then
+    can_ask || die "mcp needs a terminal. Name the assistant instead: $ME mcp claude, codex, cursor or vscode."
+    menu_reset
+    for a in $MCP_APPS; do
+      if set_up "mcp-$a"; then menu_add "$(name_of "$a")" 'already connected' '' ''
+      elif mcp_found "$a"; then menu_add "$(name_of "$a")" 'found on this computer' 1 ''
+      else menu_add "$(name_of "$a")" 'not found' '' ''; fi
+    done
+    menu multi 'Which assistants should get the TensorFactory tools?' || exit 1
+    for i in $PICKS; do MCP_LIST="${MCP_LIST:+$MCP_LIST }$(echo "$MCP_APPS" | cut -d' ' -f"$i")"; done
+    [ -n "$MCP_LIST" ] || { say "Nothing picked."; return 0; }
+  fi
+  get_key
+  fails=0 shell_key=''
+  for a in $MCP_LIST; do
+    set +e; mcp_in "$a"; RC=$?; set -e
+    if [ "$RC" -ne 0 ]; then fails=$((fails + 1)); elif [ "$a" != claude ]; then shell_key="${shell_key:+$shell_key, }$(name_of "$a")"; fi
+  done
+  if [ -n "$shell_key" ]; then
+    say "$shell_key: the key comes from TENSORFACTORY_API_KEY. Add this line to your shell profile, then quit and start again:"
+    say "  export TENSORFACTORY_API_KEY=\"\$(cat $KEY_FILE)\""
+  fi
+  [ "$fails" -eq 0 ]
 }
 
 # ---------- updates ----------
@@ -2174,6 +2362,7 @@ case $CMD in
   remove) remove_everything; exit $? ;;
   feedback) send_feedback; exit $? ;;
   update) check_updates; exit $? ;;
+  mcp) run_mcp; exit $? ;;
   setup)
     if [ -z "$YES$TOOL_LIST" ]; then
       can_ask || die "setup needs a terminal. Name the tools instead ($ME setup <tool>...), or add --yes to set up the ones found here."

@@ -150,6 +150,7 @@ tf speedtest            # times 3 short replies from a model: first token and to
 tf doctor               # checks every setup, makes one test call and offers to repair it
 tf uninstall opencode   # takes TensorFactory out of that tool, or out of every tool when you name none
 tf remove               # also deletes the saved key and setup records
+tf mcp claude-code      # connects an assistant to our MCP server: claude-code, codex, cursor or vscode
 tf feedback             # prepares a draft for you to send
 tf update               # looks for a new version and installs it
 tf sandbox run          # a new sandbox with OpenCode open in it. Leaving it stops the sandbox
@@ -180,8 +181,8 @@ tf.exe status
 tensorfactory.exe uninstall opencode
 ```
 
-Windows setup needs Windows PowerShell 5.1 and permission to run local scripts. If your policy blocks them,
-ask your administrator. Install the coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
+Windows setup needs Windows PowerShell 5.1. It works on a PC that blocks scripts, unless a Group Policy setting does.
+Install the coding tools separately. See [Windows setup](https://github.com/deepvariance/tensorfactory-integrations/blob/main/docs/install.md#windows)
 for the source command, key access and tool-specific steps. The Python client and `tf sandbox` need only Python.
 On Windows, the commands that open a terminal (`tf sandbox run` without a program, `attach` and `ssh`) need the npm
 package, for example `npx tensorfactory sandbox run`. Every other sandbox command works from Python there too.

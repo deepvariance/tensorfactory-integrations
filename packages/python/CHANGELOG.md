@@ -2,6 +2,17 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.8.0 (2026-12-30)
+
+- New: `tf mcp` connects Claude Code, Codex CLI, Cursor or VS Code to the TensorFactory MCP server, so your assistant can
+  use our tools. `tf mcp --uninstall` takes it out again.
+- Fixed: `tf uninstall codex`, `tf remove` and a second `tf setup codex` also work when Codex has removed the setting or
+  table right after one of our blocks, unless your file has a text or list of several lines. The same for Open Interpreter.
+- Fixed: `tf uninstall codex` left a Codex that didn't start when your file had a table under ours further down, such as
+  `[model_providers.tensorfactory.http_headers]`. It comes out with ours now, and a copy of the file is kept.
+- Fixed: on macOS and Linux, Codex didn't start after `tf setup codex` when its config file began with a byte order mark,
+  as some Windows editors save it.
+
 ## 0.7.2 (2026-12-30)
 
 - Fixed: `tf uninstall codex`, `tf remove` and a second `tf setup codex` stopped with "block isn't intact" once Codex had

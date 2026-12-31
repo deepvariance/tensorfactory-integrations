@@ -56,6 +56,16 @@ tf interpreter; codex_writes "$C"; tf interpreter --uninstall
 printf 'model_reasoning_effort = "high"\n\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
 check "used: only ours is gone" same "$C" "$HOME/want"
 
+# any one of our four marks is gone, or all of them: ours still comes out, and only that. The context size is theirs:
+# setup writes none for Open Interpreter
+for gone in 1 2 3 4 all; do
+  new_home; paths; seed; { echo 'model_context_window = 65536'; cat "$C"; } > "$HOME/orig"; cat "$HOME/orig" > "$C"
+  tf interpreter
+  awk -v g="$gone" '/^# (>>>|<<<) tensorfactory/ { m++; if (g == "all" || g == m) next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  tf interpreter --uninstall
+  check "mark $gone gone: the file is back" same "$C" "$HOME/orig"
+done
+
 # what they put in our block themselves stays: another harness and a context size
 new_home; paths
 tf interpreter
@@ -63,13 +73,5 @@ awk '/^harness = / { print "harness = \"mine\"\nmodel_context_window = 65536"; n
 tf interpreter --uninstall
 printf 'harness = "mine"\nmodel_context_window = 65536\n' > "$HOME/want"
 check "their harness and context size in our block stay" same "$C" "$HOME/want"
-
-# the first begin marker was deleted by hand (a stray end marker): uninstall leaves the file alone
-new_home; paths; seed
-tf interpreter
-awk 'index($0, ">>> tensorfactory") && !d { d = 1; next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"; cp "$C" "$HOME/broken"
-if sh "$SCRIPT" interpreter --uninstall > "$HOME/out" 2>&1; then fail "stray end marker refused" "it ran"; else ok "stray end marker refused"; fi
-check "stray end marker: file left as it is" same "$C" "$HOME/broken"
-check "stray end marker: user told" grep -q "isn't intact" "$HOME/out"
 
 done_tests

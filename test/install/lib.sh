@@ -29,7 +29,11 @@ new_home() {
 tf() { sh "$SCRIPT" "$@" > "$HOME/out" 2>&1 || { cat "$HOME/out"; return 1; }; }
 
 ok() { CASES=$((CASES + 1)); printf 'ok   %s\n' "$1"; }
-fail() { CASES=$((CASES + 1)); FAILS=$((FAILS + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
+# A failed case also shows what the last command said: a case that fails once in hundreds of runs has only that to go by.
+fail() {
+  CASES=$((CASES + 1)); FAILS=$((FAILS + 1)); printf 'FAIL %s: %s\n' "$1" "$2"
+  if [ -s "$HOME/out" ]; then sed 's/^/     | /' "$HOME/out"; fi
+}
 
 # check <name> <command...>: one case passes when the command succeeds
 check() { name=$1; shift; if "$@"; then ok "$name"; else fail "$name" "$*"; fi; }
@@ -51,6 +55,14 @@ codex_writes() {
     /^# <<</ && root { root = 0; print "model_reasoning_effort = \"high\"" }
     FNR == last { print "\n[projects.\"/tmp/x\"]\ntrust_level = \"trusted\"" }
     { print }' "$1" "$1" > "$HOME/x"
+  cat "$HOME/x" > "$1"
+}
+
+# codex_drops <config.toml> <[table]>: Codex 0.180.0 takes a table out with every comment right above it, ours too
+codex_drops() {
+  awk -v t="$2" '{ l[NR] = $0; if ($0 == t) h = NR }
+    END { a = h; while (a > 1 && l[a - 1] ~ /^(#.*)?$/) a--; z = h; while (z < NR && l[z + 1] !~ /^(\[.*|#.*)?$/) z++
+      for (i = 1; i <= NR; i++) if (i < a || i > z) print l[i] }' "$1" > "$HOME/x"
   cat "$HOME/x" > "$1"
 }
 

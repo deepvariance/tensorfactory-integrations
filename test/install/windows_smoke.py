@@ -253,6 +253,8 @@ class Profile:
     def run(self, *args, command=SOURCE, expected=0, key=KEY, cwd=None):
         # Only command names and fixed test verbs reach the log, never the environment or argument list.
         verb = args[0] if args else 'menu'
+        if verb == 'mcp':
+            verb = ' '.join(args)  # fixed words of this test, no value of the user's
         label = f'{Path(command[0]).name} {verb}'
         progress(f'start {label}')
         started = time.monotonic()
@@ -739,6 +741,18 @@ def codex_writes(file):
     file.write_bytes((text[:end] + '\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' + text[end:]).encode())
 
 
+def codex_drops(file, header):
+    """Codex 0.180.0 takes a table out with every comment right above it, ours too. See codex_drops in lib.sh."""
+    lines = file.read_bytes().decode().splitlines(True)
+    first = [line.strip() for line in lines].index(header)
+    last = first + 1
+    while first and re.match(r'#|\s*$', lines[first - 1]):
+        first -= 1
+    while last < len(lines) and not re.match(r'\[|#|\s*$', lines[last]):
+        last += 1
+    file.write_bytes(''.join(lines[:first] + lines[last:]).encode())
+
+
 def check_codex_used(profile):
     """Settings the agent wrote into our blocks stay, and ours still come out."""
     folder = '[projects."/tmp/x"]\ntrust_level = "trusted"\n'
@@ -766,6 +780,13 @@ def check_codex_used(profile):
         file.write_bytes((text[:end] + '# mine\n' + folder + text[end:]).encode())
         profile.run('uninstall', tool, '--yes')
         assert file.read_text() == '# mine\n' + folder, ascii(file.read_text())
+        # The file began with a table, and Codex took it out since: the mark that ends our first block went with it.
+        file.write_bytes(b'[mcp_servers.old]\ncommand = "echo"\n\n[mcp_servers.keep]\ncommand = "echo"\n')
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        codex_drops(file, '[mcp_servers.old]')
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        profile.run('uninstall', tool, '--yes')
+        assert file.read_text() == '[mcp_servers.keep]\ncommand = "echo"\n', ascii(file.read_text())
         file.unlink()
         # The user's choice of provider stays with its model in any order, and so does a model once ours is gone.
         for theirs in ('model_provider = "ollama" # was "tensorfactory"\nmodel = "theirs"\n', 'model = "theirs"\nmodel_provider = "ollama"\n',
@@ -796,6 +817,49 @@ def check_codex_used(profile):
             assert file.read_bytes() == changed, new
         file.write_bytes(good)
         profile.run('uninstall', 'codex', '--yes')
+    # Outside our blocks such text is no reason, but with a mark missing the whole file is searched, and then it is.
+    file.write_bytes(b'notes = """\n[x]\n"""\n')
+    profile.run('setup', 'codex', '--yes', '--model', MODEL)
+    good = file.read_bytes()
+    for marks in (rb'(?m)^# <<<.*\n', rb'(?m)^# (>>>|<<<) tensorfactory 1.*\n', rb'(?m)^# (>>>|<<<) tensorfactory 2.*\n'):
+        file.write_bytes(re.sub(marks, b'', good))
+        changed = file.read_bytes()
+        assert changed != good, marks
+        assert "isn't intact" in profile.expect_refusal('uninstall', 'codex', '--yes') and file.read_bytes() == changed, marks
+    file.write_bytes(good)
+    codex_writes(file)
+    profile.run('uninstall', 'codex', '--yes')
+    assert b'notes = """\n[x]\n"""\n' in file.read_bytes(), ascii(file.read_text())
+    file.unlink()
+    # A table under ours outside our marks goes with ours: alone, Codex doesn't start with it. Spelled another way: refused.
+    for name in ('[model_providers.tensorfactory.http_headers]', '[model_providers."tensorfactory".http_headers]'):
+        file.write_bytes(b'approval_policy = "on-request"\n')
+        profile.run('setup', 'codex', '--yes', '--model', MODEL)
+        good = file.read_bytes()
+        file.write_bytes(good + f'\n{name}\nmine = "1"\n'.encode())
+        changed = file.read_bytes()
+        if '"' in name:
+            assert "isn't intact" in profile.expect_refusal('uninstall', 'codex', '--yes') and file.read_bytes() == changed, name
+            file.write_bytes(good)
+        assert ('as it was at' in profile.run('uninstall', 'codex', '--yes')) == ('"' not in name), name
+        assert file.read_text().strip() == 'approval_policy = "on-request"', ascii(file.read_text())
+    # The top block deleted by hand: another provider's model and context size are the user's.
+    file.unlink()
+    profile.run('setup', 'codex', '--yes', '--model', MODEL)
+    theirs = 'model = "mine"\nmodel_context_window = 400000\n'
+    text = re.sub(r'(?ms)^# >>> tensorfactory 1.*?^# <<< tensorfactory 1.*?\n', lambda _: theirs, file.read_bytes().decode())
+    assert theirs in text and 'model_provider =' not in text, ascii(text)
+    file.write_bytes(text.encode())
+    profile.run('uninstall', 'codex', '--yes')
+    assert file.read_text().strip() == theirs.strip(), ascii(file.read_text())
+    file.unlink()
+    # A byte order mark: none in the middle of the file, and byte for byte back.
+    file.write_bytes(b'\xef\xbb\xbfapproval_policy = "on-request"\n')
+    profile.run('setup', 'codex', '--yes', '--model', MODEL)
+    assert b'\xef\xbb\xbf' not in file.read_bytes()[3:]
+    profile.run('uninstall', 'codex', '--yes')
+    assert file.read_bytes() == b'\xef\xbb\xbfapproval_policy = "on-request"\n'
+    file.unlink()
     # What a person added to our own table goes with our lines, so a copy of the file is kept and named.
     for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
         profile.run('setup', 'codex', '--yes', '--model', MODEL)
@@ -835,14 +899,206 @@ def check_codex_used(profile):
         copies = [p.read_bytes() for p in fresh.xdg.glob('tensorfactory-backup.*/**/*') if p.is_file()]
         assert changed in copies, f'{words[0]}: killed after the file changed, and there was no copy yet'
         assert words[0] == 'setup' or b'approval_policy = "on-request"\n' in copies, 'no copy of the original yet'
-    # Open Interpreter gets only harness = "" from us: another harness and a context size are theirs.
+    # Open Interpreter gets only harness = "" from us: another harness and a context size are theirs, with our marks or without.
     file, theirs = profile.home / TARGETS['interpreter'], 'harness = "mine"\nmodel_context_window = 65536\n'
-    profile.run('setup', 'interpreter', '--yes', '--model', MODEL)
-    file.write_bytes(re.sub(r'(?m)^harness = .*\n', lambda _: theirs, file.read_bytes().decode()).encode())
-    profile.run('uninstall', 'interpreter', '--yes')
-    assert file.read_text() == theirs, ascii(file.read_text())
+    for marks in (True, False):
+        profile.run('setup', 'interpreter', '--yes', '--model', MODEL)
+        text = re.sub(r'(?m)^harness = .*\n', lambda _: theirs, file.read_bytes().decode())
+        file.write_bytes((text if marks else re.sub(r'(?m)^# (>>>|<<<) tensorfactory.*\n', '', text)).encode())
+        profile.run('uninstall', 'interpreter', '--yes')
+        assert file.read_text() == theirs, ascii((marks, file.read_text()))
+        file.unlink()
+    file = profile.home / TARGETS['codex']
+    profile.run('mcp', 'codex')
+    good = file.read_bytes()
+    for name in (b'[mcp_servers."tensorfactory"]', b'[ mcp_servers.tensorfactory ]'):
+        file.write_bytes(good.replace(b'[mcp_servers.tensorfactory]', name))
+        assert file.read_bytes() != good
+        for words in (('mcp', '--uninstall', '--yes'), ('mcp', 'codex')):
+            assert "isn't intact" in profile.expect_refusal(*words), (name, words)
+    # A tool the user always allows: Codex saves it in a table under ours, wherever it is.
+    allowed = b'\n[mcp_servers.mine]\ncommand = "echo"\n\n[mcp_servers.tensorfactory.tools.run_code]\napproval_mode = "approve"\n'
+    file.write_bytes(good + allowed)
+    assert 'a tool you always allow, is only in that copy' in profile.run('mcp', 'codex').replace('\n', ' ')
+    assert file.read_text().count('[mcp_servers.tensorfactory') == 1 and '[mcp_servers.mine]' in file.read_text(), ascii(file.read_text())
+    file.write_bytes(good + allowed)
+    profile.run('mcp', '--uninstall', '--yes')
+    assert file.read_text().strip() == '[mcp_servers.mine]\ncommand = "echo"', ascii(file.read_text())
+    file.unlink()
+    profile.run('mcp', 'codex')
+    codex_writes(file)
+    profile.run('mcp', 'codex')
+    profile.run('mcp', '--uninstall', '--yes')
+    assert file.read_text().strip() == folder.strip(), ascii(file.read_text())
     file.unlink()
     print('Codex and Open Interpreter: their own settings in our blocks stay')
+
+
+# Claude Code's stand-in: it keeps its servers in ~/.claude.json as the real one does, and refuses a name it has. The entry
+# comes on its input. Windows PowerShell 5.1 puts a byte order mark before it on a UTF-8 console, which the real one
+# (2.1.358) skips.
+FAKE_CLAUDE = """import json, os, sys
+path = os.path.join(os.environ['USERPROFILE'], '.claude.json')
+config = json.load(open(path)) if os.path.exists(path) else {'mcpServers': {}}
+servers = config['mcpServers']
+if sys.argv[1:] == ['mcp', 'remove', '-s', 'user', 'tensorfactory']:
+    if 'tensorfactory' not in servers:
+        sys.exit('No MCP server named "tensorfactory" in user scope')
+    del servers['tensorfactory']
+elif sys.argv[1:] == ['mcp', 'add-json', '-s', 'user', 'tensorfactory', '-'] and 'tensorfactory' not in servers:
+    servers['tensorfactory'] = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))
+else:
+    sys.exit('stand-in refused: ' + repr(sys.argv[1:]))
+json.dump(config, open(path, 'w'))
+"""
+
+
+def check_mcp(profile, root):
+    folder = root / 'claude'
+    folder.mkdir()
+    (folder / 'fake.py').write_text(FAKE_CLAUDE)
+    if os.name == 'nt':
+        (folder / 'claude.cmd').write_text(f'@"{sys.executable}" "%~dp0fake.py" %*\r\n')
+    else:
+        (folder / 'claude').write_text(f'#!/bin/sh\nexec "{sys.executable}" "{folder}/fake.py" "$@"\n')
+        (folder / 'claude').chmod(0o755)
+    claude, codex = profile.home / '.claude.json', profile.home / '.codex/config.toml'
+    cursor, vscode = profile.home / '.cursor/mcp.json', profile.home / 'Roaming/Code/User/mcp.json'
+    claude.write_text('{"mcpServers": {"mine": {"command": "x"}}}')
+
+    def entry():
+        servers = json.loads(claude.read_text())['mcpServers']
+        assert servers['mine'] == {'command': 'x'}, 'Claude Code lost the server the user made'
+        return servers.get('tensorfactory')
+    codex.parent.mkdir(exist_ok=True)
+    codex.write_bytes(b'approval_policy = "on-request"   # mine\r\n')
+    cursor.parent.mkdir(exist_ok=True)
+    cursor.write_bytes(b'{ "mcpServers": { "mine": { "command": "x" } } }\r\n')
+    original = snapshot(profile.home)
+
+    assert 'Claude Code isn\'t on this computer' in profile.expect_refusal('mcp', 'claude', 'cursor')
+    path = profile.env['PATH']
+    profile.env['PATH'] = os.pathsep.join((str(folder), path))
+    assert "I don't know the assistant 'emacs'" in profile.expect_refusal('mcp', 'emacs', expected=2)
+    profile.expect_refusal('cline', 'mcp', expected=2)
+    assert 'mcp claude, codex, cursor or vscode' in profile.expect_refusal('mcp', '--yes')
+    out = profile.run('mcp', 'claude-code', 'codex', 'cursor', 'vscode')
+    assert 'VS Code is connected to TensorFactory.' in out and 'mcp --uninstall claude' in out and 'TENSORFACTORY_API_KEY' in out, ascii(out)
+    url, bearer = 'https://tensorfactory.ai/mcp', {'Authorization': 'Bearer ${env:TENSORFACTORY_API_KEY}'}
+    assert entry() == {'type': 'http', 'url': url, 'headers': {'Authorization': 'Bearer ${TENSORFACTORY_API_KEY}'}}, entry()
+    assert json.loads(cursor.read_text())['mcpServers'] == {'mine': {'command': 'x'}, 'TensorFactory': {'url': url, 'headers': bearer}}
+    assert json.loads(vscode.read_text()) == {'servers': {'tensorfactory': {'type': 'http', 'url': url, 'headers': bearer}}}
+    text = codex.read_text()
+    assert f'[mcp_servers.tensorfactory]\nurl = "{url}"\nbearer_token_env_var = "TENSORFACTORY_API_KEY"\n' in text, ascii(text)
+    assert "Claude Code's MCP servers: connected on " in profile.run('status', key='')
+    connected = snapshot(profile.home)
+    profile.run('mcp', 'claude', 'codex', 'cursor', 'vscode')
+    profile.assert_unchanged(connected, 'A second mcp changed files')
+
+    # Codex holds a setup and our MCP server in one file: each comes out on its own.
+    profile.run('setup', 'codex', '--yes', '--model', MODEL)
+    profile.run('uninstall', '--yes')
+    text = codex.read_text()
+    assert '[mcp_servers.tensorfactory]' in text and 'model_providers' not in text, ascii(text)
+    assert 'TensorFactory' in cursor.read_text() and entry(), 'uninstall without a name took out the MCP servers too'
+    assert (profile.state / 'api_key').exists(), 'The key went while an assistant needs it'
+    profile.expect_refusal('mcp', '--uninstall', 'cursor')
+    profile.run('mcp', '--uninstall', 'cursor', '--yes')
+    assert entry() and 'TensorFactory' not in cursor.read_text()
+    profile.run('mcp', '--uninstall', '--yes')
+    assert not entry() and not profile.state.exists(), 'mcp --uninstall left something'
+    assert 'Nothing to do.' in profile.run('mcp', '--uninstall', '--yes')
+
+    # The question ticks the ones it finds and doesn't have yet; remove takes them out with everything else.
+    profile.run('mcp', 'codex')
+    out = profile.terminal('\n', 'mcp')
+    assert 'Cursor is connected' in out and 'Claude Code is connected' in out, ascii(out)
+    assert 'Codex CLI is connected' not in out and 'VS Code is connected' not in out, ascii(out)
+    profile.run('remove', '--yes')
+    assert not entry() and not profile.state.exists(), 'remove left something'
+    profile.assert_unchanged(original, 'mcp and its undo did not give the files back')
+
+    # The user's own server of that name in Claude Code stops the command and stays.
+    before, theirs = claude.read_text(), {'url': 'https://example.com/mine'}
+    own = json.dumps({'mcpServers': {'mine': {'command': 'x'}, 'tensorfactory': theirs}})
+    claude.write_text(own)
+    assert 'claude mcp add-json failed' in profile.expect_refusal('mcp', 'claude', 'cursor')
+    profile.run('mcp', '--uninstall', 'claude', '--yes')
+    assert entry() == theirs, 'Removed the server the user made'
+    # Put in the place of ours later, it stays too, also with our address and the user's own way to sign in.
+    for theirs in (theirs, {'url': url, 'headers': {'Authorization': 'Bearer mine'}}, {'url': url, 'headersHelper': 'my-helper'},
+                   {'url': url, 'headers': {'Authorization': 'Bearer ${TENSORFACTORY_API_KEY}', 'X-Mine': '1'}}):
+        claude.write_text(before)
+        profile.run('mcp', 'claude')
+        claude.write_text(json.dumps({'mcpServers': {'mine': {'command': 'x'}, 'tensorfactory': theirs}}))
+        assert 'claude mcp add-json failed' in profile.expect_refusal('mcp', 'claude')
+        assert "isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', '--yes')
+        assert entry() == theirs and not profile.state.exists(), 'Undo removed the server the user made later'
+    claude.write_text(before)
+
+    # Codex took our server out itself (codex mcp remove), and our marks beside it with it: all of ours still comes out.
+    text = codex.read_bytes()
+    header = '[mcp_servers.tensorfactory]'
+    does = {'setup': ('setup', 'codex', '--yes', '--model', MODEL), 'mcp': ('mcp', 'codex'), 'remove': ('remove', '--yes'),
+            'undo setup': ('uninstall', 'codex', '--yes'), 'undo mcp': ('mcp', '--uninstall', 'codex', '--yes')}
+    for before_it, after_it in ((('mcp',), ('undo mcp',)), (('setup', 'mcp'), ('undo setup', 'undo mcp')),
+                                (('mcp', 'setup'), ('undo mcp', 'undo setup')), (('setup', 'mcp'), ('remove',))):
+        for step in before_it:
+            profile.run(*does[step])
+        codex_drops(codex, header)
+        for step in after_it:
+            profile.run(*does[step])
+        assert codex.read_bytes() == text and not profile.state.exists(), ascii((before_it, after_it, codex.read_bytes()))
+    # Their own server in the place of ours stays: by codex mcp add, or with our address and their own key variable.
+    for theirs in ('url = "https://example.com/mine"\n', f'url = "{url}"\nbearer_token_env_var = "MINE"\n'):
+        profile.run('mcp', 'codex')
+        codex_drops(codex, header)
+        codex.write_bytes(codex.read_bytes().replace(b'# <<<', f'{header}\n{theirs}# <<<'.encode()))
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', 'codex')
+        assert "in Codex CLI isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', 'codex', '--yes')
+        assert codex.read_text().endswith(f'{header}\n{theirs}') and '# <<<' not in codex.read_text(), ascii(codex.read_text())
+        codex.write_bytes(text)
+
+    # Cursor and VS Code: a server of our name that is theirs stays, there before or changed since.
+    vscode.parent.mkdir(parents=True, exist_ok=True)
+    kept = cursor.read_bytes()
+    for name, file, own in (('cursor', cursor, {'mcpServers': {'TensorFactory': {'url': 'u'}}}), ('vscode', vscode, {'servers': {'tensorfactory': {'url': 'u'}}})):
+        file.write_text(json.dumps(own))
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', name)
+        assert json.loads(file.read_text()) == own, 'Replaced the server the user made'
+        file.write_text('{}')
+        profile.run('mcp', name)
+        changed = file.read_text().replace(url, 'https://example.com/mine')
+        file.write_text(changed)
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', name)
+        assert "isn't ours any more, so it stays" in profile.run('mcp', '--uninstall', name, '--yes')
+        assert file.read_text() == changed and not profile.state.exists(), 'Undo changed the server the user edited'
+    cursor.write_bytes(kept)
+    vscode.unlink()
+
+    # Claude Code refuses to take ours out: no success, and the record and the key stay for another try.
+    profile.run('mcp', 'claude')
+    works = (folder / 'fake.py').read_text()
+    (folder / 'fake.py').write_text("import sys\nsys.exit('no luck')\n")
+    for words in (('mcp', '--uninstall', 'claude', '--yes'), ('remove', '--yes')):
+        assert "didn't take our server out: no luck" in profile.expect_refusal(*words)
+        assert (profile.state / 'api_key').exists() and (profile.state / 'installs/mcp-claude/manifest.json').exists()
+    (folder / 'fake.py').write_text(works)
+    profile.run('remove', '--yes')
+    assert not entry() and not profile.state.exists(), 'remove left something'
+
+    # Codex: a second definition of the server, or of a table written on one line, would stop it from starting.
+    for form in ('[mcp_servers]\ntensorfactory = { url = "u" }', 'mcp_servers.tensorfactory.url = "u"',
+                 '[ mcp_servers . "tensorfactory" ]\nurl = "u"', 'mcp_servers = { docs = { url = "u" } }'):
+        codex.write_text(form + '\n')
+        assert 'already has a server named tensorfactory' in profile.expect_refusal('mcp', 'codex')
+    codex.write_bytes(text)
+
+    # A Claude Code that refuses leaves no record, and nothing of the others.
+    (folder / 'fake.py').write_text("import sys\nsys.exit('no luck')\n")
+    assert 'claude mcp add-json failed: no luck' in profile.expect_refusal('mcp', 'claude', 'cursor')
+    profile.env['PATH'] = path
+    print('mcp: four assistants, repeat, status, undo, remove and refusals passed')
 
 
 def check_login(profile):
@@ -1074,6 +1330,7 @@ with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPSer
             check_keep(isolated)
             check_login(isolated)
             check_update(isolated, root, url.removesuffix('/v1'))
+            check_mcp(Profile(root / 'mcp', url), root)
             check_codex_used(Profile(root / 'used', url))
     finally:
         progress('Stopping loopback')

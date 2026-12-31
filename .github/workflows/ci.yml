@@ -100,7 +100,7 @@ jobs:
       - name: PowerShell 7 setup and recovery
         if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'
         shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: .\test\install\windows.ps1
       - name: Windows PowerShell 5.1 setup and recovery
         if: (success() || failure()) && runner.os == 'Windows' && steps.uv.outcome == 'success'

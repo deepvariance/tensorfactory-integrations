@@ -466,6 +466,29 @@ tool as the first word (`tf opencode`) and `--uninstall` still work, as publishe
 `uninstall` with no names takes TensorFactory out of every tool, and deletes the key only when setup saved it. `remove`
 does the same and always deletes the saved key and our records.
 
+`mcp <assistant>...` (`claude` or `claude-code`, `codex`, `cursor`, `vscode`) connects an assistant to our MCP server,
+`https://tensorfactory.ai/mcp`, which gives it our tools and leaves its own model. Without a name it asks, with the ones
+it finds ticked. `mcp --uninstall [<assistant>...]` takes it out again, and `status` and `remove` know it. It is not in the menu.
+
+- **Records**: `installs/mcp-<assistant>`, beside the tools' own, so the saved key stays while an assistant needs it.
+- **Claude Code**: by its own command, `claude mcp add-json -s user`, because `~/.claude.json` holds much that Claude Code
+  changes while it runs. Adding a name twice is an error there, so a server of that name the user made stops the command and
+  stays. Only an entry our record names is removed, and only while it has our address and our way to sign in
+  (`headersHelper` or `headers`). When Claude Code refuses to remove it, the command fails, and the record and the key
+  stay for another try. On macOS and Linux a
+  `headersHelper` reads the key file each time it connects, so no variable is needed. On Windows the entry names
+  `TENSORFACTORY_API_KEY`, and goes in through standard input: Windows PowerShell drops the quotes of JSON in an argument.
+- **Codex CLI**: our own marked block in `config.toml`, with marks that differ from those of `setup codex`, so each comes out
+  on its own. A server named `tensorfactory` that is already there, in any form TOML allows, or `mcp_servers = { ... }` on one
+  line, stops the command: Codex doesn't start with two definitions (`toml_names`, also for `setup`'s `model_providers`).
+  It comes out only while it has our address and our key variable: anything else is the user's and stays.
+- **Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`mcp.json` in its user folder): one entry in the file. One of that name
+  that is already there stops the command. Ours comes out only while it is as we wrote it, in any order of its keys.
+- The key itself is in none of these files. Codex, Cursor and VS Code read `TENSORFACTORY_API_KEY`, and the command prints the
+  line that sets it. VS Code 1.151.1 started outside a terminal on macOS reads it from the shell profile (tested with a
+  stand-in server, 2026-12-28). Cursor is not tested.
+- On Windows all named assistants are connected in one go or none is, as in `setup`. On macOS and Linux each stands alone.
+
 `tf` with no arguments on a terminal opens a menu (`install.sh` `show_main_menu`); each row is also a command, so nothing
 needs the menu:
 
@@ -518,13 +541,16 @@ needs the menu:
   `mark` but no block checksum can detect missing or misordered markers, not edits inside an intact pair.
   Codex CLI and Open Interpreter are the exception, because they write into our blocks themselves: a new root key or table
   goes before the comment that ends the last one (a trusted folder, an MCP server, a pick in `/model`; seen in Codex
-  0.179.0). When such a block changed, only the keys and tables we wrote come out (`toml_rest`, `Get-TomlRest`) and the rest
-  stays. A provider the user switched to in it stays with its model. The file as it was goes to a private
-  `tensorfactory-backup.*` folder first, also before a second setup, and the message names it: what a person added to our
-  own table goes with it. Three things still stop it, with nothing changed: unpaired markers (Codex takes a setting or
-  table out with the comments above it, so with our end marker when it is right below one of our blocks), lines in the
-  changed block that can be read wrong (`toml_unsure`, `$tomlUnsure`: a text or list of several lines, our model or table
-  spelled another way), and a rest that still names our provider. The copies are written before the file changes.
+  0.179.0). They also take a table out with every comment right above it, our markers too (`codex mcp remove`; seen in
+  0.180.0). When such a block changed, only the keys and tables we wrote come out (`toml_rest`, `Get-TomlRest`) and the rest
+  stays. With a marker missing, or a table of ours outside them (`[mcp_servers.tensorfactory.tools.…]`, where Codex saves a
+  tool the user always allows), ours are looked for in the whole file; `model_context_window` and `harness` are ours there
+  only while our provider is set. A provider the user switched to stays with its model.
+  The file as it was goes to a private `tensorfactory-backup.*` folder first, also before a second setup, and the message
+  names it: what a person added to our own table goes with it. Two things still stop it, with nothing changed: lines that
+  can be read wrong (`toml_unsure`, `$tomlUnsure`: a text or list of several lines, our model or table spelled another way)
+  in the changed block, or anywhere when the whole file is searched, and a rest that still names our provider. The copies
+  are written before the file changes.
   Version 0.2.5 could leave just `backup/` after uninstall. This isn't an active setup. The installer leaves
   that copy in place until it reuses or removes that tool's folder, then moves it to `tensorfactory-backup.*`
   and prints the path.
