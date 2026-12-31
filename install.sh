@@ -192,7 +192,26 @@ record_fix() {
 }
 # Run before choosing tools or writing a shared key, not in the rollback of an in-progress setup.
 require_records() {
+  one_at_a_time
   for tool in $TOOLS; do record_ok "$tool" || die "$(record_fix)"; done
+}
+
+# one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
+# written, so it waits, 10 s at most. A lock whose run is gone (killed, or the computer went off) is taken over.
+LOCK=$TF_DIR.lock LOCKED=''
+one_at_a_time() {
+  [ -z "$LOCKED" ] || return 0
+  mkdir -p "$CONF_HOME"
+  tries=0
+  until mkdir "$LOCK" 2>/dev/null; do
+    [ -d "$LOCK" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
+    owner=$(cat "$LOCK/pid" 2>/dev/null) || owner=''
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+    [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running. Wait until it is done, then run me again. If none is, delete $LOCK"
+    [ "$tries" -gt 0 ] || say "Another TensorFactory setup is running. Waiting for it."
+    tries=$((tries + 1)); sleep 1
+  done
+  LOCKED=1; echo "$$" > "$LOCK/pid"
 }
 
 # Only after confirmation, before this particular folder is reused or deleted. Leave other tools' copies in place.
@@ -213,6 +232,7 @@ cleanup() {
   if [ -n "$KEY_CREATED" ] && [ ! -d "$TF_DIR/installs" ]; then drop_key; fi
   rm -rf "$TMP"
   rmdir "$TF_DIR" 2>/dev/null || true
+  [ -z "$LOCKED" ] || rm -rf "$LOCK"
 }
 # The key file is ours only if this script made it (KEY_OWNED marks that); a key the user put there stays.
 KEY_CREATED=''
@@ -2173,6 +2193,7 @@ mcp_in() {
   )
 }
 run_mcp() {
+  one_at_a_time
   for a in $MCP_APPS; do record_ok "mcp-$a" || die "$(record_fix)"; done
   if [ "$MODE" = uninstall ]; then
     MCP_LIST=${MCP_LIST:-$(mcp_connected)}

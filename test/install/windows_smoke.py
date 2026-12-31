@@ -753,6 +753,41 @@ def codex_drops(file, header):
     file.write_bytes(''.join(lines[:first] + lines[last:]).encode())
 
 
+def check_one_at_a_time(profile):
+    """A second run waits for the first, gives up with a sentence, and goes on where the first one was killed."""
+    file = profile.home / TARGETS['aider']
+    file.write_bytes(b'auto-commits: false\n')
+    env = {**profile.env, 'TENSORFACTORY_API_KEY': KEY}
+    both = [subprocess.Popen([*SOURCE, 'setup', 'aider', '--yes', '--model', MODEL], cwd=profile.home, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(2)]
+    assert [p.wait(timeout=35) for p in both] == [0, 0]
+    profile.run('uninstall', 'aider', '--yes')
+    assert file.read_bytes() == b'auto-commits: false\n', ascii(file.read_text())
+
+    # the first run stands still at its first write
+    held, script = profile.home / 'held', profile.home / 'hold.ps1'
+    script.write_text('$global:testHeld, $testScript, $testWords = $args\n'
+                      '[void](Set-PSBreakpoint -Command Write-PrivateFile -Action { [IO.File]::WriteAllText($testHeld, "1"); Start-Sleep 60 })\n'
+                      '& $testScript @testWords\n')
+    first = subprocess.Popen([*SHELL, script, held, ROOT / 'install.ps1', 'setup', 'aider', '--yes', '--model', MODEL], cwd=profile.home, env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(300):
+            if held.exists():
+                break
+            time.sleep(0.1)
+        assert held.exists(), 'the first run never wrote'
+        assert 'Another TensorFactory setup is running. Wait until' in profile.expect_refusal('uninstall', 'aider', '--yes')
+        assert 'Aider' in profile.run('status')
+    finally:
+        stop_command(first)
+    held.unlink()
+    script.unlink()
+    profile.run('setup', 'aider', '--yes', '--model', MODEL)
+    profile.run('uninstall', 'aider', '--yes')
+    assert file.read_bytes() == b'auto-commits: false\n', ascii(file.read_text())
+
+
 def check_codex_used(profile):
     """Settings the agent wrote into our blocks stay, and ours still come out."""
     folder = '[projects."/tmp/x"]\ntrust_level = "trusted"\n'
@@ -1343,6 +1378,7 @@ with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPSer
             check_update(isolated, root, url.removesuffix('/v1'))
             check_mcp(Profile(root / 'mcp', url), root)
             check_codex_used(Profile(root / 'used', url))
+            check_one_at_a_time(Profile(root / 'one', url))
     finally:
         progress('Stopping loopback')
         server.shutdown()

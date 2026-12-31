@@ -7,6 +7,7 @@ $cmd = $env:TF_CMD
 if (!$cmd) { $cmd = '.\install.ps1' }
 $yes = $false
 $tty = $null
+$lock = $null
 $newLogin = $null
 $committed = $false
 $again = $false        # a setup from before is being set up again; nothing is written until the end
@@ -63,6 +64,19 @@ function Ask([string]$Prompt) {
     # as an empty string, which is a valid answer accepting the default.
     if ($null -eq $answer -or $answer.Equals([string][char]27)) { Fail 'Stopped.' }
     return $answer.Trim()
+}
+
+# Before anything is read that this run will change: a second run would read what the first has half written, so it
+# waits, 10 s at most. Windows gives the lock on when a run ends, however it ends.
+function Enter-Lock {
+    $lock = [Threading.Mutex]::new($false, 'tensorfactory-' + (Get-Digest $utf8.GetBytes($tfDir.ToLowerInvariant())))
+    try {
+        if (!$lock.WaitOne(0)) {
+            Say 'Another TensorFactory setup is running. Waiting for it.'
+            if (!$lock.WaitOne(10000)) { $lock.Dispose(); Fail 'Another TensorFactory setup is running. Wait until it is done, then run this again.' }
+        }
+    } catch [Threading.AbandonedMutexException] { }   # the run that held it was killed: it is ours now
+    $script:lock = $lock
 }
 
 function Choose([string]$Title, [string[]]$Choices) {
@@ -612,6 +626,7 @@ function Invoke-Installer {
         if ($command -eq 'models') { Show-Models; return }
         if ($command -eq 'update') { Invoke-Update; return }
     }
+    if ($command -notin 'status','feedback') { Enter-Lock }
     Read-Records
     switch ($command) {
         'status' { Show-Status }
@@ -652,5 +667,6 @@ try {
 } finally {
     if ($tty) { $tty.Dispose() }
     if ($newLogin -and !$committed) { Invoke-Revoke $newLogin }
+    if ($lock) { $lock.ReleaseMutex(); $lock.Dispose() }
 }
 exit $exitCode

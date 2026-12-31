@@ -155,6 +155,34 @@ cli_home; TENSORFACTORY_BASE_URL=https://example.test/v1 sh "$SCRIPT" status > "
 check "other host: says the key is sent there" says 'your API key is sent there'
 cli_home; tf status
 check "own host: no note" not_in 'is sent there' "$HOME/out"
+# one run at a time: a second one waits for the first, a dead one's lock is taken over, and none is left behind
+LOCK_DIR=$HOME/none
+for round in 1 2 3 4 5 6; do
+  cli_home; LOCK_DIR=$CONF/tensorfactory.lock
+  printf 'auto-commits: false\n' > "$HOME/.aider.conf.yml"; cp "$HOME/.aider.conf.yml" "$HOME/before"
+  sh "$SCRIPT" setup aider > "$HOME/one" 2>&1 & one=$!
+  sh "$SCRIPT" setup aider > "$HOME/two" 2>&1 & two=$!
+  rc=0; wait "$one" || rc=1; wait "$two" || rc=1
+  check "two setups at once, round $round: both end well" [ "$rc" = 0 ]
+  tf uninstall aider
+  check "two setups at once, round $round: undo brings the file back" same "$HOME/.aider.conf.yml" "$HOME/before"
+  check "two setups at once, round $round: no lock left" absent "$LOCK_DIR"
+done
+cli_home; LOCK_DIR=$CONF/tensorfactory.lock; mkdir -p "$LOCK_DIR"
+sh -c 'exit 0' & gone=$!; wait "$gone"; echo "$gone" > "$LOCK_DIR/pid"
+tf setup aider
+check "a killed run's lock: taken over" grep -q '^openai-api-base: ' "$HOME/.aider.conf.yml"
+check "a killed run's lock: gone" absent "$LOCK_DIR"
+mkdir "$LOCK_DIR"; echo "$$" > "$LOCK_DIR/pid"; cp "$HOME/.aider.conf.yml" "$HOME/before"
+printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
+for words in 'uninstall aider' 'setup aider' 'doctor --yes' 'mcp codex'; do
+  # shellcheck disable=SC2086  # the command and its words
+  check "another run goes on: $words stops" fails $words
+  check "another run goes on: $words says so" says 'Another TensorFactory setup is running. Wait until'
+done
+check "another run goes on: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
+check "another run goes on: its lock stays" [ -d "$LOCK_DIR" ]
+check "another run goes on: status still answers" sh "$SCRIPT" status
 # more tools than the 12-row window: the last row can still be picked
 cli_home; keys 'jjjjjjjjjjjjjj \nyn'
 tf setup
