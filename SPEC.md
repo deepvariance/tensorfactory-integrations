@@ -298,12 +298,14 @@ before any request.
 
 `cp` takes a relative path from `/workspace`. `<here>` is the current folder by default: a folder that exists gets the copy
 inside it, any other word is the copy's own name. A place that is taken, or whose folder does not exist, is exit 1 before any
-request, so `cp` never writes over a file. It attaches with `tty: false` and one script (`PACK` in both packages, a test holds
+request. It attaches with `tty: false` and one script (`PACK` in both packages, a test holds
 them equal) that sends the file or folder as `tar -cz`, a link as what it points to, and ends with 66 when there is none. This
 computer's own `tar` (on Windows `%SystemRoot%\System32\tar.exe`) unpacks it into a new folder `.tf-cp-…` beside the target.
-Only when both ended well and it holds exactly one file or folder, no link, is that moved to its place. The folder is deleted
-in every other case, after Ctrl-C and a lost connection too. The archive is not trusted: without `-P` neither GNU tar nor
-bsdtar writes outside the folder, by a file's name or through a link. A link inside the copy stays the link it was, wherever it
+Only when both ended well and it holds exactly one file or folder, no link, does that go to its place: a file as a hard link,
+or as an exclusive copy on a disk without them, since a rename would write over a file that came there meanwhile. A folder is
+renamed after one more look, and that rename fails over a file and over a folder with something in it. `.tf-cp-…` is deleted
+at the end, after Ctrl-C and a lost connection too. The archive is not trusted: without `-P` neither GNU tar nor
+bsdtar writes outside that folder, by a file's name or through a link. A link inside the copy stays the link it was, wherever it
 points. Exit 1 of the remote tar means a file changed while it was read: the copy is kept and stderr says so.
 
 `--bg` sends one script through `exec` (`BACKGROUND` in both packages, a test holds them equal). It starts the program

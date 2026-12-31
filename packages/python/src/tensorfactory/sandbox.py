@@ -635,6 +635,36 @@ def upload(ctx: dict[str, Any], s: dict[str, Any], file: Path, remote: str) -> N
         raise Exit(1, f"Couldn't upload {clean(str(file))} to {remote} (exit {code}).")
 
 
+def taken(target: Path) -> Exit:
+    return Exit(1, f"{clean(str(target))} is there already. Name another place, or move it away.")
+
+
+def place(source: Path, target: Path) -> None:
+    """Moves a file or folder to `target`, but never over what came there since cp looked: a rename would replace a
+    file."""
+    if source.is_dir():
+        if os.path.lexists(target):
+            raise taken(target)
+        source.rename(target)
+        return
+    try:
+        try:
+            os.link(source, target)
+        except FileExistsError:
+            raise
+        except OSError:  # a disk without hard links, such as a USB stick
+            new = open(target, "xb")
+            try:
+                with new, open(source, "rb") as f:
+                    shutil.copyfileobj(f, new)
+                shutil.copymode(source, target)
+            except BaseException:
+                target.unlink()
+                raise
+    except FileExistsError:
+        raise taken(target) from None
+
+
 def download(ctx: dict[str, Any], s: dict[str, Any], remote: str, target: Path) -> int:
     """Copies `remote` out of the sandbox to `target`, which does not exist yet. The sandbox packs it and this computer's
     own tar unpacks it into a new folder beside the target, so nothing you have is touched and a copy cut off leaves
@@ -684,7 +714,7 @@ def download(ctx: dict[str, Any], s: dict[str, Any], remote: str, target: Path) 
         got = list(tmp.iterdir())
         if len(got) != 1 or got[0].is_symlink() or not (got[0].is_file() or got[0].is_dir()):
             raise Exit(1, f"The sandbox sent something else than {clean(remote)}. Nothing was saved.")
-        got[0].rename(target)
+        place(got[0], target)
         if code == 1:
             sys.stderr.write("Some files changed while they were copied. Copy again when nothing writes to them.\n")
         return 0
@@ -1109,7 +1139,7 @@ def cmd_cp(ctx: dict[str, Any], args: list[str]) -> int | str:
     to = Path(positionals[1] if len(positionals) > 1 else ".")
     target = to / posixpath.basename(remote) if os.path.isdir(to) else Path(os.path.abspath(to))
     if os.path.lexists(target):
-        raise Exit(1, f"{clean(str(target))} is there already. Name another place, or move it away.")
+        raise taken(target)
     if not os.path.isdir(target.parent):
         raise Exit(1, f"There is no folder {clean(str(target.parent))}.")
     ctx["client"] = connect()

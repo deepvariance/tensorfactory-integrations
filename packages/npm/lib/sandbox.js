@@ -586,6 +586,27 @@ async function upload(ctx, s, file, remote) {
   if (code !== 0) throw new Exit(1, `Couldn't upload ${clean(file)} to ${remote} (exit ${code}).`);
 }
 
+const taken = (target) => new Exit(1, `${clean(target)} is there already. Name another place, or move it away.`);
+
+/** Moves a file or folder to `target`, but never over what came there since cp looked: a rename would replace a file. */
+function place(from, target, isFile) {
+  if (!isFile) {
+    if (fs.lstatSync(target, { throwIfNoEntry: false })) throw taken(target);
+    fs.renameSync(from, target);
+    return;
+  }
+  try {
+    try {
+      fs.linkSync(from, target);
+    } catch (err) {
+      if (err.code === 'EEXIST') throw err;
+      fs.copyFileSync(from, target, fs.constants.COPYFILE_EXCL); // a disk without hard links, such as a USB stick
+    }
+  } catch (err) {
+    throw err.code === 'EEXIST' ? taken(target) : err;
+  }
+}
+
 /**
  * Copies `remote` out of the sandbox to `target`, which does not exist yet. The sandbox packs it and this computer's own
  * tar unpacks it into a new folder beside the target, so nothing you have is touched and a copy cut off leaves nothing.
@@ -633,7 +654,7 @@ async function download(ctx, s, remote, target) {
     const got = fs.readdirSync(dir);
     const st = got.length === 1 ? fs.lstatSync(path.join(dir, got[0])) : null;
     if (!st || !(st.isFile() || st.isDirectory())) throw new Exit(1, `The sandbox sent something else than ${clean(remote)}. Nothing was saved.`);
-    fs.renameSync(path.join(dir, got[0]), target);
+    place(path.join(dir, got[0]), target, st.isFile());
     if (code === 1) process.stderr.write('Some files changed while they were copied. Copy again when nothing writes to them.\n');
     return 0;
   } catch (err) {
@@ -978,7 +999,7 @@ const COMMANDS = {
       }
     };
     const target = look(to, fs.statSync)?.isDirectory() ? path.join(to, path.posix.basename(remote)) : path.resolve(to);
-    if (look(target, fs.lstatSync)) throw new Exit(1, `${clean(target)} is there already. Name another place, or move it away.`);
+    if (look(target, fs.lstatSync)) throw taken(target);
     if (!look(path.dirname(target), fs.statSync)?.isDirectory()) throw new Exit(1, `There is no folder ${clean(path.dirname(target))}.`);
     Object.assign(ctx, connect());
     const s = await running(ctx, from.slice(0, at));

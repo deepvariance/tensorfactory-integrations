@@ -1337,6 +1337,27 @@ test('cp says what went wrong and leaves nothing behind', async () => {
   assert.match(r.stderr, /^Some files changed while they were copied\./);
 });
 
+test('cp never writes over what came to its place while it copied', async () => {
+  const file = tarball(['r', '0', 'from the sandbox']);
+  const folder = tarball(['r', '5'], ['r/a', '0', 'from the sandbox']);
+  const aFile = (at) => fs.writeFileSync(at, 'mine');
+  const aFolder = (at) => {
+    fs.mkdirSync(at);
+    fs.writeFileSync(path.join(at, 'a'), 'mine');
+  };
+  for (const [bytes, make, mine] of [[file, aFile, 'r'], [folder, aFile, 'r'], [file, aFolder, 'r/a'], [folder, aFolder, 'r/a']]) {
+    const cwd = tmp();
+    program = (conn, start) => {
+      make(path.join(cwd, 'r'));
+      sends(bytes)(conn, start);
+    };
+    const r = await cli(['sandbox', 'cp', `${ID}:r`], { cwd });
+    assert.equal(fs.readFileSync(path.join(cwd, mine), 'utf8'), 'mine');
+    assert.deepEqual([r.status, r.stdout, r.stderr], [1, '', 'r is there already. Name another place, or move it away.\n']);
+    assert.deepEqual(fs.readdirSync(cwd), ['r'], 'nothing else is left');
+  }
+});
+
 test('cp: no archive writes outside its folder, whatever a sandbox sends', async () => {
   for (const [what, make] of [
     ['a name that goes up', () => [['../evil', '0', 'x']]],

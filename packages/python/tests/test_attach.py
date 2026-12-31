@@ -1195,6 +1195,22 @@ class AttachTest(unittest.TestCase):
         self.assertEqual((code, out.split(), os.listdir(cwd)), (0, [b"Saved", b"a.txt"], ["a.txt"]))
         self.assertRegex(err, r"^Some files changed while they were copied\.")
 
+    def test_cp_never_writes_over_what_came_to_its_place_while_it_copied(self):
+        file = self.tarball(("r", tarfile.REGTYPE, b"from the sandbox"))
+        folder = self.tarball(("r", tarfile.DIRTYPE, ""), ("r/a", tarfile.REGTYPE, b"from the sandbox"))
+        for data, mine in ((file, "r"), (folder, "r"), (file, "r/a"), (folder, "r/a")):
+            cwd = self.folder()
+
+            def program(conn, start, data=data, at=cwd / mine):
+                at.parent.mkdir(exist_ok=True)
+                at.write_text("mine")
+                self.sends(data)(conn, start)
+            self.api.sockets[ATTACH] = program
+            code, out, err = self.cli("cp", f"{SID}:r", cwd=cwd)
+            self.assertEqual((cwd / mine).read_text(), "mine")
+            self.assertEqual((code, out, err), (1, b"", "r is there already. Name another place, or move it away.\n"))
+            self.assertEqual(os.listdir(cwd), ["r"], "nothing else is left")
+
     def test_cp_no_archive_writes_outside_its_folder_whatever_a_sandbox_sends(self):
         file, link, folder = tarfile.REGTYPE, tarfile.SYMTYPE, tarfile.DIRTYPE
         for what, make in (
