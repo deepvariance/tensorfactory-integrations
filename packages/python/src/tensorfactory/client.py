@@ -50,6 +50,7 @@ _sleep = time.sleep
 RETRY_S = 20 * 60
 RETRY_5XX_S = 2 * 60
 RETRY_START_S = 60   # to start a run: nothing is charged yet, so the caller hears of a dead connection soon
+START_S = 120   # for the answer to one start. The API needs seconds for it, up to 30 for music
 # Where feedback goes, as `tf feedback` sends it: an issue on the integrations repo, or an email
 ISSUES_URL = "https://github.com/deepvariance/tensorfactory-integrations/issues/new"
 SUPPORT_EMAIL = "support@tensorfactory.ai"
@@ -562,14 +563,15 @@ class TensorFactory:
         again for up to 20 minutes, or 2 when every answer is a 5xx; the error then has the run's id in `id`. Download
         the files within 10 minutes; each link works once.
 
-        Starting the run is tried again too, for up to a minute, and never pays twice: every try has the same key. To
-        call generate() again yourself for the same image, such as in a queue that retries, give it the same
-        `idempotency_key` each time (kept 24 hours).
+        Starting the run is tried again too, for up to a minute, and never pays twice: every try has the same key. One
+        with no answer for 2 minutes raises (type "timeout"). To call generate() again yourself for the same image, such
+        as in a queue that retries, give it the same `idempotency_key` each time (kept 24 hours).
         """
         body = {"model": model, **{k: _data_url(v, k) if k in IMAGE_FIELDS else v for k, v in fields.items()}}
         # The same key answers the first run: right for a retry, and a new call is a new image, so a new key.
         key = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
-        gen = self._again(lambda: self.request("POST", "/generations", body, headers=key), RETRY_START_S)
+        gen = self._again(lambda: self.request("POST", "/generations", body, headers=key,
+                                               timeout=min(self.timeout, START_S)), RETRY_START_S)
         run = _seg(gen["id"], "generation")
         with _of_run(run):
             while gen["status"] in ("queued", "running"):

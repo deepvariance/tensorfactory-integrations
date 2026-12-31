@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import unittest
 import urllib.error
 import uuid
@@ -367,6 +368,15 @@ class ClientTest(unittest.TestCase):
                 self.tf.generate("m", prompt="p", idempotency_key="job-7")
             self.assertEqual({p["headers"]["Idempotency-Key"] for p in self.api.seen}, {"job-7"})
             self.assertTrue(tf_client.RETRY_START_S - 4 <= sum(pauses) <= tf_client.RETRY_START_S, sum(pauses))
+        # no answer at all: heard of after START_S, not after the client's 30 minutes
+        held = threading.Event()
+        self.addCleanup(held.set)
+        self.api.routes[("POST", "/v1/generations")] = lambda r: (held.wait(20), (202, {}, GEN))[1]
+        with mock.patch.object(tf_client, "START_S", 0.2), mock.patch.object(tf_client, "RETRY_START_S", 0):
+            with self.assertRaises(TensorFactoryError) as raised:
+                self.tf.generate("m", prompt="p")
+        self.assertEqual(raised.exception.type, "timeout")
+        held.set()
         # refused: said at once
         self.api.seen.clear()
         self.api.routes[("POST", "/v1/generations")] = ok({"error": {"type": "invalid_request", "message": "No."}}, 400)
