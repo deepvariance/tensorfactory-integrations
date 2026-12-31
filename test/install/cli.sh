@@ -203,6 +203,16 @@ echo mine > "$LOCK.1"
 check "a file beside the lock: set up" tf setup aider
 check "a file beside the lock: stays" grep -qx mine "$LOCK.1"
 rm -f "$LOCK.1"
+# a link or a folder in the lock's place: nothing is set up, and it stays
+cp "$HOME/.aider.conf.yml" "$HOME/before"; echo "$gone.longago" > "$HOME/mine"
+for target in "$HOME/mine" /dev/null "$HOME/nothing" folder; do
+  if [ "$target" = folder ]; then mkdir "$LOCK"; else ln -s "$target" "$LOCK"; fi
+  check "$target in the lock's place: stops" fails uninstall aider
+  check "$target in the lock's place: says which file" says "$LOCK isn't a plain file"
+  if [ "$target" = folder ]; then check "a folder stays" rmdir "$LOCK"; else check "the link to $target stays" [ "$(readlink "$LOCK")" = "$target" ]; rm "$LOCK"; fi
+  check "$target in the lock's place: nothing left beside it" no_lock
+done
+check "what is in the lock's place: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
 # a lock left behind whose number means nothing any more: cut off before it was written, this very run's own (in a container
 # every run can be number 1), or another process's by now
 printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"

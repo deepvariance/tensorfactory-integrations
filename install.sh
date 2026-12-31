@@ -232,6 +232,7 @@ gone() {
 one_at_a_time() {
   [ -z "$LOCKED" ] || return 0
   mkdir -p "$CONF_HOME"
+  if [ -L "$LOCK" ] || { [ -e "$LOCK" ] && [ ! -f "$LOCK" ]; }; then die "$LOCK isn't a plain file, so I can't use it. Delete it or move it away, then run me again."; fi
   mine=$$.$(began "$$") tries=0 was=''
   until take "$LOCK" "$mine"; do
     [ -w "$CONF_HOME" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
