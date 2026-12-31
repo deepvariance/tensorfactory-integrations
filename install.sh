@@ -196,64 +196,30 @@ require_records() {
   for tool in $TOOLS; do record_ok "$tool" || die "$(record_fix)"; done
 }
 
-# began <pid>: when that process started, in one word, to tell it from a later one with its number. Nothing when it is
-# gone or the system doesn't say
-began() {
-  if [ -r "/proc/$1/stat" ]; then sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d ' ' -f 20
-  else LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | tr -d ' '; fi
-}
-# take <file> <words>: makes that file with those words, unless it is there, so only one run can. The shell does it alone
-# (noclobber): the mkdir of Ubuntu 26.04 says yes to both of two that start at once.
-take() { (set -C; printf '%s\n' "$2" > "$1") 2>/dev/null; }
 # one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
-# written, so it waits, 10 s at most. $LOCK has the name of the run that made it, "<pid>.<when it began>". When that run is
-# dead (killed, or the computer went off), the next one makes $LOCK.<that name> with its own name, and so on from there:
-# only one can come after a dead run, and no run takes away what another made.
-LOCK=$TF_DIR.lock LOCKED='' BEFORE=''   # BEFORE: the names of the dead runs that this one came after
-# last_run <name>: goes from the run of that name to the last one that came after. $who: its name, $ids: all on the way
-last_run() {
-  who=$1 ids=${1:-none} hops=0
-  while [ -e "$LOCK.${who:-none}" ] && [ "$hops" -lt 99 ]; do
-    who=$(cat "$LOCK.${who:-none}" 2>/dev/null) || who=''
-    ids="$ids ${who:-none}" hops=$((hops + 1))
-  done
-}
-# gone <name>: that run is dead: its process has ended, or its number is this run's (in a container every run can be
-# number 1) or another process's by now, or it was cut off before it wrote its name and nobody did in 10 s. A file that was
-# not there a second ago ($was) may only be about to get its name.
-gone() {
-  if [ -z "$1" ]; then [ "$tries" -ge 10 ] && [ "$ids" = "$was" ]; return; fi
-  owner=${1%%.*} since=${1#*.}
-  [ "$owner" != "$$" ] || return 0
-  now=$(began "$owner")
-  if [ -z "$now" ]; then if kill -0 "$owner" 2>/dev/null; then return 1; fi; return 0; fi
-  [ -n "$since" ] && [ "$now" != "$since" ]
+# written, so it waits, 10 s at most, and then stops. Only the run that made $LOCK deletes it: after kill -9 or a power cut
+# a person does. Every way to take it over that we tried let two runs in at some moment, and that costs a settings file.
+LOCK=$TF_DIR.lock LOCKED=''
+# take_lock: the shell makes the file itself (noclobber), so only one run can. The mkdir of Ubuntu 26.04 says yes to both of
+# two that start at once.
+take_lock() {
+  set -C
+  { { LOCKED=1; } > "$LOCK"; } 2>/dev/null || :
+  set +C
+  [ -n "$LOCKED" ]
 }
 one_at_a_time() {
   [ -z "$LOCKED" ] || return 0
   mkdir -p "$CONF_HOME"
+  [ -w "$CONF_HOME" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
+  # a link to /dev/null would let everyone in
   if [ -L "$LOCK" ] || { [ -e "$LOCK" ] && [ ! -f "$LOCK" ]; }; then die "$LOCK isn't a plain file, so I can't use it. Delete it or move it away, then run me again."; fi
-  mine=$$.$(began "$$") tries=0 was=''
-  until take "$LOCK" "$mine"; do
-    [ -w "$CONF_HOME" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
-    first=$(cat "$LOCK" 2>/dev/null) || first=''
-    last_run "$first"
-    if gone "$who" && take "$LOCK.${who:-none}" "$mine"; then
-      # a run that ends takes $LOCK away first: what was read above only counts while it is still there
-      if [ -e "$LOCK" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$first" ]; then LOCKED=1 BEFORE=$ids; return 0; fi
-      rm -f "$LOCK.${who:-none}"
-    fi
-    [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running. Wait until it is done, then run me again. If none is, delete $LOCK"
+  tries=0
+  until take_lock; do
+    [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running, or one was cut off. If none is running, delete $LOCK and run me again."
     [ "$tries" -gt 0 ] || say "Another TensorFactory setup is running. Waiting for it."
-    tries=$((tries + 1)) was=$ids; sleep 1
+    tries=$((tries + 1)); sleep 1
   done
-  LOCKED=1
-}
-# $LOCK first, then the files of the dead runs before this one
-unlock() {
-  [ -n "$LOCKED" ] || return 0
-  rm -f "$LOCK"
-  for id in $BEFORE; do rm -f "$LOCK.$id"; done
 }
 
 # Only after confirmation, before this particular folder is reused or deleted. Leave other tools' copies in place.
@@ -269,12 +235,14 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
 # On any exit: put the terminal back, drop temp files, and a key this run saved if no tool ended up set up with it.
 # Each tool is set up in a subshell that rolls back only that tool when it stops halfway (run_tool).
 cleanup() {
+  # To the end, whatever fails: when the window is closed the terminal is gone, and more than one signal comes.
+  set +e; trap '' HUP INT TERM
   tty_restore
   # Revoking a key made during a cancelled sign-in still needs the private temp directory.
   if [ -n "$KEY_CREATED" ] && [ ! -d "$TF_DIR/installs" ]; then drop_key; fi
   rm -rf "$TMP"
   rmdir "$TF_DIR" 2>/dev/null || true
-  unlock
+  [ -z "$LOCKED" ] || rm -f "$LOCK"
 }
 # The key file is ours only if this script made it (KEY_OWNED marks that); a key the user put there stays.
 KEY_CREATED=''
@@ -295,7 +263,7 @@ drop_key() {
   rm -f "$KEY_FILE" "$KEY_OWNED" "$KEY_INFO"
 }
 trap cleanup EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' HUP INT TERM
 umask 077
 
 # ---------- the terminal ----------
@@ -1603,6 +1571,7 @@ keep_setup() {
 }
 # take_back: the end of a setup that failed. What it wrote goes, and the setup from before comes back as it was.
 take_back() {
+  trap '' HUP INT TERM   # a second one must not stop it half-way
   if [ -n "$INSTALLING" ]; then INSTALLING=''; seal; uninstall > /dev/null 2>&1 || true; fi
   [ -n "$WAS" ] || return 0
   row=0
@@ -1623,7 +1592,7 @@ run_tool() {
     set -e
     state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' INT TERM
+    trap 'exit 1' HUP INT TERM
     # Set up before: ours comes out and goes in again, so the same command brings models added since, or another --model.
     # Without one it keeps the model picked in the tool, else the one of the last setup, while that is still listed.
     if [ -s "$MANIFEST" ]; then
@@ -2205,7 +2174,7 @@ mcp_in() {
     set -e
     state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' INT TERM
+    trap 'exit 1' HUP INT TERM
     [ "$1" != claude ] || have claude || die "Claude Code isn't on this computer (no claude command). Install it first."
     if [ -s "$MANIFEST" ]; then
       prepare_undo || exit 1

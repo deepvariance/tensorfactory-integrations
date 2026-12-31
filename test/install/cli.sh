@@ -30,6 +30,8 @@ tf_pty() {
     env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh -c 'sh "$0" setup > "$HOME/out" 2>&1' "$SCRIPT" \
     || { cat "$HOME/out"; return 1; }
 }
+not_ok() { ! "$@"; }
+fails_sh() { ! sh -c "$1" sh "$2" > "$HOME/out" 2>&1; }   # <script> <its $1>
 says() { grep -q "$1" "$HOME/out"; }
 not_in() { ! grep -q "$@"; }
 OC=opencode/opencode.json
@@ -168,106 +170,103 @@ for url in http://localhost:9/v1 http://127.0.0.1:9/v1 'http://[::1]:9/v1'; do
   tf status
   check "base URL $url: taken, with the note" says 'your API key is sent there'
 done
-# one run at a time: a second one waits for the first, a dead one's lock is taken over, and none is left behind.
-# two_setups <name>: two at the same moment, which must both end well. When one doesn't, the case shows what both said.
-two_setups() {
-  # each has the lock for half a second at least, so the second comes while the first has it, also on a slow computer
+# one run at a time: a second one waits for the first, and nobody but the run that made the lock takes it away
+no_lock() { for f in "$LOCK" "$LOCK".*; do if [ -e "$f" ] || [ -L "$f" ]; then return 1; fi; done; }
+# setups <name>: two at the same moment. When a case fails it shows what both said. Each has the lock for half a second at
+# least, so the second comes while the first has it, also on a slow computer.
+setups() {
   # shellcheck disable=SC2016  # for the script it writes
   printf '#!/bin/sh\nsleep 0.5\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
   sh "$SCRIPT" setup aider > "$HOME/one" 2>&1 & one=$!
   sh "$SCRIPT" setup aider > "$HOME/two" 2>&1 & two=$!
-  rc=0; wait "$one" || rc=1; wait "$two" || rc=1
+  good=0; if wait "$one"; then good=1; fi; if wait "$two"; then good=$((good + 1)); fi
   { echo '-- one:'; cat "$HOME/one"; echo '-- two:'; cat "$HOME/two"; } > "$HOME/out"
-  check "$1: both end well" [ "$rc" = 0 ]
   check "$1: one waited for the other" grep -q 'Waiting for it' "$HOME/one" "$HOME/two"
-  check "$1: no lock left" no_lock
 }
-no_lock() { ! ls "$LOCK" "$LOCK".* > /dev/null 2>&1; }
 for round in 1 2 3 4 5 6; do
   cli_home; LOCK=$CONF/tensorfactory.lock
   # the mkdir of Ubuntu 26.04 says yes to both of two that start at once: this one does every time
   # shellcheck disable=SC2016  # for the script it writes
   [ "$round" -lt 4 ] || { printf '#!/bin/sh\n/bin/mkdir "$@" 2>/dev/null || { for d; do :; done; [ -d "$d" ]; }\n' > "$HOME/bin/mkdir"; chmod +x "$HOME/bin/mkdir"; }
   printf 'auto-commits: false\n' > "$HOME/.aider.conf.yml"; cp "$HOME/.aider.conf.yml" "$HOME/before"
-  two_setups "two setups at once, round $round"
+  setups "two setups at once, round $round"
+  check "two setups at once, round $round: both end well" [ "$good" = 2 ]
+  check "two setups at once, round $round: no lock left" no_lock
   check "two setups at once, round $round: undo runs" tf uninstall aider
   check "two setups at once, round $round: undo brings the file back" same "$HOME/.aider.conf.yml" "$HOME/before"
 done
-cli_home; LOCK=$CONF/tensorfactory.lock; mkdir -p "$CONF"
-sh -c 'exit 0' & gone=$!; wait "$gone"; echo "$gone.longago" > "$LOCK"
+# a setup that is stopped takes its lock away: Ctrl-C, kill, and a closed terminal window. The curl it waits for sends it
+cli_home; LOCK=$CONF/tensorfactory.lock
+printf 'auto-commits: false\n' > "$HOME/.aider.conf.yml"; cp "$HOME/.aider.conf.yml" "$HOME/before"
+# shellcheck disable=SC2016  # for the scripts it writes
+printf '#!/bin/sh\n[ ! -e "$HOME/tensorfactory-pid" ] || { ls "$HOME/.config/tensorfactory.lock" > "$HOME/had"; kill -"$SIGNAL" "$(cat "$HOME/tensorfactory-pid")"; }\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+export SIGNAL
+for SIGNAL in HUP INT TERM; do
+  rm -f "$HOME/had"
+  # shellcheck disable=SC2016  # the inner sh's own number
+  check "stopped by $SIGNAL: ends" fails_sh 'echo "$$" > "$HOME/tensorfactory-pid"; exec sh "$1" setup aider' "$SCRIPT"
+  check "stopped by $SIGNAL: it had the lock" [ -s "$HOME/had" ]
+  check "stopped by $SIGNAL: no lock left" no_lock
+  check "stopped by $SIGNAL: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
+done
+rm "$HOME/bin/curl" "$HOME/tensorfactory-pid"
+# the window is closed: at a question, where the terminal has to be set right again and is gone, and while a tool that was
+# set up before is changed, which must be undone whole
+closed() { "$PY" "$ROOT/test/install/pty_run.py" /dev/null "$HOME/tty-out" -- env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh "$SCRIPT" "$@"; }
+fake_tool codex; export PTY_CLOSE='Codex CLI'
+check "window closed at a question: ends" not_ok closed setup
+check "window closed at a question: it was asked" grep -q 'Codex CLI' "$HOME/tty-out"
+check "window closed at a question: no lock left" no_lock
+tf setup aider; cp "$HOME/.aider.conf.yml" "$HOME/before"; cp -R "$CONF/tensorfactory" "$HOME/state"
+# shellcheck disable=SC2016  # for the script it writes
+printf '#!/bin/sh\n{ echo half-way > /dev/tty; } 2>/dev/null\n/bin/sleep 1\nexec /bin/date "$@"\n' > "$HOME/bin/date"; chmod +x "$HOME/bin/date"
+PTY_CLOSE=half-way
+check "window closed half-way: ends" not_ok closed setup aider --model deepseek/deepseek-v4.1-flash
+check "window closed half-way: it was half-way" grep -q half-way "$HOME/tty-out"
+check "window closed half-way: the tool's file is as before" same "$HOME/.aider.conf.yml" "$HOME/before"
+check "window closed half-way: and so is our record" diff -r "$CONF/tensorfactory" "$HOME/state"
+check "window closed half-way: no lock left" no_lock
+unset PTY_CLOSE; rm "$HOME/bin/date"; rm -rf "$HOME/state"
+# a lock that is there and stays: another run's, one left by kill -9 with or without words in it, and one we can't read. Two
+# at once wait, stop and name it, and touch neither it nor what is set up.
 tf setup aider
-check "a killed run's lock: taken over" grep -q '^openai-api-base: ' "$HOME/.aider.conf.yml"
-check "a killed run's lock: gone" no_lock
-# a file beside the lock that no run made is not ours to delete
-echo mine > "$LOCK.1"
-check "a file beside the lock: set up" tf setup aider
-check "a file beside the lock: stays" grep -qx mine "$LOCK.1"
-rm -f "$LOCK.1"
-# a link or a folder in the lock's place: nothing is set up, and it stays
-cp "$HOME/.aider.conf.yml" "$HOME/before"; echo "$gone.longago" > "$HOME/mine"
+cp "$HOME/.aider.conf.yml" "$HOME/before"; cp -R "$CONF/tensorfactory" "$HOME/state"
+printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
+stays() {   # <what>: the lock is there
+  setups "$1"
+  check "$1: nobody goes in" [ "$good" = 0 ]
+  check "$1: says what to delete" says "If none is running, delete $LOCK and run me again."
+  check "$1: nothing set up is touched" diff -r "$CONF/tensorfactory" "$HOME/state"
+  check "$1: nor the tool's own file" same "$HOME/.aider.conf.yml" "$HOME/before"
+}
+echo "$$" > "$LOCK"; stays "a lock"; check "a lock: stays" grep -qx "$$" "$LOCK"
+: > "$LOCK.next"; touch -t 202601010000 "$LOCK" "$LOCK.next"
+stays "an old lock with a .next"; check "an old lock with a .next: stays" [ -s "$LOCK" ]; check "and so does .next" [ -e "$LOCK.next" ]; rm "$LOCK.next"
+: > "$LOCK"; stays "an empty lock"; check "an empty lock: stays" [ -e "$LOCK" ]
+echo "$$" > "$LOCK"; chmod 000 "$LOCK"; stays "a lock we can't read"; chmod 600 "$LOCK"; check "a lock we can't read: stays" grep -qx "$$" "$LOCK"; rm "$LOCK"
+# a link or a folder in the lock's place: refused at once, and it stays
+echo 'not ours' > "$HOME/mine"
 for target in "$HOME/mine" /dev/null "$HOME/nothing" folder; do
   if [ "$target" = folder ]; then mkdir "$LOCK"; else ln -s "$target" "$LOCK"; fi
-  check "$target in the lock's place: stops" fails uninstall aider
-  check "$target in the lock's place: says which file" says "$LOCK isn't a plain file"
-  if [ "$target" = folder ]; then check "a folder stays" rmdir "$LOCK"; else check "the link to $target stays" [ "$(readlink "$LOCK")" = "$target" ]; rm "$LOCK"; fi
-  check "$target in the lock's place: nothing left beside it" no_lock
+  what="${target##*/} in the lock's place"
+  check "$what: stops" fails setup aider
+  check "$what: says which file" says "$LOCK isn't a plain file"
+  check "$what: at once" not_in 'Waiting for it' "$HOME/out"
+  if [ "$target" = folder ]; then check "$what: stays" rmdir "$LOCK"; else check "$what: stays" [ "$(readlink "$LOCK")" = "$target" ]; rm "$LOCK"; fi
+  check "$what: nothing left beside it" no_lock
 done
-check "what is in the lock's place: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
-# a lock left behind whose number means nothing any more: cut off before it was written, this very run's own (in a container
-# every run can be number 1), or another process's by now
-printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
-: > "$LOCK"
-check "a lock with no number: taken over after the wait" tf setup aider
-# shellcheck disable=SC2016  # the inner sh's own number
-check "a lock with our own number: taken over" sh -c 'echo "$$." > "$1"; exec sh "$2" setup aider' sh "$LOCK" "$SCRIPT"
-echo "$$.longago" > "$LOCK"
-check "a lock whose number is another process's now: taken over" tf setup aider
-# a run that came after a dead one: while it goes on this run waits, and when it is dead too this run comes after it
-eval "$(sed -n '/^began() {/,/^}/p' "$SCRIPT")"
-check "when a process started is known here" [ -n "$(began "$$")" ]
-echo "$gone.longago" > "$LOCK"; echo "$$.$(began "$$")" > "$LOCK.$gone.longago"
-check "one after a dead one goes on: this run waits, then stops" fails setup aider
-check "one after a dead one goes on: left alone" [ -e "$LOCK.$gone.longago" ]
-echo "$gone.later" > "$LOCK.$gone.longago"; : > "$LOCK.$gone.later"
-check "two dead ones and one cut off: taken over" tf setup aider
-check "none of these locks is left" no_lock
-# two find the same dead lock at once: one takes it over, the other waits for it
-rm "$HOME/bin/sleep"
-for round in 1 2 3 4 5 6; do
-  tf uninstall aider
-  echo "$gone.longago" > "$LOCK"
-  two_setups "two at a dead lock, round $round"
-done
-# both see that the run is dead before either comes after it, and the slower one goes on only when the other has the lock,
-# or has already ended
-# shellcheck disable=SC2016  # for the script it writes
-printf '#!/bin/sh\ncase $* in *"-p $GONE") ;; *) exec /bin/ps "$@" ;; esac
-i=0; wait_for() { until "$@" || [ "$i" -ge 100 ]; do i=$((i + 1)); sleep 0.05; done; }
-if (set -C; : > "$HOME/first") 2>/dev/null; then wait_for [ -e "$HOME/second" ]
-elif (set -C; : > "$HOME/second") 2>/dev/null; then
-  if [ "$UNTIL" = has ]; then wait_for [ -s "$LOCK.$GONE.longago" ]; else wait_for [ ! -e "$LOCK" ]; fi
-fi\n' > "$HOME/bin/ps"; chmod +x "$HOME/bin/ps"
-export LOCK GONE UNTIL; GONE=$gone
-for UNTIL in has ended; do
-  tf uninstall aider; rm -f "$HOME/first" "$HOME/second"
-  echo "$gone.longago" > "$LOCK"
-  two_setups "two at a dead lock, the slower one when the other $UNTIL"
-  check "two at a dead lock, the slower one when the other $UNTIL: both saw it" [ -e "$HOME/second" ]
-done
-rm "$HOME/bin/ps"
-# a lock as a run that goes on writes it
-echo "$$.$(began "$$")" > "$LOCK"; cp "$HOME/.aider.conf.yml" "$HOME/before"
-printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
-for words in 'uninstall aider' 'setup aider' 'doctor --yes' 'mcp codex'; do
+check "what the link led to: unchanged" grep -qx 'not ours' "$HOME/mine"; check "and not made" absent "$HOME/nothing"
+check "in the lock's place: nothing set up is touched" diff -r "$CONF/tensorfactory" "$HOME/state"
+echo "$$" > "$LOCK"
+for words in 'uninstall aider' 'doctor --yes' 'mcp codex'; do
   # shellcheck disable=SC2086  # the command and its words
-  check "another run goes on: $words stops" fails $words
-  check "another run goes on: $words says so" says 'Another TensorFactory setup is running. Wait until'
+  check "a lock: $words stops" fails $words
+  check "a lock: $words says so" says 'Another TensorFactory setup is running, or one was cut off.'
 done
-check "another run goes on: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
-check "another run goes on: its lock stays" [ -e "$LOCK" ]
-check "another run goes on: status still answers" sh "$SCRIPT" status
+check "a lock: status still answers" sh "$SCRIPT" status
+rm "$LOCK"; check "the lock deleted by hand: goes on" tf setup aider
 if [ "$(id -u)" != 0 ]; then
-  cli_home; mkdir -p "$CONF"; chmod 555 "$CONF"
+  cli_home; LOCK=$CONF/tensorfactory.lock; mkdir -p "$CONF"; chmod 555 "$CONF"
   check "a folder that takes no files: stops" fails setup aider
   check "a folder that takes no files: says so" says "Couldn't write to $CONF"
   chmod 755 "$CONF"
