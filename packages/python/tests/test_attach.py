@@ -1257,6 +1257,10 @@ class AttachTest(unittest.TestCase):
             code, out, err = self.cli("cp", f"{SID}:a.txt", cwd=cwd)
             self.assertEqual((code, out, os.listdir(cwd)), (1, b"", []), err)
             self.assertRegex(err, says)
+        # an empty place is this folder, and // is /: the same in both packages
+        self.api.sockets[ATTACH] = self.sends(b"", 66)
+        self.assertEqual(self.cli("cp", f"{SID}://b.txt", "", cwd=self.folder()),
+                         (1, b"", f"There is no /b.txt in sandbox {SID}.\n"))
         # tar's 1: a file changed while it was read. The copy is there, and the person knows.
         self.api.sockets[ATTACH] = self.sends(whole, 1)
         cwd = self.folder()

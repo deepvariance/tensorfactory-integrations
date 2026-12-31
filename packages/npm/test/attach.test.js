@@ -1390,6 +1390,10 @@ test('cp says what went wrong and leaves nothing behind', async () => {
     assert.match(r.stderr, says);
     assert.deepEqual([r.stdout, fs.readdirSync(cwd)], ['', []], r.stderr);
   }
+  // an empty place is this folder, and // is /: the same in both packages
+  program = sends('', 66);
+  const odd = await cli(['sandbox', 'cp', `${ID}://b.txt`, ''], { cwd: tmp() });
+  assert.deepEqual([odd.status, odd.stderr], [1, `There is no /b.txt in sandbox ${ID}.\n`]);
   // tar's 1: a file changed while it was read. The copy is there, and the person knows.
   program = sends(whole, 1);
   const cwd = tmp();
