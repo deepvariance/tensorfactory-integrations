@@ -37,8 +37,8 @@ a single spot to update. The appendices are **append-only logs**: add to them, d
 | Models | read from `GET /v1/models` at runtime; nothing is pinned (§4.3) |
 | Context window | per model from the list; 32768 when it gives none · max output 8192 · max **4 images/request** (client cap) |
 | Published (npm) | `@tensorfactory/vscode`: **0.3.2**. The old `@deepvariance/vscode` is at **0.1.8** |
-| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.7.1** (0.2.0 was never published) |
-| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.7.1** |
+| Published (npm) | `tensorfactory` (`packages/npm`, also installed as `tf`): **0.8.0** (0.2.0 was never published) |
+| Published (PyPI) | `tensorfactory` (`packages/python`, also installed as `tf`, and the Python client): **0.8.0** |
 | Extension (vsix) | `tensorfactory.tensorfactory-vscode` **0.5.0** |
 | Min VS Code | `1.104` to install; agent-mode utility-model fix needs `1.128+` (§5.5) |
 | Facts verified on | VS Code 1.127–1.128 |
@@ -248,7 +248,7 @@ says to resume it, resume on one not `stopped`, stop on one not `running`), 429 
 live sandboxes or CPU cores), 429 `rate_limited` with `retry_after_s` (too many creates in a minute),
 503 `sandbox_unavailable` with `retry_after_s` (nothing is charged), 504 `timeout` when exec passes `timeout_s`.
 
-**Commands.** Each but `run`, `attach` and `ssh` takes `--json`, which prints the API's answer unchanged. `<name>` is a
+**Commands.** Each but `run`, `attach`, `ssh` and `cp` takes `--json`, which prints the API's answer unchanged. `<name>` is a
 sandbox's name or its id. A word that starts with `sbx_` is an id and goes into the path as it is. Any other word is
 looked up in `GET /sandboxes`, and only the id found there reaches a path: none is `You have no sandbox named <name>.`,
 more than one is `N sandboxes are named <name>. Use an id: <id> or <id>`, both exit 1. One with
@@ -282,6 +282,7 @@ An idle time is said in minutes, or in seconds when it is no whole number of the
 | `create [options] [--open opencode\|omp\|pi\|shell\|none]` | In a terminal the same as `run` without a program, but `on_exit` does not count: it always stops. With `none`, `--json` or no terminal it prints the sandbox. A word that is not an option is exit 2 and names `run` |
 | `list`, `get <name>` | `GET /sandboxes`, `GET /sandboxes/{id}` |
 | `exec <name> [--cwd <path>] [--timeout <s>] -- <command>...` | `POST /sandboxes/{id}/exec`. Prints the remote stdout and stderr to ours and exits with the remote exit code (1 when it is not 0-255). A cut output adds a note on stderr |
+| `cp <name>:<path> [<here>]` | Copies one file or folder out of the sandbox, resumed first as ssh does, and prints `Saved <place>`. See below. There is no copy into a sandbox: `run <file>` uploads one |
 | `stop <name>`, `resume <name>`, `rm <name>` | `POST .../stop`, `POST .../resume`, `DELETE /sandboxes/{id}` |
 | `settings` | `GET /sandbox-settings`: what a new sandbox gets without options, and `price_per_hour_usd` for that size |
 
@@ -294,6 +295,24 @@ extension (`.py` python3, `.js` `.mjs` `.cjs` node, `.sh` bash), or else as
 `sh -c 'chmod +x "$0" && exec "$0" "$@"' <path> [args]`. A first word with a space in it that is not a file is a prompt:
 exit 2 with `run takes a file or a program.` and how to give OpenCode a task (`tf sandbox run --keep opencode run '<task>'`),
 before any request.
+
+`cp` takes a relative path from `/workspace`. `<here>` is the current folder by default: a folder that exists gets the copy
+inside it, any other word is the copy's own name. Before any request it ends with exit 1 when the place is taken, its folder
+does not exist or takes no files, or this computer has no `tar` (Linux: the one in `PATH`, macOS: `/usr/bin/tar`, Windows:
+`%SystemRoot%\System32\tar.exe`). A stopped sandbox is resumed, and stopped again after the copy, a failed one too.
+
+- **In the sandbox:** attach with `tty: false` and one script (`PACK` in both packages, a test holds them equal). It sends the
+  file or folder as `tar -cz`, a link as what it points to, and ends with 66 when there is none and 67 when it is `/` or a link
+  to it. Exit 1 of tar means a file changed while it was read: the copy is kept and stderr says so. Its stderr is shown without
+  control characters other than line ends.
+- **Here:** the archive goes into a new folder `.tf-cp-…` beside the target, `tar -t` counts its names and `tar -x` unpacks it
+  there. That folder is deleted at the end, after Ctrl-C and a lost connection too, read-only folders in it as well.
+- **What comes is not trusted.** Without `-P` neither GNU tar nor bsdtar writes outside the folder, by a file's name or through a
+  link. The copy is refused unless it is one file or folder, no link, with only files, folders and links in it, and as many of
+  them as the archive has names (a disk can take `A` and `a` for one). A link inside it stays the link it was, wherever it points.
+- **To its place:** a file as a hard link, or as an exclusive copy on a disk without them, since a rename would write over a file
+  that came there meanwhile. A folder is renamed after one more look, and that rename fails over a file and over a folder with
+  something in it. A read-only folder is opened for the move and gets its rights back.
 
 `--bg` sends one script through `exec` (`BACKGROUND` in both packages, a test holds them equal). It starts the program
 in tmux's session `bg`, in `/workspace`, each program in a window of its own that stays when the program ends, so its

@@ -2,11 +2,13 @@
 
 import base64
 import hashlib
+import io
 import os
 import re
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -377,6 +379,7 @@ class AttachTest(unittest.TestCase):
         from tensorfactory import sandbox
         js = Path(__file__).parents[2].joinpath("npm", "lib", "sandbox.js").read_text(encoding="utf-8")
         self.assertIn("`" + sandbox.BACKGROUND.replace("\\", "\\\\") + "`", js)
+        self.assertIn(f"const PACK = '{sandbox.PACK}';", js)
         self.assertIn(f"'{sandbox.NO_TMUX}'", js)
         self.assertIn("`" + sandbox.ATTACH[2].replace(sandbox.NO_TMUX, "${NO_TMUX}") + "`", js)
 
@@ -1082,6 +1085,263 @@ class AttachTest(unittest.TestCase):
                       f"  Open it again   tensorfactory sandbox ssh {SID}\nexit=1", text.replace("\r", ""))
         self.assertTrue(restored, "the terminal is put back first")
         self.assertTrue(0 < text.find(RESET) < text.find(message), "and so is the screen")
+
+    def packs(self, box, **env):
+        """The stand-in runs cp's script with a real sh and tar, `box` in place of /workspace."""
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            flag, script, remote = start["args"]
+            x = subprocess.run([start["command"], flag, script, remote.replace("/workspace", str(box))],
+                               capture_output=True, env={**os.environ, "COPYFILE_DISABLE": "1", **env}, check=False)
+            for i in range(0, len(x.stdout), 65536):
+                conn.out(x.stdout[i:i + 65536])
+            if x.stderr:
+                conn.out(x.stderr, "stderr")
+            conn.exit(x.returncode)
+        return program
+
+    @staticmethod
+    def tarball(*entries):
+        """A .tar.gz of (name, kind, text or link target[, mode]) entries, for archives no honest tar makes."""
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as t:
+            for name, kind, text, *mode in entries:
+                info = tarfile.TarInfo(name)
+                info.type, info.mode = kind, mode[0] if mode else 0o755
+                if kind == tarfile.SYMTYPE:
+                    info.linkname = str(text)
+                data = text if kind == tarfile.REGTYPE else b""
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        return out.getvalue()
+
+    @staticmethod
+    def sends(data, code=0):
+        """The stand-in sends `data` as what the sandbox packed, then ends with `code`."""
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out(data)
+            conn.exit(code)
+        return program
+
+    def folder(self):
+        return Path(tempfile.mkdtemp(dir=self.tmp.name))
+
+    @unittest.skipIf(os.name == "nt", "a real sh")
+    def test_cp_brings_a_folder_or_a_file_as_it_is_and_never_over_something_there(self):
+        box, cwd, big = self.folder(), self.folder(), os.urandom(3 * 1024 * 1024)
+        (box / "-my results/deep").mkdir(parents=True)
+        (box / "-my results/deep/big.bin").write_bytes(big)
+        (box / "-my results/go.sh").write_text("echo go\n")
+        (box / "-my results/go.sh").chmod(0o755)
+        (box / "-my results/latest").symlink_to("deep/big.bin")
+        (box / "link").symlink_to("-my results")
+        self.api.sockets[ATTACH] = self.packs(box)
+        self.assertEqual(self.cli("cp", f"{SID}:-my results/", cwd=cwd), (0, b"Saved -my results\n", ""))
+        self.assertEqual((cwd / "-my results/deep/big.bin").read_bytes(), big)
+        self.assertEqual((cwd / "-my results/go.sh").stat().st_mode & 0o777, 0o755)
+        self.assertEqual(os.readlink(cwd / "-my results/latest"), "deep/big.bin")
+        self.assertEqual(self.starts()[0]["args"][2:], ["/workspace/-my results"])
+
+        # one file, by its full path, under a new name; then a link, into a folder that is there
+        code, _, err = self.cli("cp", f"{SID}:/workspace/-my results/go.sh", "mine.sh", cwd=cwd)
+        self.assertEqual((code, (cwd / "mine.sh").read_text()), (0, "echo go\n"), err)
+        (cwd / "out").mkdir()
+        self.assertEqual(self.cli("cp", f"{SID}:link", "out", cwd=cwd), (0, b"Saved out/link\n", ""))
+        self.assertFalse((cwd / "out/link").is_symlink(), "what the link points to, not the link")
+
+        self.api.seen.clear()
+        (cwd / "mine.sh").write_text("changed by me\n")
+        code, _, err = self.cli("cp", f"{SID}:go.sh", "mine.sh", cwd=cwd)
+        self.assertEqual(code, 1)
+        self.assertRegex(err, r"mine\.sh is there already\. Name another place, or move it away\.\n$")
+        self.assertRegex(self.cli("cp", f"{SID}:go.sh", "no/such/place", cwd=cwd)[2], r"^There is no folder .*such\.\n$")
+        self.assertEqual(self.api.seen, [], "both are known before anything is asked")
+        self.assertEqual((cwd / "mine.sh").read_text(), "changed by me\n")
+        self.assertEqual(sorted(os.listdir(cwd)), ["-my results", "mine.sh", "out"], "nothing else is left")
+
+    def test_cp_starts_a_stopped_sandbox_and_stops_it_again_also_when_the_copy_fails(self):
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(BOX)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
+        self.api.sockets[ATTACH] = self.sends(self.tarball(("a.txt", tarfile.REGTYPE, b"hi")))
+        cwd = self.folder()
+        code, out, err = self.cli("cp", f"{SID}:a.txt", cwd=cwd)
+        resumed = f"Sandbox {SID} is stopped. Resuming it.\n{STOPPED}"
+        self.assertEqual((code, out.split(), err), (0, [b"Saved", b"a.txt"], resumed))
+        self.assertEqual((cwd / "a.txt").read_bytes(), b"hi")
+        self.assertEqual([c.split(SID)[1] for c in self.calls()], ["", "/resume", "/attach", "/stop"])
+        self.api.sockets[ATTACH] = self.sends(b"", 66)
+        self.assertEqual(self.cli("cp", f"{SID}:b.txt", cwd=cwd),
+                         (1, b"", f"{resumed}There is no /workspace/b.txt in sandbox {SID}.\n"))
+
+    @unittest.skipUnless(sys.platform == "linux", "elsewhere tar has a fixed place")
+    def test_cp_starts_nothing_that_costs_when_this_computer_has_no_tar(self):
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        none = str(self.folder())
+        with mock.patch.dict(os.environ, {"PATH": none}):
+            code, _, err = self.cli("cp", f"{SID}:a.txt", cwd=self.folder())
+        self.assertEqual((code, err, self.api.seen), (1, "cp needs the program tar on this computer.\n", []))
+
+    def test_a_sandboxs_words_during_cp_cannot_work_the_terminal(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            said = "tar: caf\u00e9: \x1b]52;c;ZXZpbA==\x07\x1b[2J\u009b2Jno\r such\tfile\nline two\n".encode()
+            conn.out(said[:9], "stderr")  # in the middle of a letter
+            conn.out(said[9:], "stderr")
+            conn.exit(2)
+        self.api.sockets[ATTACH] = program
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "utf-8"}):
+            err = self.cli("cp", f"{SID}:a.txt", cwd=self.folder())[2]
+        self.assertEqual(err, "tar: caf\u00e9: ]52;c;ZXZpbA==[2J2Jno suchfile\nline two\n"
+                              "Couldn't copy /workspace/a.txt (exit 2).\n")
+
+    @unittest.skipIf(os.name == "nt", "folder rights")
+    def test_cp_takes_read_only_and_closed_folders_with_their_rights_and_leaves_none_behind(self):
+        cwd, out = self.folder(), self.folder()
+        entries = [("r", tarfile.DIRTYPE, "", 0o555), ("r/closed", tarfile.DIRTYPE, "", 0o100),
+                   ("r/closed/a", tarfile.REGTYPE, b"x", 0o400)]
+        self.api.sockets[ATTACH] = self.sends(self.tarball(*entries))
+        self.assertEqual(self.cli("cp", f"{SID}:r", cwd=cwd), (0, b"Saved r\n", ""))
+        self.assertEqual([(cwd / d).stat().st_mode & 0o777 for d in ("r", "r/closed")], [0o555, 0o100])
+        self.assertEqual(os.listdir(cwd), ["r"])
+        (cwd / "r/closed").chmod(0o700)
+        self.assertEqual((cwd / "r/closed/a").read_bytes(), b"x")
+        (cwd / "r").chmod(0o700)
+        # a link out of it keeps its target's rights
+        cwd = self.folder()
+        out.chmod(0o500)
+        self.api.sockets[ATTACH] = self.sends(self.tarball(*entries, ("r/closed/out", tarfile.SYMTYPE, out),
+                                                           ("r/pipe", tarfile.FIFOTYPE, "")))
+        self.assertEqual(self.cli("cp", f"{SID}:r", cwd=cwd),
+                         (1, b"", "r/pipe is no file, folder or link. Nothing was saved.\n"))
+        self.assertEqual((os.listdir(cwd), out.stat().st_mode & 0o777), ([], 0o500))
+
+    def test_cp_loses_no_file_to_a_disk_that_takes_two_names_for_one(self):
+        cwd = self.folder()
+        (cwd / "Aa").write_text("")
+        same = (cwd / "aA").exists()
+        odd = [] if os.name == "nt" else [("r/new\nline", tarfile.REGTYPE, b"3")]
+        self.api.sockets[ATTACH] = self.sends(self.tarball(
+            ("r", tarfile.DIRTYPE, ""), ("r/Aa", tarfile.REGTYPE, b"1"), ("r/aA", tarfile.REGTYPE, b"2"), *odd))
+        code, _, err = self.cli("cp", f"{SID}:r", cwd=cwd)
+        if same:
+            self.assertRegex(err, r"^/workspace/r has names that this computer's disk can't tell apart, such as A and a\. "
+                                  r"Nothing was saved\.\n")
+            self.assertEqual((code, os.listdir(cwd)), (1, ["Aa"]))
+        else:
+            self.assertEqual((code, len(os.listdir(cwd / "r"))), (0, 2 + len(odd)), err)
+        # two that differ are two on every disk
+        self.api.sockets[ATTACH] = self.sends(self.tarball(
+            ("r", tarfile.DIRTYPE, ""), ("r/._b", tarfile.REGTYPE, b"1"), ("r/b", tarfile.REGTYPE, b"2")))
+        code, _, err = self.cli("cp", f"{SID}:r", "two", cwd=cwd)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(os.listdir(cwd / "two")), ["._b", "b"])
+
+    def test_cp_says_what_went_wrong_and_leaves_nothing_behind(self):
+        whole = self.tarball(("a.txt", tarfile.REGTYPE, os.urandom(200_000)))
+
+        def cut(conn, start):
+            conn.send({"type": "ready"})
+            conn.out(whole[:100_000])
+            time.sleep(0.1)
+            conn.drop()
+        for what, says in (
+                (self.sends(b"", 66), rf"^There is no /workspace/a\.txt in sandbox {SID}\.\n$"),
+                (self.sends(whole, 2), r"^Couldn't copy /workspace/a\.txt \(exit 2\)\.\n$"),
+                (self.sends(whole[:100_000]), r"^Couldn't write a\.txt: \S.*\n$"),
+                (self.sends(b"no archive at all, whatever it says it is"), r"^Couldn't write a\.txt: \S.*\n$"),
+                (cut, r"^Connection lost\. The sandbox may still be running\.")):
+            self.api.sockets[ATTACH] = what
+            cwd = self.folder()
+            code, out, err = self.cli("cp", f"{SID}:a.txt", cwd=cwd)
+            self.assertEqual((code, out, os.listdir(cwd)), (1, b"", []), err)
+            self.assertRegex(err, says)
+        # an empty place is this folder, and // is /: the same in both packages
+        self.api.sockets[ATTACH] = self.sends(b"", 66)
+        self.assertEqual(self.cli("cp", f"{SID}://b.txt", "", cwd=self.folder()),
+                         (1, b"", f"There is no /b.txt in sandbox {SID}.\n"))
+        # tar's 1: a file changed while it was read. The copy is there, and the person knows.
+        self.api.sockets[ATTACH] = self.sends(whole, 1)
+        cwd = self.folder()
+        code, out, err = self.cli("cp", f"{SID}:a.txt", cwd=cwd)
+        self.assertEqual((code, out.split(), os.listdir(cwd)), (0, [b"Saved", b"a.txt"], ["a.txt"]))
+        self.assertRegex(err, r"^Some files changed while they were copied\.")
+
+    @unittest.skipIf(os.name == "nt", "a real sh")
+    def test_cp_does_not_follow_a_link_to_the_whole_sandbox(self):
+        box, cwd = self.folder(), self.folder()
+        (box / "results").symlink_to("/")
+        # in place of tar on the sandbox's side: this computer's / must never be packed
+        (box / "tar").write_text(f"#!/bin/sh\n: > '{box}/packed'\n")
+        (box / "tar").chmod(0o755)
+        self.api.sockets[ATTACH] = self.packs(box, PATH=f"{box}:{os.environ['PATH']}")
+        code, out, err = self.cli("cp", f"{SID}:results", cwd=cwd)
+        self.assertFalse((box / "packed").exists(), "nothing is packed")
+        self.assertEqual((code, out, err), (
+            1, b"", "/workspace/results is a link to the whole sandbox. cp needs a file or a folder.\n"))
+        self.assertEqual(os.listdir(cwd), [])
+
+    def test_cp_never_writes_over_what_came_to_its_place_while_it_copied(self):
+        file = self.tarball(("r", tarfile.REGTYPE, b"from the sandbox"))
+        folder = self.tarball(("r", tarfile.DIRTYPE, ""), ("r/a", tarfile.REGTYPE, b"from the sandbox"))
+        for data, mine in ((file, "r"), (folder, "r"), (file, "r/a"), (folder, "r/a")):
+            cwd = self.folder()
+
+            def program(conn, start, data=data, at=cwd / mine):
+                at.parent.mkdir(exist_ok=True)
+                at.write_text("mine")
+                self.sends(data)(conn, start)
+            self.api.sockets[ATTACH] = program
+            code, out, err = self.cli("cp", f"{SID}:r", cwd=cwd)
+            self.assertEqual((cwd / mine).read_text(), "mine")
+            self.assertEqual((code, out, err), (1, b"", "r is there already. Name another place, or move it away.\n"))
+            self.assertEqual(os.listdir(cwd), ["r"], "nothing else is left")
+
+    def test_cp_no_archive_writes_outside_its_folder_whatever_a_sandbox_sends(self):
+        file, link, folder = tarfile.REGTYPE, tarfile.SYMTYPE, tarfile.DIRTYPE
+        for what, make in (
+                ("a name that goes up", lambda out: [("../evil", file, b"x")]),
+                ("a full path", lambda out: [((out / "evil").as_posix(), file, b"x")]),
+                ("a link out, then a file through it",
+                 lambda out: [("r", folder, ""), ("r/l", link, out), ("r/l/evil", file, b"x")]),
+                ("a link up, then a file through it",
+                 lambda out: [("r", folder, ""), ("r/l", link, "../.."), ("r/l/evil", file, b"x")]),
+                ("a link in place of the folder", lambda out: [("r", link, out)]),
+                ("two things", lambda out: [("r", file, b"x"), (".zshrc", file, b"x")]),
+                ("nothing", lambda out: [])):
+            with self.subTest(what):
+                cwd, out = self.folder(), self.folder()
+                self.api.sockets[ATTACH] = self.sends(self.tarball(*make(out)))
+                code, _, err = self.cli("cp", f"{SID}:r", cwd=cwd)
+                self.assertEqual(os.listdir(out), [], "outside is untouched")
+                self.assertIn(os.listdir(cwd), [[]] if code else [["r"]], err)
+                self.assertFalse((cwd / "r").is_symlink(), "no link in its place")
+
+    @unittest.skipIf(os.name == "nt", "a signal")
+    def test_ctrl_c_during_cp_ends_it_with_nothing_left(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            conn.out(self.tarball(("a.txt", tarfile.REGTYPE, b"hi"))[:20])
+            time.sleep(0.5)
+            self.child.send_signal(signal.SIGINT)
+        self.api.sockets[ATTACH] = program
+        cwd = self.folder()
+        self.assertEqual(self.signalled("cp", f"{SID}:a.txt", cwd=cwd), (130, ""))
+        self.assertEqual(os.listdir(cwd), [])
+
+    @unittest.skipIf(os.name == "nt" or os.getuid() == 0, "folder rights")
+    def test_cp_into_a_folder_that_takes_no_files_says_so(self):
+        cwd = self.folder()
+        cwd.chmod(0o555)
+        self.assertEqual(self.cli("cp", f"{SID}:a.txt", cwd=cwd), (1, b"", "Couldn't write a.txt: EACCES\n"))
+        self.assertEqual(self.api.conns, [])
+
+    def test_cp_asked_wrongly_says_how_it_goes_and_asks_nothing(self):
+        for args in ([], [SID], ["a.txt", f"{SID}:a.txt"], [f"{SID}:"], [":a.txt"], [f"{SID}:a", "b", "c"], [f"{SID}:/"],
+                     [f"{SID}:.."], ["--json", f"{SID}:a"]):
+            self.assertEqual(self.cli("cp", *args, cwd=self.folder())[0], 2, args)
+        self.assertEqual(self.api.seen, [])
 
 
 if __name__ == "__main__":

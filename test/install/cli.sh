@@ -30,6 +30,8 @@ tf_pty() {
     env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh -c 'sh "$0" setup > "$HOME/out" 2>&1' "$SCRIPT" \
     || { cat "$HOME/out"; return 1; }
 }
+not_ok() { ! "$@"; }
+fails_sh() { ! sh -c "$1" sh "$2" > "$HOME/out" 2>&1; }   # <script> <its $1>
 says() { grep -q "$1" "$HOME/out"; }
 not_in() { ! grep -q "$@"; }
 OC=opencode/opencode.json
@@ -155,6 +157,151 @@ cli_home; TENSORFACTORY_BASE_URL=https://example.test/v1 sh "$SCRIPT" status > "
 check "other host: says the key is sent there" says 'your API key is sent there'
 cli_home; tf status
 check "own host: no note" not_in 'is sent there' "$HOME/out"
+# over http only to this computer, and nothing is asked before that is checked
+for url in http://example.test/v1 http://localhost.example.test/v1 http://localhost:x@example.test/v1 https://tensorfactory.ai@example.test/v1; do
+  cli_home
+  TENSORFACTORY_BASE_URL=$url
+  check "base URL $url: refused" fails status
+  check "base URL $url: says why" grep -qE 'Use HTTPS for|plain address without' "$HOME/out"
+done
+for url in http://localhost:9/v1 http://127.0.0.1:9/v1 'http://[::1]:9/v1'; do
+  cli_home
+  TENSORFACTORY_BASE_URL=$url
+  tf status
+  check "base URL $url: taken, with the note" says 'your API key is sent there'
+done
+# one run at a time: a second one waits for the first, and nobody but the run that made the lock takes it away
+no_lock() { for f in "$LOCK" "$LOCK".*; do if [ -e "$f" ] || [ -L "$f" ]; then return 1; fi; done; }
+# setups <name>: two at the same moment. When a case fails it shows what both said. Each has the lock for half a second at
+# least, so the second comes while the first has it, also on a slow computer.
+setups() {
+  # shellcheck disable=SC2016  # for the script it writes
+  printf '#!/bin/sh\nsleep 0.5\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+  sh "$SCRIPT" setup aider > "$HOME/one" 2>&1 & one=$!
+  sh "$SCRIPT" setup aider > "$HOME/two" 2>&1 & two=$!
+  good=0; if wait "$one"; then good=1; fi; if wait "$two"; then good=$((good + 1)); fi
+  { echo '-- one:'; cat "$HOME/one"; echo '-- two:'; cat "$HOME/two"; } > "$HOME/out"
+  check "$1: one waited for the other" grep -q 'Waiting for it' "$HOME/one" "$HOME/two"
+}
+for round in 1 2 3 4 5 6; do
+  cli_home; LOCK=$CONF/tensorfactory.lock
+  # the mkdir of Ubuntu 26.04 says yes to both of two that start at once: this one does every time
+  # shellcheck disable=SC2016  # for the script it writes
+  [ "$round" -lt 4 ] || { printf '#!/bin/sh\n/bin/mkdir "$@" 2>/dev/null || { for d; do :; done; [ -d "$d" ]; }\n' > "$HOME/bin/mkdir"; chmod +x "$HOME/bin/mkdir"; }
+  printf 'auto-commits: false\n' > "$HOME/.aider.conf.yml"; cp "$HOME/.aider.conf.yml" "$HOME/before"
+  setups "two setups at once, round $round"
+  check "two setups at once, round $round: both end well" [ "$good" = 2 ]
+  check "two setups at once, round $round: no lock left" no_lock
+  check "two setups at once, round $round: undo runs" tf uninstall aider
+  check "two setups at once, round $round: undo brings the file back" same "$HOME/.aider.conf.yml" "$HOME/before"
+done
+# a setup that is stopped takes its lock away: Ctrl-C, kill, and a closed terminal window. The curl it waits for sends it
+cli_home; LOCK=$CONF/tensorfactory.lock
+printf 'auto-commits: false\n' > "$HOME/.aider.conf.yml"; cp "$HOME/.aider.conf.yml" "$HOME/before"
+# shellcheck disable=SC2016  # for the scripts it writes
+printf '#!/bin/sh\n[ ! -e "$HOME/tensorfactory-pid" ] || { ls "$HOME/.config/tensorfactory.lock" > "$HOME/had"; kill -"$SIGNAL" "$(cat "$HOME/tensorfactory-pid")"; }\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+export SIGNAL
+for SIGNAL in HUP INT TERM; do
+  rm -f "$HOME/had"
+  # shellcheck disable=SC2016  # the inner sh's own number
+  check "stopped by $SIGNAL: ends" fails_sh 'echo "$$" > "$HOME/tensorfactory-pid"; exec sh "$1" setup aider' "$SCRIPT"
+  check "stopped by $SIGNAL: it had the lock" [ -s "$HOME/had" ]
+  check "stopped by $SIGNAL: no lock left" no_lock
+  check "stopped by $SIGNAL: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
+done
+rm "$HOME/bin/curl" "$HOME/tensorfactory-pid"
+# nobody reads what it says any more (tf --yes | head -1): dash ended at the next word then, without cleaning up, so it runs
+# in dash here. Python hands the signal on as it is in a terminal: some CI runners start their steps with it turned off
+fake_tool codex
+"$PY" -c 'import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))' "$(command -v dash || command -v sh)" "$SCRIPT" --yes 2>&1 | :
+check "nobody reads it: no lock left" no_lock
+rm -f "$LOCK" "$HOME/bin/codex"; check "nobody reads it: the next setup works" tf setup aider
+tf uninstall aider
+# stopped as its record begins, by a mkdir that says so to the setup: when the folder is there, and when the empty list of
+# files is too. A first setup leaves nothing that stops the next one, and a setup from before comes back whole
+# shellcheck disable=SC2016  # for the script it writes
+printf '#!/bin/sh\n/bin/mkdir "$@" || exit\ncase "$*" in *installs/aider) [ "$MOMENT" = folder ] || : > "$HOME/.config/tensorfactory/installs/aider/manifest"; : > "$HOME/told"; kill -TERM "$PPID" ;; esac\n' > "$HOME/told-mkdir"; chmod +x "$HOME/told-mkdir"
+export MOMENT
+for MOMENT in folder list; do
+  cp "$HOME/told-mkdir" "$HOME/bin/mkdir"
+  check "stopped at the $MOMENT of its record: ends" fails setup aider
+  check "stopped at the $MOMENT of its record: it was told" [ -e "$HOME/told" ]
+  rm -f "$HOME/bin/mkdir" "$HOME/told"
+  check "stopped at the $MOMENT of its record: nothing changed" same "$HOME/.aider.conf.yml" "$HOME/before"
+  check "stopped at the $MOMENT of its record: the next setup works" sh "$SCRIPT" setup aider
+  rm -rf "$CONF/tensorfactory/installs/aider"; cp "$HOME/before" "$HOME/.aider.conf.yml"; tf setup aider
+  cp "$HOME/.aider.conf.yml" "$HOME/ours"; cp -R "$CONF/tensorfactory" "$HOME/state"; cp "$HOME/told-mkdir" "$HOME/bin/mkdir"
+  # in dash, where a rollback that reads a list that is not there ends half-way. The sh of macOS goes on
+  # shellcheck disable=SC2016  # the inner sh's own words
+  check "set up before, stopped at the $MOMENT: ends" fails_sh 'exec "$(command -v dash || command -v sh)" "$1" setup aider --model deepseek/deepseek-v4.1-flash' "$SCRIPT"
+  check "set up before, stopped at the $MOMENT: it was told" [ -e "$HOME/told" ]
+  rm -f "$HOME/bin/mkdir" "$HOME/told"
+  check "set up before, stopped at the $MOMENT: the tool's file is as before" same "$HOME/.aider.conf.yml" "$HOME/ours"
+  check "set up before, stopped at the $MOMENT: and so is our record" diff -r "$CONF/tensorfactory" "$HOME/state"
+  rm -rf "$HOME/state"; tf uninstall aider
+done
+# the window is closed: at a question, where the terminal has to be set right again and is gone, and while a tool that was
+# set up before is changed, which must be undone whole
+closed() { "$PY" "$ROOT/test/install/pty_run.py" /dev/null "$HOME/tty-out" -- env TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh "$SCRIPT" "$@"; }
+fake_tool codex; export PTY_CLOSE='Codex CLI'
+check "window closed at a question: ends" not_ok closed setup
+check "window closed at a question: it was asked" grep -q 'Codex CLI' "$HOME/tty-out"
+check "window closed at a question: no lock left" no_lock
+tf setup aider; cp "$HOME/.aider.conf.yml" "$HOME/before"; cp -R "$CONF/tensorfactory" "$HOME/state"
+# shellcheck disable=SC2016  # for the script it writes
+printf '#!/bin/sh\n{ echo half-way > /dev/tty; } 2>/dev/null\n/bin/sleep 1\nexec /bin/date "$@"\n' > "$HOME/bin/date"; chmod +x "$HOME/bin/date"
+PTY_CLOSE=half-way
+check "window closed half-way: ends" not_ok closed setup aider --model deepseek/deepseek-v4.1-flash
+check "window closed half-way: it was half-way" grep -q half-way "$HOME/tty-out"
+check "window closed half-way: the tool's file is as before" same "$HOME/.aider.conf.yml" "$HOME/before"
+check "window closed half-way: and so is our record" diff -r "$CONF/tensorfactory" "$HOME/state"
+check "window closed half-way: no lock left" no_lock
+unset PTY_CLOSE; rm "$HOME/bin/date"; rm -rf "$HOME/state"
+# a lock that is there and stays: another run's, one left by kill -9 with or without words in it, and one we can't read. Two
+# at once wait, stop and name it, and touch neither it nor what is set up.
+tf setup aider
+cp "$HOME/.aider.conf.yml" "$HOME/before"; cp -R "$CONF/tensorfactory" "$HOME/state"
+printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
+stays() {   # <what>: the lock is there
+  setups "$1"
+  check "$1: nobody goes in" [ "$good" = 0 ]
+  check "$1: says what to delete" says "If none is running, delete $LOCK and run me again."
+  check "$1: nothing set up is touched" diff -r "$CONF/tensorfactory" "$HOME/state"
+  check "$1: nor the tool's own file" same "$HOME/.aider.conf.yml" "$HOME/before"
+}
+echo "$$" > "$LOCK"; stays "a lock"; check "a lock: stays" grep -qx "$$" "$LOCK"
+/bin/sleep 0 & gone=$!; wait "$gone"   # the number of a run that has ended
+echo "$gone" > "$LOCK"; : > "$LOCK.next"; touch -t 202601010000 "$LOCK" "$LOCK.next"
+stays "an old lock with a .next"; check "an old lock with a .next: stays" grep -qx "$gone" "$LOCK"; check "and so does .next" [ -e "$LOCK.next" ]; rm "$LOCK.next"
+: > "$LOCK"; stays "an empty lock"; check "an empty lock: stays" [ -e "$LOCK" ]
+echo "$$" > "$LOCK"; chmod 000 "$LOCK"; stays "a lock we can't read"; chmod 600 "$LOCK"; check "a lock we can't read: stays" grep -qx "$$" "$LOCK"; rm "$LOCK"
+# a link or a folder in the lock's place: refused at once, and it stays
+echo 'not ours' > "$HOME/mine"
+for target in "$HOME/mine" /dev/null "$HOME/nothing" folder; do
+  if [ "$target" = folder ]; then mkdir "$LOCK"; else ln -s "$target" "$LOCK"; fi
+  what="${target##*/} in the lock's place"
+  check "$what: stops" fails setup aider
+  check "$what: says which file" says "$LOCK isn't a plain file"
+  check "$what: at once" not_in 'Waiting for it' "$HOME/out"
+  if [ "$target" = folder ]; then check "$what: stays" rmdir "$LOCK"; else check "$what: stays" [ "$(readlink "$LOCK")" = "$target" ]; rm "$LOCK"; fi
+  check "$what: nothing left beside it" no_lock
+done
+check "what the link led to: unchanged" grep -qx 'not ours' "$HOME/mine"; check "and not made" absent "$HOME/nothing"
+check "in the lock's place: nothing set up is touched" diff -r "$CONF/tensorfactory" "$HOME/state"
+echo "$$" > "$LOCK"
+for words in 'uninstall aider' 'doctor --yes' 'mcp codex'; do
+  # shellcheck disable=SC2086  # the command and its words
+  check "a lock: $words stops" fails $words
+  check "a lock: $words says so" says 'Another TensorFactory setup is running, or one was cut off.'
+done
+check "a lock: status still answers" sh "$SCRIPT" status
+rm "$LOCK"; check "the lock deleted by hand: goes on" tf setup aider
+if [ "$(id -u)" != 0 ]; then
+  cli_home; LOCK=$CONF/tensorfactory.lock; mkdir -p "$CONF"; chmod 555 "$CONF"
+  check "a folder that takes no files: stops" fails setup aider
+  check "a folder that takes no files: says so" says "Couldn't write to $CONF"
+  chmod 755 "$CONF"
+fi
 # more tools than the 12-row window: the last row can still be picked
 cli_home; keys 'jjjjjjjjjjjjjj \nyn'
 tf setup
@@ -286,6 +433,22 @@ chmod +x "$HOME/bin/curl"; keys '\n\n\ny'
 tf setup
 check "login: polls again on pending, stops on approval" [ "$(paste -sd, "$HOME/polls")" = pending,approved ]
 check "login: saves the approved key" [ "$(cat "$CONF/tensorfactory/api_key")" = "$KEY" ]
+
+# a paste with more lines after `tf login`: the next lines answer neither of its two questions
+paste_after_login() {
+  PTY_AHEAD=$(printf '\ntf sandbox run\nls') PTY_WAIT=$1 "$PY" "$ROOT/test/install/pty_run.py" "$HOME/keys" "$HOME/tty-out" -- \
+    env TERM=xterm TF_TTY_IN=/dev/tty TF_TTY_OUT=/dev/tty sh "$SCRIPT" login
+}
+cli_home; unset TENSORFACTORY_API_KEY; keys 'n'
+cp "$API/cli-login.json" "$HOME/api/v1/cli/login"; cp "$API/cli-token-ok.json" "$HOME/api/v1/cli/token"
+mkdir -p "$CONF/tensorfactory"; printf 'tf_kept' > "$CONF/tensorfactory/api_key"; chmod 600 "$CONF/tensorfactory/api_key"
+check "login: a paste goes on after it" paste_after_login 'Replace the saved key'
+check "login: the paste doesn't replace the key" [ "$(cat "$CONF/tensorfactory/api_key")" = tf_kept ]
+rm "$CONF/tensorfactory/api_key"; keys 'my box\n'
+# shellcheck disable=SC2016  # the fake curl's script, expanded when it runs
+printf '#!/bin/sh\nfor a; do case $a in @*login-req.json) cp "${a#@}" "$HOME/asked" ;; esac; done\nexec /usr/bin/curl "$@"\n' > "$HOME/bin/curl"; chmod +x "$HOME/bin/curl"
+check "login: a paste goes on after it, no key yet" paste_after_login 'Name for this computer'
+check "login: the paste doesn't name this computer" jq_is "$HOME/asked" .machine 'my box'
 
 # rate limited while polling: back off and keep waiting (a 429 has no file:// form, so a fake curl answers it once)
 cli_home; fake_tool opencode; unset TENSORFACTORY_API_KEY

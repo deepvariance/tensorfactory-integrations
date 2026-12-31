@@ -34,17 +34,17 @@ With Node: `npx tensorfactory`.
 It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Every file it changes is
 backed up first. [All options](docs/install.md)
 
-It edits your tools' config files and saves a key file, so read it before you run it: [install.sh](install.sh). Or
-take a pinned copy from a [release](https://github.com/deepvariance/tensorfactory-integrations/releases), check it,
-read it, then run it:
+It edits your tools' config files and saves a key file, so read it before you run it:
 
 ```sh
-curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.1/install.sh
-curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.1/SHA256SUMS
-shasum -a 256 -c SHA256SUMS   # on Linux: sha256sum -c SHA256SUMS
+curl -fsSLo install.sh https://tensorfactory.ai/install.sh
 less install.sh
 sh install.sh
 ```
+
+The npm package runs the same script. npm shows the commit and the build
+[each version came from](https://www.npmjs.com/package/tensorfactory#provenance), and in a project that has the package,
+`npm audit signatures` checks both.
 
 ## Works with
 
@@ -104,9 +104,13 @@ tf sandbox run job.py --fast         # uploads job.py, runs it in a new sandbox,
 tf sandbox run --bg opencode         # starts OpenCode in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter       # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter          # another terminal in the same sandbox
+tf sandbox cp sleepy-otter:results   # copies that file or folder from /workspace to where you are
 tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
 tf sandbox rm sleepy-otter
 ```
+
+`tf sandbox cp` needs the program `tar` on your computer. macOS, Linux and Windows 10 or newer have it. It starts a stopped
+sandbox for the copy, which costs what the sandbox costs, and stops it again.
 
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
 stops. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead. A stopped sandbox

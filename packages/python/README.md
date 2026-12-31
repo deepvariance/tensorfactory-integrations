@@ -84,6 +84,9 @@ Once `generate` or `video` has started a run, a lost connection, a 429 or a 5xx 
 to 20 minutes, or 2 minutes when every answer is a 5xx. An error after the start has the run's id in `id`. Read an image with
 `tf.request("GET", f"/generations/{e.id}")` and a video with `tf.request("GET", f"/videos/{e.id}")`.
 
+When `generate` can't start a run, the error has the key it sent in `idempotency_key`. The run may have started all the same:
+the same call with that key answers it and never pays twice.
+
 ```python
 from tensorfactory import TensorFactoryError
 
@@ -158,7 +161,11 @@ tf sandbox run job.py   # uploads job.py, runs it in a new sandbox, then deletes
 tf sandbox run --bg opencode     # starts it in the background and prints the sandbox's name
 tf sandbox attach sleepy-otter   # goes into it. Ctrl-B, then D, leaves it running
 tf sandbox ssh sleepy-otter      # another terminal in the same sandbox
+tf sandbox cp sleepy-otter:results   # copies that file or folder from /workspace to where you are
 ```
+
+`tf sandbox cp` needs the program `tar` on your computer. macOS, Linux and Windows 10 or newer have it. It starts a stopped
+sandbox for the copy, which costs what the sandbox costs, and stops it again.
 
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
 stops. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead. A stopped sandbox

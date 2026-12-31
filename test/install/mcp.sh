@@ -178,6 +178,20 @@ for c in 'mcp --uninstall codex' 'mcp codex'; do
   check "codex, added to our entry, $c: the copy is named and is the file" \
     same "$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")" "$HOME/x"
 done
+# a server of theirs with a dot in its name isn't ours
+for theirs in '"tensorfactory.x"' "'tensorfactory.x'"; do
+  seed
+  printf '\n[mcp_servers.%s]\ncommand = "echo"\n' "$theirs" >> "$X"; cp "$X" "$HOME/x"
+  check "codex, their server $theirs: connects beside it" sh "$SCRIPT" mcp codex
+  tf mcp --uninstall codex
+  check "codex, their server $theirs: the file is back" same "$X" "$HOME/x"
+  tf mcp codex; printf '\n[mcp_servers.%s.env]\nA = "1"\n' "$theirs" >> "$X"
+  check "codex, their server $theirs: a second time" sh "$SCRIPT" mcp codex
+  check "codex, their server $theirs: ours is there once" [ "$(grep -cF "$T" "$X")" = 1 ]
+  tf mcp --uninstall codex
+  check "codex, their server $theirs: stays" [ "$(grep -cF "[mcp_servers.$theirs" "$X")" = 2 ]
+  check "codex, their server $theirs: no copy, our lines are as they were" [ "$(grep -c 'as it was just now' "$HOME/out")" = 0 ]
+done
 # a tool the user always allows: Codex saves it in a table under ours, wherever it is
 for c in 'mcp --uninstall codex' 'mcp codex' 'remove --yes'; do
   seed

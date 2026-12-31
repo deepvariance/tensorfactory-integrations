@@ -54,12 +54,12 @@ jobs:
           cat SHA256SUMS
 
   hosted-installer-drift:
-    # Warn, never fail, when https://tensorfactory.ai/install.sh is not the newest v* release's install.sh.
+    # Warn, never fail, when https://tensorfactory.ai/install.sh is not the install.sh of the newest published CLI.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The hosted install.sh is the latest release's
+      - name: The hosted install.sh is the newest CLI's
         run: sh scripts/check-hosted-installer.sh

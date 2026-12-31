@@ -3,21 +3,29 @@ npm package's lib/sandbox.js (SPEC.md §4.6), except the wording of network fail
 on Windows too.
 
 The key comes from TENSORFACTORY_API_KEY or the setup's key file and leaves this process only as the Authorization
-header of a request to the base URL (client.py). Nothing is retried: a create is not idempotent. run, attach and ssh
+header of a request to the base URL (client.py). Nothing is retried: a create is not idempotent. run, attach, ssh and cp
 talk to one program in the sandbox over a WebSocket (attach.py).
 """
 
 from __future__ import annotations
 
+import codecs
+import errno
 import json
 import math
 import os
+import posixpath
 import re
+import shutil
 import signal
+import stat
+import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, NoReturn
 
 from . import attach
@@ -64,6 +72,9 @@ NO_TMUX = "This sandbox was made before programs could run in the background. Ma
 # -u: the image sets no UTF-8 locale, and tmux would draw underscores for a program's lines and symbols.
 ATTACH = ["sh", "-c", f"command -v tmux >/dev/null || {{ echo '{NO_TMUX}'; exit 1; }}; tmux has-session -t =bg || "
           "{ echo 'Nothing was started in the background here.'; exit 1; }; exec tmux -u attach -t =bg"]
+# cp: packs one file or folder, under its own name, a link as what it points to. 66: there is none. 67: a link to /.
+PACK = ('[ -e "$0" ] || exit 66; p=$(realpath -- "$0") || exit 2; [ "$p" != / ] || exit 67; '
+        'cd -- "$(dirname -- "$p")" && exec tar -czf - -- "$(basename -- "$p")"')
 
 
 class Exit(Exception):
@@ -142,16 +153,20 @@ Commands:
                          A new terminal, bash unless you name a program
   exec <name> [--cwd <path>] [--timeout <s>] -- <command>...
                          Run one command, for scripts. For pipes or redirects: -- sh -c '<script>'
+  cp <name>:<path> [<here>]
+                         Copy a file or folder out of a sandbox to this computer, into the current folder unless you
+                         name a place. A path without a / at the start is in /workspace. A stopped sandbox is resumed
+                         for the copy and stopped again. This needs tar here: macOS, Linux and Windows have it
   create [options]       Make a sandbox and open it, as run does. In a script, or with --open none or --json,
                          it only prints it
   list, get <name>       Your sandboxes, or one of them
   stop, resume <name>    A stopped sandbox is not charged. Its files stay until it is deleted, which can be 7 days
-                         after it was made. A program in the background goes on after a resume. attach, ssh and
-                         run --in resume it first
+                         after it was made. A program in the background goes on after a resume. attach, ssh, cp
+                         and run --in resume it first
   rm <name>              Delete it
   settings               What a new sandbox gets without options, and its price
 
-<name> is a sandbox's name or its id. Every command but run, attach and ssh takes --json to print the API's answer unchanged.
+<name> is a sandbox's name or its id. Every command but run, attach, ssh and cp takes --json to print the API's answer unchanged.
 
 Sign in with: {n} login (or set TENSORFACTORY_API_KEY)
 API address: TENSORFACTORY_BASE_URL (default {DEFAULT_BASE_URL})
@@ -623,6 +638,172 @@ def upload(ctx: dict[str, Any], s: dict[str, Any], file: Path, remote: str) -> N
         raise Exit(1, f"Couldn't upload {clean(str(file))} to {remote} (exit {code}).")
 
 
+def taken(target: Path) -> Exit:
+    return Exit(1, f"{clean(str(target))} is there already. Name another place, or move it away.")
+
+
+def unwritten(target: Path, why: Any) -> Exit:
+    if isinstance(why, OSError):
+        why = errno.errorcode.get(why.errno or 0, str(why))
+    return Exit(1, f"Couldn't write {clean(str(target))}: {clean(why)}")
+
+
+def run_tar(*args: str) -> tuple[int | None, int, str]:
+    """Runs this computer's own tar. Answers its exit code (None: there is none here), how many lines it printed and the
+    first it said on stderr."""
+    if sys.platform == "win32":  # which would take a tar.exe in the current folder first
+        tar = [str(Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe"))]
+    elif sys.platform == "darwin":  # Apple's takes ._x for a part of x without this option, which GNU tar doesn't know
+        tar = ["/usr/bin/tar", "--options=!mac-ext"]
+    else:
+        tar = ["tar"]
+    try:
+        r = subprocess.run([*tar, *args], stdin=subprocess.DEVNULL, capture_output=True, check=False,
+                           env={**os.environ, "TAR_OPTIONS": ""})  # it could switch GNU tar's care off
+    except OSError:
+        return None, 0, ""
+    said = r.stderr.decode("utf-8", "replace").strip().split("\n")[0]
+    return r.returncode, r.stdout.count(b"\n"), said or "tar was ended"
+
+
+def open_up(top: Path) -> tuple[int, Path | None, Callable[[], None]]:
+    """Goes through what cp unpacked, never through a link, with every folder open to its owner: one of a sandbox can be
+    read-only or closed. Answers how many files, folders and links there are, the first that is something else (a pipe),
+    and `close`, which gives the folders their rights back."""
+    todo, opened, count = [str(top)], [], 0
+    odd = None
+    while todo:
+        file = todo.pop()
+        mode = os.lstat(file).st_mode
+        count += 1
+        if stat.S_ISDIR(mode):
+            if mode & 0o700 != 0o700:
+                os.chmod(file, mode & 0o777 | 0o700)
+                opened.append((file, mode & 0o777))
+            todo += [os.path.join(file, name) for name in os.listdir(file)]
+        elif not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+            odd = odd or Path(file)
+
+    def close() -> None:
+        for file, mode in reversed(opened):
+            os.chmod(file, mode)
+
+    return count, odd, close
+
+
+def place(source: Path, target: Path) -> None:
+    """Moves a file or folder to `target`, but never over what came there since cp looked: a rename would replace a
+    file."""
+    mode = os.lstat(source).st_mode
+    if stat.S_ISDIR(mode):
+        if os.path.lexists(target):
+            raise taken(target)
+        source.chmod(0o700)  # a read-only folder can't be moved
+        source.rename(target)
+        target.chmod(mode & 0o777)
+        return
+    try:
+        try:
+            os.link(source, target)
+        except FileExistsError:
+            raise
+        except OSError:  # a disk without hard links, such as a USB stick
+            new = open(target, "xb")
+            try:
+                with new, open(source, "rb") as f:
+                    shutil.copyfileobj(f, new)
+                shutil.copymode(source, target)
+            except BaseException:
+                target.unlink()
+                raise
+    except FileExistsError:
+        raise taken(target) from None
+
+
+def can_copy(target: Path) -> None:
+    """What can stop a copy on this computer, asked before a stopped sandbox is started for it."""
+    try:
+        os.rmdir(tempfile.mkdtemp(prefix=".tf-cp-", dir=target.parent))
+    except OSError as e:
+        raise unwritten(target, e) from None
+    if run_tar("--version")[0] is None:
+        raise Exit(1, "cp needs the program tar on this computer.")
+
+
+class PlainStderr:
+    """Our stderr for a sandbox's words: only text and line ends, so they can't work the terminal, its clipboard for
+    one."""
+
+    def __init__(self) -> None:
+        self.utf8 = codecs.getincrementaldecoder("utf-8")("replace")
+        self.buffer = self  # attach.py writes a stream's bytes to this
+
+    def write(self, data: bytes) -> None:
+        sys.stderr.write(re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", "", self.utf8.decode(data)))
+
+    def flush(self) -> None:
+        sys.stderr.flush()
+
+
+def download(ctx: dict[str, Any], s: dict[str, Any], remote: str, target: Path) -> int:
+    """Copies `remote` out of the sandbox to `target`, which does not exist yet. The sandbox packs it, and this computer's
+    tar unpacks it in a new folder beside the target, so nothing you have is touched and a copy cut off leaves nothing.
+    What comes is not trusted: tar writes nothing outside that folder, and only one file or folder is taken, of files,
+    folders and links, and only when each name in the archive is there: a disk can take A and a for one."""
+    tmp = None
+    try:
+        ctx["open"] = True
+        if ctx["halted"]:
+            return ctx["halted"]
+        tmp = Path(tempfile.mkdtemp(prefix=".tf-cp-", dir=os.path.abspath(target.parent)))
+        archive, files = tmp / "archive", tmp / "files"
+        frame = {"type": "start", "command": "sh", "args": ["-c", PACK, remote], "tty": False}
+        with open(archive, "wb") as f:
+            result = attach.run(connect_attach(ctx, s["id"]), frame, None, SimpleNamespace(buffer=f), PlainStderr())
+        if result is not None and result[0] == "closed":
+            raise unwritten(target, result[1])
+        code = outcome(s, result)
+        if code == 66:
+            raise Exit(1, f"There is no {clean(remote)} in sandbox {label(s)}.")
+        if code == 67:
+            raise Exit(1, f"{clean(remote)} is a link to the whole sandbox. cp needs a file or a folder.")
+        if code not in (0, 1):  # 1: a file changed while tar read it
+            raise Exit(1, f"Couldn't copy {clean(remote)} (exit {code}).")
+        files.mkdir()
+        own = ["--no-same-owner", "--no-same-permissions"] if hasattr(os, "getuid") and os.getuid() == 0 else []
+        here, names, said = run_tar("-tzf", str(archive))
+        if here == 0:
+            here, _, said = run_tar("-xzf", str(archive), *own, "-C", str(files))
+        if here != 0:
+            raise unwritten(target, said)
+        got = list(files.iterdir())
+        if len(got) != 1 or got[0].is_symlink():
+            raise Exit(1, f"The sandbox sent something else than {clean(remote)}. Nothing was saved.")
+        count, odd, close = open_up(got[0])
+        if odd:
+            raise Exit(1, f"{clean(str(odd.relative_to(files)))} is no file, folder or link. Nothing was saved.")
+        if count != names:
+            raise Exit(1, f"{clean(remote)} has names that this computer's disk can't tell apart, such as A and a. "
+                          "Nothing was saved.\nPack it in the sandbox and copy the archive.")
+        close()
+        place(got[0], target)
+        if code == 1:
+            sys.stderr.write("Some files changed while they were copied. Copy again when nothing writes to them.\n")
+        return 0
+    except KeyboardInterrupt:
+        return ctx["halted"]
+    except OSError as e:
+        raise unwritten(target, e) from None
+    finally:
+        ctx["open"] = False
+        if tmp is not None:
+            try:
+                open_up(tmp)
+                shutil.rmtree(tmp)
+            except (OSError, RecursionError):
+                sys.stderr.write(f"Couldn't delete {clean(str(tmp))}, a copy that is not whole.\n")
+
+
 def run_program(ctx: dict[str, Any], s: dict[str, Any], p: dict[str, Any]) -> int:
     """Runs one program without a tty: its stdout and stderr go to ours, our stdin goes to it when it is not a
     terminal. Answers its exit code, or ctx["halted"] when a signal ended it (guarded)."""
@@ -1012,6 +1193,44 @@ def cmd_ssh(ctx: dict[str, Any], args: list[str]) -> int | str:
     return open_terminal(ctx, running(ctx, name), words)
 
 
+def cmd_cp(ctx: dict[str, Any], args: list[str]) -> int | str:
+    values, positionals = parse(args, {})
+    if values.get("help"):
+        return help_text()
+    if values.get("json"):
+        raise usage_error("cp takes no --json.")
+    name, _, there = (positionals[0] if positionals else "").partition(":")
+    if len(positionals) > 2 or not name or not there:
+        raise usage_error("cp copies out of a sandbox to this computer."
+                          f"{steps(('For example', f'{me()} sandbox cp <name>:results'))}\n")
+    remote = "/" + posixpath.normpath(posixpath.join("/workspace", there)).lstrip("/")
+    if remote == "/":
+        raise usage_error("cp needs a file or a folder, not the whole sandbox.")
+    to = (positionals[1] if len(positionals) > 1 else "") or "."
+    target = Path(os.path.normpath(os.path.join(to, posixpath.basename(remote))) if os.path.isdir(to)
+                  else os.path.abspath(to))
+    if os.path.lexists(target):
+        raise taken(target)
+    if not os.path.isdir(target.parent):
+        raise Exit(1, f"There is no folder {clean(str(target.parent))}.")
+    ctx["client"] = connect()
+    can_copy(target)
+    s = running(ctx, name)
+
+    def work() -> int:
+        try:
+            code = download(ctx, s, remote, target)
+            if code == 0:
+                sys.stdout.write(f"Saved {clean(str(target))}\n")
+            return code
+        finally:
+            if ctx["started"]:
+                stop_soon(ctx, s, f"{me()} sandbox ssh {label(s)}")
+            ctx["started"] = None  # said there
+
+    return guarded(ctx, "", work)
+
+
 def change(command: str, method: str, suffix: str) -> Callable[[dict[str, Any], list[str]], int | str]:
     def run(ctx: dict[str, Any], args: list[str]) -> int | str:
         values, positionals = parse(args, {})
@@ -1055,6 +1274,7 @@ COMMANDS = {
     "get": cmd_get,
     "exec": cmd_exec,
     "ssh": cmd_ssh,
+    "cp": cmd_cp,
     "stop": change("stop", "POST", "/stop"),
     "resume": change("resume", "POST", "/resume"),
     "rm": change("rm", "DELETE", ""),

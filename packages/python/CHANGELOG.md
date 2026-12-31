@@ -2,6 +2,19 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.9.0 (2026-12-31)
+
+- New: `tf sandbox cp sleepy-otter:results` copies a file or folder out of a sandbox to your computer. It never writes over
+  something you have. A stopped sandbox is started for the copy and stopped again.
+- New: `generate()` tries again for up to a minute when the start of a run fails on the way, always under one key, so it
+  never pays twice. Without any answer it gives up after 4 minutes. The error has the key in `idempotency_key`. Give it to
+  `generate()` when you call it again for the same image.
+- Fixed: two setups at the same time could leave a tool that `tf uninstall` couldn't undo. The second one waits now.
+- Fixed: in a paste with more lines after `tf login`, the next line answered its question and replaced your key.
+- Changed: on macOS and Linux, `TENSORFACTORY_BASE_URL` takes plain `http` only for this computer, as on Windows.
+- Fixed: `tf mcp codex` stopped when Codex has a server of yours with a name like `"tensorfactory.x"`.
+- Changed: when you connect Codex a second time, the message says what stays and what is only in the copy.
+
 ## 0.8.0 (2026-12-30)
 
 - New: `tf mcp` connects Claude Code, Codex CLI, Cursor or VS Code to the TensorFactory MCP server, so your assistant can

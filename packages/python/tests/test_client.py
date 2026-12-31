@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import unittest
 import urllib.error
 import uuid
@@ -350,6 +351,43 @@ class ClientTest(unittest.TestCase):
             self.tf.video("v", self.tmp / "clip.mp4", prompt="p")
         self.assertEqual(((self.tmp / "clip.mp4").read_bytes(), pauses[3:]), (b"mp4bytes", [1, 2, 4]))
 
+    def test_a_start_that_fails_on_the_way_is_tried_again_under_one_key(self):
+        pauses = self.clock()
+        bad = (502, {"Content-Type": "text/html"}, b"<html>Bad gateway</html>")
+        slow = (429, {}, {"error": {"type": "rate_limited", "message": "slow down", "retry_after_s": 3}})
+        self.api.routes[("POST", "/v1/generations")] = steps(bad, slow, (202, {}, {**GEN, "status": "done"}))
+        self.assertEqual(self.tf.generate("m", prompt="p")["id"], "gen-1")
+        self.assertEqual(len({p["headers"]["Idempotency-Key"] for p in self.api.seen}), 1)
+        self.assertEqual((len(self.api.seen), pauses), (3, [1, 3]))
+        # the caller's own key, and an end after a minute
+        for answer in (bad, slow):
+            self.api.seen.clear()
+            pauses.clear()
+            self.api.routes[("POST", "/v1/generations")] = steps(answer)
+            with self.assertRaises(TensorFactoryError) as raised:
+                self.tf.generate("m", prompt="p", idempotency_key="job-7")
+            self.assertEqual({p["headers"]["Idempotency-Key"] for p in self.api.seen}, {"job-7"})
+            self.assertEqual(raised.exception.idempotency_key, "job-7")
+            self.assertTrue(tf_client.RETRY_START_S - 4 <= sum(pauses) <= tf_client.RETRY_START_S, sum(pauses))
+        # no answer at all: heard of after START_S, not after the client's 30 minutes
+        held = threading.Event()
+        self.addCleanup(held.set)
+        self.api.routes[("POST", "/v1/generations")] = lambda r: (held.wait(20), (202, {}, GEN))[1]
+        with mock.patch.object(tf_client, "START_S", 0.2), mock.patch.object(tf_client, "RETRY_START_S", 0):
+            with self.assertRaises(TensorFactoryError) as raised:
+                self.tf.generate("m", prompt="p")
+        held.set()
+        # it may have started: the caller gets the key that finds it, also one we made
+        lost, sent = raised.exception, self.api.seen[-1]["headers"]["Idempotency-Key"]
+        self.assertEqual((lost.type, lost.idempotency_key), ("timeout", sent))
+        self.assertIn(f"idempotency_key={sent!r}", str(lost))
+        # refused: said at once
+        self.api.seen.clear()
+        self.api.routes[("POST", "/v1/generations")] = ok({"error": {"type": "invalid_request", "message": "No."}}, 400)
+        with self.assertRaises(TensorFactoryError) as raised:
+            self.tf.generate("m", prompt="p")
+        self.assertEqual((len(self.api.seen), str(raised.exception)), (1, "400: No."))
+
     def test_a_download_that_breaks_off_is_fetched_again(self):
         self.clock()
         done = {**GEN, "status": "done", "result": {"outputs": [{"url": self.api.origin + "/files/a.png?sig=x"}]}}
@@ -390,11 +428,11 @@ class ClientTest(unittest.TestCase):
                     self.assertTrue(gives_up_after - 4 <= sum(pauses) <= gives_up_after, sum(pauses))
                     self.assertEqual([r["method"] for r in self.api.seen].count("POST"), 1)
 
-    def test_calls_that_start_nothing_still_fail_at_once(self):
+    def test_calls_without_a_key_that_starts_nothing_twice_still_fail_at_once(self):
         pauses = self.clock()
-        self.api.routes[("POST", "/v1/generations")] = ok({"error": {"message": "No."}}, 502)
+        self.api.routes[("POST", "/v1/videos")] = ok({"error": {"message": "No."}}, 502)
         self.api.routes[("GET", "/files/a.png")] = ok(b"", 502)
-        for call in (lambda: self.tf.generate("m", prompt="p"),
+        for call in (lambda: self.tf.video("m", self.tmp / "a.mp4", prompt="p"),
                      lambda: self.tf.download(self.api.origin + "/files/a.png", self.tmp / "a.png")):
             self.api.seen.clear()
             with self.assertRaises(TensorFactoryError) as e:

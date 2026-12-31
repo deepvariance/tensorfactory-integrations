@@ -192,7 +192,35 @@ record_fix() {
 }
 # Run before choosing tools or writing a shared key, not in the rollback of an in-progress setup.
 require_records() {
+  one_at_a_time
   for tool in $TOOLS; do record_ok "$tool" || die "$(record_fix)"; done
+}
+
+# one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
+# written, so it waits, 10 s at most, and then stops. Only the run that made $LOCK deletes it. After kill -9 or a power cut
+# a person does, and one who deletes a lock that is in use lets a second run in. Every way to take it over that we tried
+# let two runs in at some moment, and that costs a settings file.
+LOCK=$TF_DIR.lock LOCKED=''
+# take_lock: the shell makes the file itself (noclobber), so only one run can. The mkdir of Ubuntu 26.04 says yes to both of
+# two that start at once.
+take_lock() {
+  set -C
+  { { LOCKED=1; } > "$LOCK"; } 2>/dev/null || :
+  set +C
+  [ -n "$LOCKED" ]
+}
+one_at_a_time() {
+  [ -z "$LOCKED" ] || return 0
+  mkdir -p "$CONF_HOME"
+  [ -w "$CONF_HOME" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
+  # a link to /dev/null would let everyone in
+  if [ -L "$LOCK" ] || { [ -e "$LOCK" ] && [ ! -f "$LOCK" ]; }; then die "$LOCK isn't a plain file, so I can't use it. Delete it or move it away, then run me again."; fi
+  tries=0
+  until take_lock; do
+    [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running, or one was cut off. If none is running, delete $LOCK and run me again."
+    [ "$tries" -gt 0 ] || say "Another TensorFactory setup is running. Waiting for it."
+    tries=$((tries + 1)); sleep 1
+  done
 }
 
 # Only after confirmation, before this particular folder is reused or deleted. Leave other tools' copies in place.
@@ -208,11 +236,14 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/tensorfactory.XXXXXX")
 # On any exit: put the terminal back, drop temp files, and a key this run saved if no tool ended up set up with it.
 # Each tool is set up in a subshell that rolls back only that tool when it stops halfway (run_tool).
 cleanup() {
+  # To the end, whatever fails: when the window is closed the terminal is gone, and more than one signal comes.
+  set +e; trap '' HUP INT PIPE TERM
   tty_restore
   # Revoking a key made during a cancelled sign-in still needs the private temp directory.
   if [ -n "$KEY_CREATED" ] && [ ! -d "$TF_DIR/installs" ]; then drop_key; fi
   rm -rf "$TMP"
   rmdir "$TF_DIR" 2>/dev/null || true
+  [ -z "$LOCKED" ] || rm -f "$LOCK"
 }
 # The key file is ours only if this script made it (KEY_OWNED marks that); a key the user put there stays.
 KEY_CREATED=''
@@ -233,7 +264,8 @@ drop_key() {
   rm -f "$KEY_FILE" "$KEY_OWNED" "$KEY_INFO"
 }
 trap cleanup EXIT
-trap 'exit 1' INT TERM
+# The first one shuts out the rest: a closed window sends two, and the second could end the run before cleanup's first line
+trap 'trap "" HUP INT PIPE TERM; exit 1' HUP INT PIPE TERM
 umask 077
 
 # ---------- the terminal ----------
@@ -255,6 +287,16 @@ tty_open() {
 raw_on() { if [ -n "$TTY_SAVED" ]; then stty -icanon -echo min 1 time 0 <&3 2>/dev/null || :; printf '\033[?25l' >&4; fi; }
 raw_off() { if [ -n "$TTY_SAVED" ]; then stty "$TTY_SAVED" <&3 2>/dev/null || :; printf '\033[?25h' >&4; fi; }
 tty_restore() { if [ -n "$TTY_OPEN" ]; then raw_off; if [ -t 3 ]; then stty echo <&3 2>/dev/null || :; fi; fi; }
+# drop_typed: before a question of `login`, forgets what was typed ahead of it: a terminal types a paste line by line,
+# and the next line would say yes to a new key, or name this computer
+drop_typed() {
+  [ "$CMD" = login ] || return 0
+  tty_open
+  [ -t 3 ] && typed=$(stty -g <&3 2>/dev/null) || return 0
+  stty -icanon -echo min 0 time 0 <&3 2>/dev/null || :
+  while [ -n "$(read_byte)" ]; do :; done
+  stty "$typed" <&3 2>/dev/null || :
+}
 LIVE=''
 tick() { paint 32 '✓'; }
 cross() { paint 31 '✗'; }
@@ -623,6 +665,7 @@ login() {
   host=$(hostname 2>/dev/null || uname -n); host=${host%%.*}
   machine=$(printf '%s' "$host" | tr -cd 'A-Za-z0-9._ -' | cut -c1-40)
   if can_ask; then
+    drop_typed
     ask_line 'Name for this computer (shown on the new key)' "${machine:-my-computer}"
     machine=$(printf '%s' "$ANSWER" | tr -cd 'A-Za-z0-9._ -' | cut -c1-40)
   fi
@@ -1119,7 +1162,7 @@ install_pi() {
 # (`mcp_servers = { ... }`), which nothing can be added to. Codex doesn't start when we define it a second time.
 toml_names() {
   [ -e "$1" ] && no_bom "$1" | awk -v t="$2" '
-    { gsub(/[[:space:]"\047]/, "") }
+    { gsub(/["\047]tensorfactory\.[^"\047]*["\047]/, "other"); gsub(/[[:space:]"\047]/, "") }   # "tensorfactory.x" is another name
     /^\[/ { sub(/#.*/, ""); at = $0; if (index($0, "[" t ".tensorfactory]") == 1 || index($0, "[" t ".tensorfactory.") == 1) f = 1 }
     at == "" && (index($0, t "=") == 1 || index($0, t ".tensorfactory=") == 1 || index($0, t ".tensorfactory.") == 1) { f = 1 }
     at == "[" t "]" && (index($0, "tensorfactory=") == 1 || index($0, "tensorfactory.") == 1) { f = 1 }
@@ -1261,7 +1304,7 @@ toml_where() {
     *) own='^model_context_window[[:space:]]*=' ;;
   esac
   if [ "$(grep -cF "$BEGIN_MARK" "$1")" != "$want" ] ||
-    grep -qE "^$sp\\[$sp$quo$t$quo$sp\\.$sp${quo}tensorfactory$quo${sp}[].]" "$2"; then whole=1; fi
+    grep -qE "^$sp\\[$sp$quo$t$quo$sp\\.$sp(tensorfactory|\"tensorfactory\"|'tensorfactory')${sp}[].]" "$2"; then whole=1; fi
 }
 toml_rest() {
   awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v all="$whole" -v own="$own" -v url="$MCP_URL" '
@@ -1530,7 +1573,8 @@ keep_setup() {
 }
 # take_back: the end of a setup that failed. What it wrote goes, and the setup from before comes back as it was.
 take_back() {
-  if [ -n "$INSTALLING" ]; then INSTALLING=''; seal; uninstall > /dev/null 2>&1 || true; fi
+  trap '' HUP INT PIPE TERM   # a second one must not stop it half-way
+  if [ -n "$INSTALLING" ]; then INSTALLING=''; [ ! -e "$MANIFEST" ] || seal; uninstall > /dev/null 2>&1 || true; fi
   [ -n "$WAS" ] || return 0
   row=0
   while IFS='	' read -r p _; do
@@ -1550,7 +1594,7 @@ run_tool() {
     set -e
     state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' INT TERM
+    trap 'trap "" HUP INT PIPE TERM; exit 1' HUP INT PIPE TERM
     # Set up before: ours comes out and goes in again, so the same command brings models added since, or another --model.
     # Without one it keeps the model picked in the tool, else the one of the last setup, while that is still listed.
     if [ -s "$MANIFEST" ]; then
@@ -1561,10 +1605,10 @@ run_tool() {
       # shellcheck disable=SC2030,SC2031  # on purpose: the model is this tool's alone, not the next one's
       if [ -z "$ASKED" ] && [ -n "$had" ] && [ "$had" != "$MODEL" ] && listed "$had"; then MODEL=$had; pick_model; fi
     fi
+    INSTALLING=1   # first, so that a stop from here on takes the folder away again
     mkdir -p "$STATE"; : > "$MANIFEST"
     GOOSE_HINT='' OMP_HINT='' HERMES_HINT='' COUNT=''
     if ! one_model "$TOOL" && [ "$TOOL" != hermes ]; then COUNT=$(count_all); fi   # how many models its own list gets
-    INSTALLING=1
     "install_$TOOL"
     [ "$COUNT" != 1 ] || COUNT=''
     seal
@@ -2132,15 +2176,15 @@ mcp_in() {
     set -e
     state_of "mcp-$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
-    trap 'exit 1' INT TERM
+    trap 'trap "" HUP INT PIPE TERM; exit 1' HUP INT PIPE TERM
     [ "$1" != claude ] || have claude || die "Claude Code isn't on this computer (no claude command). Install it first."
     if [ -s "$MANIFEST" ]; then
       prepare_undo || exit 1
       [ "$1" = claude ] || keep_setup   # Claude Code's entry isn't in a file we could put back
       uninstall repair > /dev/null; made=$archive
     fi
+    INSTALLING=1   # first, so that a stop from here on takes the folder away again
     mkdir -p "$STATE"; : > "$MANIFEST"
-    INSTALLING=1
     echo '[]' > "$TMP/all.json"   # jq_set also hands a tool the models
     case $1 in codex) c=${CODEX_HOME:-$HOME/.codex}/config.toml ;; *) c=$(mcp_file "$1") ;; esac
     if mcp_named "$c"; then
@@ -2167,12 +2211,13 @@ mcp_in() {
       cursor) next='Restart Cursor to use it' ;; vscode) next='To check it, run "MCP: List Servers" in VS Code' ;;
     esac
     # Only Codex has a file we cut in; it saves what the user picks for our server beside our lines
-    [ -z "$copies" ] || say "Our server in Codex was changed since. It is new again: what was set for it, such as a tool you always allow, is only in the copy:$copies" >&2
+    [ -z "$copies" ] || say "Codex's settings were changed since you connected it. Yours stay. Anything set for our server itself, such as a tool you always allow, is only in the copy:$copies" >&2
     say "$(name_of "$1") is connected to TensorFactory. $next"
     say "Undo: $ME mcp --uninstall $1"
   )
 }
 run_mcp() {
+  one_at_a_time
   for a in $MCP_APPS; do record_ok "mcp-$a" || die "$(record_fix)"; done
   if [ "$MODE" = uninstall ]; then
     MCP_LIST=${MCP_LIST:-$(mcp_connected)}
@@ -2349,10 +2394,14 @@ show_main_menu() {
 }
 
 # ---------- main ----------
-# TENSORFACTORY_BASE_URL may point anywhere (a deliberate override): say so when the key would go to another host
+# TENSORFACTORY_BASE_URL may point anywhere (a deliberate override): say so when the key would go to another host. Over
+# http anyone on the way could read it, so that is for this computer only
 case $BASE_URL in
   https://tensorfactory.ai/*|https://api.tensorfactory.ai/*|file://*) ;;
-  *) printf 'tensorfactory: note: TENSORFACTORY_BASE_URL is %s, so your API key is sent there.\n' "$BASE_URL" >&2 ;;
+  *@*) die "TENSORFACTORY_BASE_URL must be a plain address without credentials." ;;
+  https://*|http://localhost[:/]*|http://127.0.0.1[:/]*|'http://[::1]'[:/]*)
+    printf 'tensorfactory: note: TENSORFACTORY_BASE_URL is %s, so your API key is sent there.\n' "$BASE_URL" >&2 ;;
+  *) die "Use HTTPS for TENSORFACTORY_BASE_URL (HTTP only for localhost)." ;;
 esac
 case $CMD in
   status) status; exit 0 ;;
@@ -2370,7 +2419,8 @@ case $CMD in
     fi ;;
   login)
     YES=''; can_ask || die "login needs a terminal. Set TENSORFACTORY_API_KEY instead."
-    key_ok_file
+    one_at_a_time
+    key_ok_file; drop_typed
     if [ -s "$KEY_FILE" ] && ! ask_yes "Replace the saved key with a new one from your browser?"; then say "Kept the saved key."; exit 0; fi
     mkdir -p "$TMP/old"
     for f in "$KEY_FILE" "$KEY_INFO" "$KEY_OWNED"; do if [ -e "$f" ]; then cp -p "$f" "$TMP/old/"; fi; done

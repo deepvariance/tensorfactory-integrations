@@ -64,10 +64,9 @@ Run `.\install.ps1 uninstall opencode` for one tool, `.\install.ps1 uninstall` f
 curl -fsSL https://tensorfactory.ai/install.sh | sh -s -- [command] [options]
 ```
 
-`tensorfactory.ai/install.sh` serves the copy at the commit TensorFactory pins, so it can lag behind `main`. Each
-[GitHub release](https://github.com/deepvariance/tensorfactory-integrations/releases) attaches `install.sh` and
-`SHA256SUMS`, so you can check a pinned copy before you run it ([the steps](../README.md)). The newest, not yet
-released, is `https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh`.
+`tensorfactory.ai/install.sh` serves the copy at the commit TensorFactory pins, so it can lag behind `main`. You can
+download it and read it before you run it ([the steps](../README.md)). The newest, not yet released, is
+`https://raw.githubusercontent.com/deepvariance/tensorfactory-integrations/main/install.sh`.
 
 ## Commands on both platforms
 
