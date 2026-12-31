@@ -38,10 +38,21 @@ check "edited: still TOML" toml_ok "$C"
 # A changed default inside our markers is no longer ours to delete.
 new_home; paths; seed
 tf codex
-sed 's/^model_provider = "tensorfactory"$/model_provider = "ollama"/' "$C" > "$HOME/switched"; cp "$HOME/switched" "$C"
-if sh "$SCRIPT" remove --yes > "$HOME/out" 2>&1; then fail "changed block refused" "it ran"; else ok "changed block refused"; fi
-check "changed block: user's choice stays" same "$C" "$HOME/switched"
-check "changed block: says how to retry" grep -q 'Move your edits outside the block' "$HOME/out"
+sed -e 's/^model_provider = .*/model_provider = "ollama"/' -e 's/^model = .*/model = "theirs"/' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+tf remove --yes
+check "switched provider: stays, with its model" [ "$(head -2 "$C" | tr '\n' ' ')" = 'model_provider = "ollama" model = "theirs" ' ]
+check "switched provider: their settings stay" [ "$(sed 1,2d "$C")" = "$(cat "$FIX/codex/config.toml")" ]
+
+# their choice stays in any order, and so does a model once our provider is gone. A block they emptied leaves nothing
+for theirs in 'model = "theirs"\nmodel_provider = "ollama"\n' 'model_provider = "ollama" # was "tensorfactory"\nmodel = "theirs"\n' \
+  'model = "theirs"\n' ''; do
+  new_home; paths; seed
+  tf codex
+  awk -v t="$theirs" '/^model = / { printf "%s", t; next } !/^(model_provider|model_context_window) = /' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+  tf uninstall codex
+  { printf '%b' "$theirs"; cat "$FIX/codex/config.toml"; } > "$HOME/want"
+  check "their choice stays: ${theirs:-none}" same "$C" "$HOME/want"
+done
 
 # CODEX_HOME moves the config
 new_home; C=$HOME/elsewhere/config.toml
@@ -89,6 +100,83 @@ done
 new_home; paths; cp "$FIX/api/models-data-only.json" "$HOME/api/v1/models"
 tf codex
 check "data-only list: tool model picked" sh -c "grep -q '^model = \"chat/coder\"\$' '$C' && grep -q '^model_context_window = 131072\$' '$C'"
+
+# Codex wrote its own settings into our blocks, as it does in normal use: ours come out, the rest stays
+new_home; paths
+mkdir -p "$HOME/.codex"; printf 'approval_policy = "on-request"\n' > "$C"
+tf setup codex; codex_writes "$C"
+check "used: Codex's settings are in our blocks" [ "$(grep -n 'trust_level\|^# <<<' "$C" | tail -2 | head -1 | cut -d: -f2)" = 'trust_level = "trusted"' ]
+tf setup codex
+check "used: a second setup works" grep -q '^model_provider = "tensorfactory"$' "$C"
+check "used: still TOML" toml_ok "$C"
+tf uninstall codex
+printf 'model_reasoning_effort = "high"\napproval_policy = "on-request"\n\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
+check "used: only ours is gone" same "$C" "$HOME/want"
+
+# a comment of theirs in our block, above a table of theirs
+new_home; paths
+tf setup codex
+printf '# mine\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
+awk -v w="$HOME/want" '{ print } /^args = / { while ((getline line < w) > 0) print line }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+tf uninstall codex
+check "their comment in our block stays" same "$C" "$HOME/want"
+
+# in doubt the file stays as it is: a text or list of several lines in our block, or a line of ours spelled another way
+# (<how our line starts>><what stands there instead>)
+P='model_provider = "tensorfactory"' M='model = ' T='[model_providers.tensorfactory]' W='wire_api = '
+for pair in "$P>$P"'\nnotes = """\nmodel = mine\n\n[not a table]\n"""' "$P>$P\nnotes = '''\nharness = x\n'''" "$P>  $P" \
+  "$P>"'"model_provider" = "tensorfactory"' "$P>"'notify = [\n  ["a"],\n]\n'"$P" "$M>"'x = [\n  ["a"],\n]\nmodel = "m"' \
+  "$M>"'x = [["a"],\n  ["b"]]\nmodel = "m"' "$M>"'"model" = "m"' "$M>"'  model = "m"' "$T>"'[model_providers."tensorfactory"]' \
+  "$T>"'[ model_providers.tensorfactory ]' "$T>"'["model_providers".tensorfactory]' "$W>"'x = [ # mine\n  ["a"],\n]\nwire_api = "responses"'; do
+  new=${pair#*>}
+  new_home; paths
+  tf setup codex
+  awk -v p="${pair%%>*}" -v t="$new" 'index($0, p) == 1 { print t; next } { print }' "$C" > "$HOME/x"
+  if cmp -s "$C" "$HOME/x"; then fail "in doubt: $new" "nothing changed"; fi
+  cat "$HOME/x" > "$C"; cp "$C" "$HOME/before"
+  for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
+    # shellcheck disable=SC2086
+    if sh "$SCRIPT" $c > "$HOME/out" 2>&1; then fail "in doubt, $c: refused: $new" "it ran"; else ok "in doubt, $c: refused: $new"; fi
+    check "in doubt, $c: says so" grep -q "isn't intact" "$HOME/out"
+    check "in doubt, $c: untouched" same "$C" "$HOME/before"
+  done
+done
+# such text outside our blocks is no reason to stop
+new_home; paths; mkdir -p "$HOME/.codex"; printf 'notes = """\n\n[not a table]\n"""\n' > "$C"; cp "$C" "$HOME/before"
+tf setup codex; codex_writes "$C"; tf uninstall codex
+check "text of several lines outside our block stays" sh -c "tail -n +2 '$C' | head -4 | cmp -s - '$HOME/before'"
+
+# what a person added to our own table or beside our model goes with our lines, so a copy of the file is kept and named
+for c in 'uninstall codex' 'setup codex' 'remove --yes'; do
+  new_home; paths; seed
+  tf setup codex
+  awk '/^model = / { $0 = $0 " # my note" } { print } /^wire_api = / { print "http_headers = { mine = \"1\" }" }' "$C" > "$HOME/x"
+  cat "$HOME/x" > "$C"; cp "$C" "$HOME/before"
+  # shellcheck disable=SC2086
+  tf $c
+  copy=$(sed -n 's/.*as it was just now: \(.*\))$/\1/p' "$HOME/out")
+  check "added to our table, $c: the copy is named and is the file" same "$copy" "$HOME/before"
+  check "added to our table, $c: ours comes out" [ "$(grep -c 'http_headers' "$C")" = 0 ]
+  check "added to our table, $c: the folder is private" [ -n "$(find "$(dirname "$copy")" -prune -perm 700)" ]
+done
+check "remove: says that the copies stay" grep -q 'copies named above stay' "$HOME/out"
+# a second setup that is refused: nothing was put in again, so it doesn't say so and leaves no copy
+new_home; paths; seed
+tf setup codex; codex_writes "$C"; { echo 'profile = "mine"'; cat "$C"; } > "$HOME/x"; cat "$HOME/x" > "$C"
+if sh "$SCRIPT" setup codex > "$HOME/out" 2>&1; then fail "second setup with a profile set: refused" "it ran"; else ok "second setup with a profile set: refused"; fi
+check "second setup refused: untouched" same "$C" "$HOME/x"
+check "second setup refused: no word of a copy" [ "$(grep -c 'as it was just now' "$HOME/out")" = 0 ]
+check "second setup refused: no copy" [ -z "$(ls -d "$CONF"/tensorfactory-backup.* 2>/dev/null)" ]
+# nobody changed our blocks: no copy
+new_home; paths; seed
+tf setup codex; echo '# mine' >> "$C"; tf setup codex
+check "only outside our blocks: no copy" [ -z "$(ls -d "$CONF"/tensorfactory-backup.* 2>/dev/null)" ]
+
+# only /model was used in a file that setup made: nothing is left to keep
+new_home; paths
+tf setup codex; sed 's/^model = .*/model = "gpt-6-sol"/' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+tf uninstall codex
+check "fresh, then /model: file removed again" absent "$C"
 
 new_home; paths
 tf codex

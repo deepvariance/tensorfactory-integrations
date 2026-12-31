@@ -124,6 +124,7 @@ def read_stdin(conn, done):
 class Api:
     """`routes` maps (method, path without query) to a function of the request that answers (status, headers, body);
     a dict or list body goes out as JSON. `seen` records every request as {method, path, headers, body}.
+    An answer that names its own Content-Length or Transfer-Encoding goes out as it is, so it can break off.
 
     A request with `Upgrade: websocket` to a path in `sockets` becomes a WebSocket served by `sockets[path]`, a
     program(conn, start); its Conn is added to `conns`. Any other upgrade is answered by `routes` as usual."""
@@ -169,7 +170,8 @@ class Api:
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v)
-                self.send_header("Content-Length", str(len(body)))
+                if not {"Content-Length", "Transfer-Encoding"} & headers.keys():
+                    self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 

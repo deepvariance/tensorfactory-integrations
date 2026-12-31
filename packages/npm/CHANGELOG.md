@@ -2,6 +2,15 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## 0.7.2 (2026-12-30)
+
+- Fixed: `tf uninstall codex`, `tf remove` and a second `tf setup codex` stopped with "block isn't intact" once Codex had
+  saved something of its own, such as a folder you trust. The same for Open Interpreter. Now our settings come out and
+  yours stay, with a copy of the file from before. It still stops when Codex has removed the setting or table right after
+  one of our blocks, or saved a text or list of several lines inside one. Nothing is changed then.
+- Fixed: on a Windows PC that blocks scripts, as new ones do, every command except `sandbox` stopped with "running scripts
+  is disabled on this system". In PowerShell on such a PC, type `npx.cmd` or `tf.cmd`: Windows blocks npm's own scripts too.
+
 ## 0.7.1 (2026-12-27)
 
 - Fixed: on Windows, "Start a sandbox" and "My sandboxes" in the menu could take 20 seconds or more to open.

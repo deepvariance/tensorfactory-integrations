@@ -2,6 +2,21 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
+## 0.7.2 (2026-12-30)
+
+- Fixed: `tf uninstall codex`, `tf remove` and a second `tf setup codex` stopped with "block isn't intact" once Codex had
+  saved something of its own, such as a folder you trust. The same for Open Interpreter. Now our settings come out and
+  yours stay, with a copy of the file from before. It still stops when Codex has removed the setting or table right after
+  one of our blocks, or saved a text or list of several lines inside one. Nothing is changed then.
+- Fixed: `generate()` and `video()` stopped at the first failed answer while they waited, and the finished file was lost
+  although it was charged. They now ask again for up to 20 minutes after a lost connection or a 429, and for 2 minutes
+  when the API answers only 5xx.
+- Fixed: a download that broke off could be saved as if it were complete. It is now fetched again, or raises an error and
+  leaves no file.
+- New: an error that comes after a run has started has the run's id in `id` and in its message.
+- Fixed: on a Windows PC that blocks scripts, as new ones do, every command except `sandbox` stopped with "running scripts
+  is disabled on this system".
+
 ## 0.7.1 (2026-12-27)
 
 - Fixed: on Windows, "My sandboxes" in the menu could take 20 seconds or more to open.

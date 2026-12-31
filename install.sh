@@ -627,7 +627,7 @@ login() {
   say ''
   say "  Your code: $(bold "$code")"
   say "  Opening $url"
-  say "  $(dim "If the browser doesn't open, visit that address and enter the code. Waiting for you to approve...")"
+  say "  $(dim "Enter the code there. If the browser doesn't open, visit that address. Waiting for you to approve...")"
   open_browser "$url"
   quiet=''; if [ -n "$TTY_OPEN" ] && [ -t 3 ]; then quiet=1; stty -echo <&3 2>/dev/null || :; fi
   rc=0; login_poll || rc=$?
@@ -1207,6 +1207,40 @@ marked_lines() {
       END { if (open || bad || !n) exit 3 }' "$1"
 }
 block_sum() { marked_lines "$1" 1 | cksum | tr -d ' \t'; }
+# toml_unsure: stdin has lines toml_rest can read wrong: a text or list of several lines, our model or table spelled
+# another way. Then the file stays as it is.
+toml_unsure() {
+  s='[[:space:]]' q="[\"']"
+  grep -qE "\"\"\"|'''|=$s*\\[(.*,)?$s*(#.*)?\$|^$s+model$s*=|^$s*${q}model$q$s*=|^$s*\\[($s+model_providers|${q}model_providers|model_providers($s|\\.$s|\\.${q}tensorfactory$q|\\.tensorfactory$s))"
+}
+# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
+# /model, an MCP server. toml_rest prints the file without the keys and tables we wrote, and with all the rest, wherever
+# it is. The model is ours only while our provider is in the block: one the user switched to stays, with its model. So the
+# file is read twice, as their order is free.
+toml_rest() {
+  case $TOOL in   # the root key toml_install adds for this tool besides the provider and the model
+    interpreter) own='^harness[[:space:]]*=[[:space:]]*""' ;;
+    *) own='^model_context_window[[:space:]]*=' ;;
+  esac
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v own="$own" '
+      function out() { print; n++; loose = /^[[:space:]]*(#|$)/ }
+      index($0, b) { open = 1; table = 0; next }
+      index($0, e) { open = 0; next }
+      NR == FNR {
+        if (/^[[:space:]]*\[/) table = 1
+        if (open && !table && /^model_provider[[:space:]]*=[[:space:]]*["\047]tensorfactory["\047]/) used = 1
+        next
+      }
+      !open { out(); next }
+      /^[[:space:]]*\[/ {
+        table = 1; ours = /^[[:space:]]*\[model_providers\.tensorfactory[].]/
+        if (!ours && n && !loose) print ""
+      }
+      table { if (!ours || /^[[:space:]]*#/) out(); next }
+      /^(model_provider|model)[[:space:]]*=/ { if (!used) out(); next }
+      $0 ~ own || $0 == "" { next }
+      { out() }' "$1" "$1"
+}
 
 # Prepare edits before touching any file. A damaged block must leave the whole tool and its manifest retriable.
 prepare_undo() {
@@ -1214,7 +1248,7 @@ prepare_undo() {
   while IFS='	' read -r p b s k; do
     row=$((row + 1)); staged=$TMP/undo-$TOOL-$row
     # A failed repair can roll back a new manifest for this same tool and row in the same invocation.
-    if [ -e "$staged" ]; then rm -f "$staged"; fi
+    rm -f "$staged" "$staged.cut"
     [ "$b" = absent ] || [ -f "$b" ] || die "Missing backup for $p. Restore $b and try again."
     [ -e "$p" ] && [ "$(sum_of "$p")" != "$s" ] || continue
     if [ "$b" != absent ] && cmp -s "$p" "$b"; then continue; fi
@@ -1222,7 +1256,21 @@ prepare_undo() {
       own) : > "$staged" ;;
       json*) have jq || die "jq is needed to undo $p"
         if ! undo_json "$p" "$b" "${k#json }" > "$staged" || [ ! -s "$staged" ]; then die "Couldn't read $p. Fix its JSON and try again."; fi ;;
-      mark*) if ! marked_lines "$p" 0 > "$staged" || { [ "$k" != mark ] && [ "$k" != "mark $(block_sum "$p")" ]; }; then
+      mark*) intact=1
+             if ! marked_lines "$p" 0 > "$staged"; then intact=''
+             elif [ "$k" != "mark $(block_sum "$p")" ]; then
+               case $TOOL in
+                 codex|interpreter) toml_rest "$p" > "$staged"
+                   # When the rest still names our provider, we didn't find all of ours
+                   if marked_lines "$p" 1 | toml_unsure ||
+                     grep -qE "^[^#]*model_provider[\"']?[[:space:]]*=[[:space:]]*[\"']tensorfactory[\"']" "$staged"; then intact=''
+                   else : > "$staged.cut"; fi
+                   # Nothing left of a file that setup made: no staged copy, so undo_files deletes it
+                   if [ "$b" = absent ] && [ ! -s "$staged" ]; then rm -f "$staged"; fi ;;
+                 *) [ "$k" = mark ] || intact='' ;;
+               esac
+             fi
+             if [ -z "$intact" ]; then
                say "The TensorFactory block in $p isn't intact. I left $TOOL alone. Move your edits outside the block, restore its original lines and markers, then try again."
                return 1
              fi ;;
@@ -1231,9 +1279,16 @@ prepare_undo() {
 }
 
 undo_files() {
-  kept='' archive='' row=0
+  kept='' copies='' archive='' row=0
   while IFS='	' read -r p b _ k; do
     row=$((row + 1)); staged=$TMP/undo-$TOOL-$row
+    if [ -f "$staged.cut" ]; then
+      # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now
+      [ -n "$archive" ] || archive=$(mktemp -d "$CONF_HOME/tensorfactory-backup.XXXXXX")
+      cp -p "$p" "$archive/"
+      copies="$copies
+  $p (as it was just now: $archive/${p##*/})"
+    fi
     if [ ! -f "$staged" ]; then
       # Untouched or missing: restore original bytes before doctor can make a new backup.
       if [ "$b" = absent ]; then rm -f "$p"; else mkdir -p "$(dirname "$p")"; cp -p "$b" "$p"; fi
@@ -1256,7 +1311,8 @@ undo_files() {
       fi
     fi
   done < "$MANIFEST"
-  if [ -n "$archive" ]; then mv "$STATE/backup" "$archive/$TOOL"; fi
+  kept=$copies$kept
+  if [ -n "$archive" ] && [ "${1:-}" != repair ] && [ -d "$STATE/backup" ]; then mv "$STATE/backup" "$archive/$TOOL"; fi
 }
 
 uninstall() {
@@ -1433,6 +1489,7 @@ take_back() {
     if [ -e "$WAS/files/$row" ]; then mkdir -p "$(dirname "$p")"; cp -p "$WAS/files/$row" "$p"; else rm -f "$p"; fi
   done < "$WAS/state/manifest"
   rm -rf "$STATE"; mkdir -p "$TF_DIR/installs"; cp -pR "$WAS/state" "$STATE"
+  [ -z "$made" ] || rm -rf "$made"   # the file is back, so its copy isn't needed
   say "Your setup from before is unchanged."
 }
 # run_tool <tool>: set it up in a subshell. A setup that stops halfway is rolled back, so it leaves every file as it
@@ -1442,7 +1499,7 @@ try_tool() { set +e; run_tool "$1"; RC=$?; set -e; return 0; }
 run_tool() {
   (
     set -e
-    state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS=''
+    state_of "$1"; KEEP_KEY=1 INSTALLING='' WAS='' copies='' made=''
     trap take_back EXIT
     trap 'exit 1' INT TERM
     # Set up before: ours comes out and goes in again, so the same command brings models added since, or another --model.
@@ -1451,7 +1508,7 @@ run_tool() {
       had=$(picked_model); [ -n "$had" ] || had=$(setup_model "$TOOL")
       prepare_undo || exit 1
       keep_setup
-      uninstall repair > /dev/null
+      uninstall repair > /dev/null; made=$archive
       # shellcheck disable=SC2030,SC2031  # on purpose: the model is this tool's alone, not the next one's
       if [ -z "$ASKED" ] && [ -n "$had" ] && [ "$had" != "$MODEL" ] && listed "$had"; then MODEL=$had; pick_model; fi
     fi
@@ -1464,6 +1521,8 @@ run_tool() {
     seal
     printf 'model=%s\nwhen=%s\nmanifest=%s\nmodels=%s\n' "$MODEL" "$(date -u +%Y-%m-%d)" "$(sum_of "$MANIFEST")" "$COUNT" > "$STATE/info"
     INSTALLING='' WAS=''
+    # On the error output: doctor throws the other away
+    [ -z "$copies" ] || say "Our lines in $TOOL's settings were changed after setup. I put them in again and kept a copy:$copies" >&2
     tool_hints
   )
 }
@@ -1940,12 +1999,13 @@ remove_everything() {
     fi
     for t in $list; do state_of "$t"; prepare_undo || return 1; done
     for t in $TOOLS; do archive_old_backup "$t"; done
-    KEEP_KEY=1
-    for t in $list; do state_of "$t"; uninstall remove; done
+    KEEP_KEY=1 left=''
+    for t in $list; do state_of "$t"; uninstall remove; left=$left$archive; done
     KEEP_KEY=''
     if [ -e "$KEY_FILE" ] || [ -e "$KEY_INFO" ]; then mkdir -p "$TF_DIR"; : > "$KEY_OWNED"; drop_key; fi   # yours too, here
     rm -rf "$TF_DIR"
     say "$(tick) Removed TensorFactory from this computer."
+    [ -z "$left" ] || say "The copies named above stay. Delete them when you don't need them."
   fi
   for f in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
     if [ -f "$f" ] && grep -q 'tensorfactory/api_key' "$f"; then

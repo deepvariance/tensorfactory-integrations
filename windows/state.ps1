@@ -280,16 +280,49 @@ function Add-Block($Doc, [string]$Body, [int]$Offset = -1, [string]$Prefix = '#'
     Set-ToolFile $Doc $Doc.text
 }
 
+# Lines Get-TomlRest can read wrong: a text or list of several lines, our model or table spelled another way.
+$tomlUnsure = '(?m)"""|''''''|=[ \t]*\[(.*,)?[ \t]*(#.*)?\r?$|^[ \t]+model[ \t]*=|^[ \t]*["'']model["''][ \t]*=|' +
+    '^[ \t]*\[([ \t]+model_providers|["'']model_providers|model_providers([ \t]|\.[ \t]|\.["'']tensorfactory["'']|\.tensorfactory[ \t]))'
 function Remove-Blocks($File, [string]$Text) {
+    $refused = "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
+    $script:cutBlock = $false
     foreach ($part in $File.parts) {
         $pattern = '(?ms)^' + [regex]::Escape($part.begin) + '\r?\n.*?^' + [regex]::Escape($part.end) + '(?:\r?\n|$)'
         $blocks = [regex]::Matches($Text, $pattern)
-        if ($blocks.Count -ne 1 -or (Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
-            Fail "The TensorFactory block in $($File.path) isn't intact. Move edits outside the block and restore its original lines."
+        $rest = ''
+        if ($blocks.Count -ne 1) { Fail $refused }
+        if ((Get-Digest ($utf8.GetBytes($blocks[0].Value))) -ne $part.hash) {
+            if ($Tool -notin 'codex','interpreter' -or $blocks[0].Value -cmatch $tomlUnsure) { Fail $refused }
+            $rest = Get-TomlRest $blocks[0].Value ($blocks[0].Index -gt 0)
+            $script:cutBlock = $true
         }
-        $Text = $Text.Remove($blocks[0].Index, $blocks[0].Length)
+        $Text = $Text.Remove($blocks[0].Index, $blocks[0].Length).Insert($blocks[0].Index, $rest)
     }
+    # When the rest still names our provider, we didn't find all of ours.
+    if ($cutBlock -and $Text -cmatch '(?m)^[^#\r\n]*model_provider["'']?[ \t]*=[ \t]*["'']tensorfactory["'']') { Fail $refused }
     return $Text
+}
+
+# Codex and its fork Open Interpreter write their own settings into our blocks: a folder the user trusts, a pick in
+# /model, an MCP server. This gives what is in a block besides the keys and tables we wrote. The model is ours only while
+# our provider is in the block: one the user switched to stays, with its model, in whichever order they are.
+function Get-TomlRest([string]$Block, [bool]$After) {
+    # The root key setup adds for this tool besides the provider and the model.
+    $own = if ($Tool -eq 'interpreter') { '^harness\s*=\s*""' } else { '^model_context_window\s*=' }
+    $table = $false; $ours = $false
+    $lines = @($Block.TrimEnd() -split '\r?\n' | Select-Object -Skip 1 | Select-Object -SkipLast 1)   # without the markers
+    $root = @(foreach ($line in $lines) { if ($line -match '^\s*\[') { break }; $line })
+    $used = [bool]($root -cmatch '^model_provider\s*=\s*["'']tensorfactory["'']')
+    $rest = @(foreach ($line in $lines) {
+        if ($line -match '^\s*\[') { $table = $true; $ours = $line -cmatch '^\s*\[model_providers\.tensorfactory[\].]' }
+        if ($table) { if (!$ours -or $line -match '^\s*#') { $line }; continue }
+        if ($line -cmatch '^(model_provider|model)\s*=') { if (!$used) { $line }; continue }
+        if ($line -and $line -cnotmatch $own) { $line }
+    })
+    if (!$rest.Count) { return '' }
+    $nl = if ($Block.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $gap = if ($After -and $rest[0] -match '^\s*\[') { $nl } else { '' }
+    return $gap + ($rest -join $nl) + $nl
 }
 
 # $All: the models a tool's own list can get (Get-AllModels). The record counts those the tool got.
@@ -310,6 +343,14 @@ function Install-Tool([string]$Tool, $Model, [string]$Key, $All) {
 
 # -Again: the tool is set up again right away (a second run or a repair). That setup backs up the file with the
 # user's edits, so the older copy, which can hold a token, isn't kept in a tensorfactory-backup folder.
+# Complete-Edits writes in the order of $edits. A copy goes first: when the process is killed, it is there already.
+function Save-Copy([string]$Path, [byte[]]$Bytes) {
+    $copy = Get-Edit $Path
+    $copy.After = $Bytes
+    $edits.Remove($copy.Path)
+    $edits.Insert(0, $copy.Path, $copy)
+}
+
 function Remove-Tool([string]$Tool, [switch]$Again) {
     $record = $records[$Tool]
     if (!$record) { return }
@@ -336,13 +377,21 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
         }
         if ($null -ne $old -and !$Again) {
             $copy = Join-Path $archive "$Tool/$n"
-            (Get-Edit $copy).After = $old
-            Say "Settings changed since setup. Keeping the original $($file.path) at $copy."
+            Save-Copy $copy $old
+            $script:copyNotes += "Settings changed since setup. Keeping the original $($file.path) at $copy."
         }
         $text = Get-Text $edit.After
         switch ($file.kind) {
             'json' { $text = Undo-Json $file $text (Get-Text $old) }
-            'block' { $text = Remove-Blocks $file $text }
+            'block' {
+                $text = Remove-Blocks $file $text
+                if ($cutBlock) {
+                    # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now.
+                    $copy = Join-Path $archive ([IO.Path]::GetFileName($file.path))
+                    Save-Copy $copy $edit.After
+                    $script:copyNotes += "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it was at $copy."
+                }
+            }
             'own' {
                 if ($file.private) { Fail "The key file at $($file.path) was edited. Restore it before retrying." }
                 Say "Kept $($file.path) because you edited it after setup."
@@ -350,6 +399,7 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
             default { Fail "Invalid setup record for $Tool." }
         }
         $edit.After = $utf8.GetBytes($text)
+        if ($file.kind -eq 'block' -and !$text -and $null -eq $old) { $edit.After = $null }   # nothing left of a file setup made
     }
     (Get-Edit (Join-Path $dir 'manifest.json')).After = $null
     (Get-Edit (Join-Path $dir 'manifest.sha256')).After = $null

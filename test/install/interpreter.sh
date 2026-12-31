@@ -50,6 +50,20 @@ check "fresh: parses as TOML" toml_ok "$C"
 tf interpreter --uninstall
 check "fresh: file removed again" absent "$C"
 
+# Open Interpreter wrote its own settings into our blocks, as Codex does
+new_home; paths
+tf interpreter; codex_writes "$C"; tf interpreter --uninstall
+printf 'model_reasoning_effort = "high"\n\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' > "$HOME/want"
+check "used: only ours is gone" same "$C" "$HOME/want"
+
+# what they put in our block themselves stays: another harness and a context size
+new_home; paths
+tf interpreter
+awk '/^harness = / { print "harness = \"mine\"\nmodel_context_window = 65536"; next } { print }' "$C" > "$HOME/x"; cat "$HOME/x" > "$C"
+tf interpreter --uninstall
+printf 'harness = "mine"\nmodel_context_window = 65536\n' > "$HOME/want"
+check "their harness and context size in our block stay" same "$C" "$HOME/want"
+
 # the first begin marker was deleted by hand (a stray end marker): uninstall leaves the file alone
 new_home; paths; seed
 tf interpreter

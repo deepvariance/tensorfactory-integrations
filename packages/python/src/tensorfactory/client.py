@@ -9,13 +9,13 @@ are fetched without the key. Nothing is retried: a create is not idempotent.
 from __future__ import annotations
 
 import base64
+import contextlib
 import http.client
 import json
 import mimetypes
 import os
 import platform
 import re
-import shutil
 import socket
 import time
 import urllib.error
@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from ._version import __version__
 
@@ -42,8 +42,13 @@ IMAGE_FIELDS = ("image", "image_2", "image_3", "image_4", "mask")
 SPEED_PROMPT = "Count from 1 to 200, separated by spaces."
 # The fields status() keeps of each model on GET /models
 STATUS_FIELDS = ("id", "name", "kind", "status", "price_per_million_tokens_usd", "context_length", "stats")
-# The clock status() and speedtest() read (tests replace it)
+# The clock status(), speedtest() and the retries read, and their pause (tests replace both)
 _now = time.monotonic
+_sleep = time.sleep
+# How long a poll or download of a started run is tried again without one good answer: as long as a run may queue. When
+# the API answers and every answer is a 5xx, it is broken, and the shorter time counts.
+RETRY_S = 20 * 60
+RETRY_5XX_S = 2 * 60
 # Where feedback goes, as `tf feedback` sends it: an issue on the integrations repo, or an email
 ISSUES_URL = "https://github.com/deepvariance/tensorfactory-integrations/issues/new"
 SUPPORT_EMAIL = "support@tensorfactory.ai"
@@ -78,7 +83,7 @@ class TensorFactoryError(Exception):
     `status` is the HTTP status, 0 when there was none: no answer, a stream that broke or sent an error, or a job
     that failed. `type`, `field` and `retry_after_s` come from the API's error (`type` is the failed job's error
     type, and "timeout" when no answer came within the client's timeout), `body` is the API's whole answer when it
-    sent one.
+    sent one. `id` is the run's id when the error came after `generate()` or `video()` had started one.
     """
 
     def __init__(self, status: int, message: str, body: Any = None, *, type: str | None = None,
@@ -86,6 +91,8 @@ class TensorFactoryError(Exception):
         super().__init__(f"{status}: {message}" if status else message)
         self.status, self.message, self.body = status, message, body
         self.type, self.field, self.retry_after_s = type, field, retry_after_s
+        self.id: str | None = None
+        self._lost = False  # no whole answer came: the connection failed, broke off or timed out
         self._text: str | None = None  # the answer as it came, key hidden: the CLI's --json prints it
 
 
@@ -207,6 +214,36 @@ def _timeout(reason: Any) -> str | None:
     return "timeout" if isinstance(reason, socket.timeout) else None
 
 
+def _no_answer(message: str, reason: Any) -> TensorFactoryError:
+    e = TensorFactoryError(0, message, type=_timeout(reason))
+    e._lost = True
+    return e
+
+
+def _read(r: http.client.HTTPResponse, size: int | None = None) -> bytes:
+    """`size` bytes of an answer, or all of it. One that breaks off raises, also where http.client just stops: reading a
+    part, it reports an early end only of a chunked answer."""
+    try:
+        data = r.read(size)
+        if data or not r.length:
+            return data
+        why: Any = f"{r.length} bytes are missing"
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        why = e
+    raise _no_answer(f"the answer from {_origin(r.geturl())} broke off: {why}", why)
+
+
+@contextlib.contextmanager
+def _of_run(run: str) -> Iterator[None]:
+    """Puts a started run's id on every error raised inside: the run is paid for, so the caller must be able to find it."""
+    try:
+        yield
+    except TensorFactoryError as e:
+        e.id, e.message = run, f"{e.message} (run {run})"
+        e.args = (f"{e.status}: {e.message}" if e.status else e.message,)
+        raise
+
+
 def _tools_wait(tools: Any) -> int:
     """Seconds to wait for a create or tool install, well past what the API takes: it answers once it has installed each
     tool (up to 120 s each, one after another), on top of the up to 60 s a sandbox takes to start."""
@@ -275,21 +312,37 @@ class TensorFactory:
             e.close()
             raise self._error(e.code, raw) from None
         except urllib.error.URLError as e:
-            raise TensorFactoryError(0, f"couldn't reach {_origin(url)}: {e.reason}",
-                                     type=_timeout(e.reason)) from None
-        except (OSError, ValueError) as e:  # timeouts, dropped connections
-            raise TensorFactoryError(0, f"no answer from {_origin(url)}: {e}", type=_timeout(e)) from None
+            raise _no_answer(f"couldn't reach {_origin(url)}: {e.reason}", e.reason) from None
+        except (OSError, ValueError, http.client.HTTPException) as e:  # timeouts, dropped connections
+            raise _no_answer(f"no answer from {_origin(url)}: {e}", e) from None
 
     def _call(self, method: str, target: str, body: Any = None, *, headers: dict[str, str] | None = None,
               timeout: float | None = None) -> tuple[int, bytes]:
         """One request, read whole: (status, body) for a 2xx answer."""
-        r = self._open(method, target, body, headers=headers, timeout=timeout)
-        try:
-            with r:
-                return r.status, r.read()
-        except (OSError, ValueError) as e:
-            raise TensorFactoryError(0, f"the answer from {_origin(r.geturl())} broke off: {e}",
-                                     type=_timeout(e)) from None
+        with self._open(method, target, body, headers=headers, timeout=timeout) as r:
+            return r.status, _read(r)
+
+    def _again(self, send: Callable[[], Any]) -> Any:
+        """`send()`, tried again after a lost connection, a 429 or a 5xx: only for reading a started run, which goes on
+        and is charged whether or not one read fails. Waits `retry_after_s`, else 1, 2, then 4 s each time."""
+        start, limit, wait = _now(), RETRY_5XX_S, 1
+        while True:
+            try:
+                return send()
+            except TensorFactoryError as e:
+                if e._lost or e.status == 429:
+                    limit = RETRY_S
+                elif e.status < 500:
+                    raise
+                pause = e.retry_after_s or wait
+                if _now() + pause > start + limit:
+                    raise
+            _sleep(pause)
+            wait = min(wait * 2, 4)
+
+    def _poll(self, target: str, wait: int) -> dict[str, Any]:
+        """A run's state. The API answers within `wait` seconds, so a longer silence is a dead connection."""
+        return self._again(lambda: self.request("GET", f"{target}?wait={wait}", timeout=wait + 30))
 
     def _save(self, target: str, path: str | os.PathLike) -> Path:
         """Downloads to `path` through a file beside it, so a download cut short leaves no half file at `path`."""
@@ -298,7 +351,8 @@ class TensorFactory:
         try:
             with open(part, "xb") as f:
                 with self._open("GET", target) as r:
-                    shutil.copyfileobj(r, f)
+                    while data := _read(r, 1 << 16):
+                        f.write(data)
             os.replace(part, dest)
         except BaseException as e:
             part.unlink(missing_ok=True)
@@ -501,24 +555,28 @@ class TensorFactory:
         Fields are the API's (prompt, aspect_ratio, resolution, seed, mode, output_format, ...). The image fields
         (`image`, `image_2`, `image_3`, `image_4`, `mask`) take a link, a data: URL or an upload id, or a local
         file as a `pathlib.Path` or bytes. A failed or cancelled run raises TensorFactoryError, with the run's
-        error type in `type` and the generation in `body`. Download the files within 10 minutes; each link works
-        once.
+        error type in `type` and the generation in `body`. A lost connection, a 429 or a 5xx while it waits is tried
+        again for up to 20 minutes, or 2 when every answer is a 5xx; the error then has the run's id in `id`. Download
+        the files within 10 minutes; each link works once.
         """
         body = {"model": model, **{k: _data_url(v, k) if k in IMAGE_FIELDS else v for k, v in fields.items()}}
         # The same key on a retry would answer the first run: each call is a new image, so a new key.
         gen = self.request("POST", "/generations", body, headers={"Idempotency-Key": str(uuid.uuid4())})
-        while gen["status"] in ("queued", "running"):
-            gen = self.request("GET", f"/generations/{_seg(gen['id'], 'generation')}?wait=10")
-        if gen["status"] != "done":
-            err = gen.get("error") or {}
-            raise self._job_error(f"generation {gen['status']}", gen, err.get("type"), err.get("message") or err.get("type"))
-        if path is not None:
-            result = gen.get("result") or {}
-            outputs = result.get("outputs") or []
-            url = (outputs[0].get("url") if outputs else None) or result.get("image_url")
-            if not url:
-                raise self._job_error("generation has no file left to download", gen, None, "it may have expired")
-            self._save(url, path)
+        run = _seg(gen["id"], "generation")
+        with _of_run(run):
+            while gen["status"] in ("queued", "running"):
+                gen = self._poll(f"/generations/{run}", 10)
+            if gen["status"] != "done":
+                err = gen.get("error") or {}
+                raise self._job_error(f"generation {gen['status']}", gen, err.get("type"),
+                                      err.get("message") or err.get("type"))
+            if path is not None:
+                result = gen.get("result") or {}
+                outputs = result.get("outputs") or []
+                url = (outputs[0].get("url") if outputs else None) or result.get("image_url")
+                if not url:
+                    raise self._job_error("generation has no file left to download", gen, None, "it may have expired")
+                self._again(lambda: self._save(url, path))
         return gen
 
     def speech(self, model: str, input: str, *, path: str | os.PathLike | None = None, **params: Any) -> bytes:
@@ -546,7 +604,7 @@ class TensorFactory:
 
         Fields are the API's (prompt, size, seconds, seed). `input_reference` (the image to animate) and
         `input_video` (partner upscalers) take a data: URL, or a local file as a `pathlib.Path` or bytes. A failed
-        job raises TensorFactoryError with its error code in `type`.
+        job raises TensorFactoryError with its error code in `type`. Lost answers are tried again as in generate().
         """
         files = {}
         for k in ("input_reference", "input_video"):
@@ -560,12 +618,14 @@ class TensorFactory:
         else:
             job = self.request("POST", "/videos", {"model": model, **fields})
         vid = _seg(job["id"], "video")
-        while job["status"] in ("queued", "in_progress"):
-            job = self.request("GET", f"/videos/{vid}?wait=60")
-        if job["status"] != "completed":
-            err = job.get("error") or {}
-            raise self._job_error(f"video {job['status']}", job, err.get("code"), err.get("message") or err.get("code"))
-        self._save(f"/videos/{vid}/content", path)
+        with _of_run(vid):
+            while job["status"] in ("queued", "in_progress"):
+                job = self._poll(f"/videos/{vid}", 60)
+            if job["status"] != "completed":
+                err = job.get("error") or {}
+                raise self._job_error(f"video {job['status']}", job, err.get("code"),
+                                      err.get("message") or err.get("code"))
+            self._again(lambda: self._save(f"/videos/{vid}/content", path))
         return job
 
     def limits(self) -> dict[str, Any]:

@@ -432,9 +432,9 @@ def check_recovery(profile):
         profile.expect_refusal('remove', '--yes')
         profile.expect_refusal('opencode', '--yes')
         file.write_bytes(original)
-    config = profile.home / '.codex/config.toml'
+    config = profile.home / TARGETS['crush']
     original = config.read_bytes()
-    config.write_bytes(original.replace(b'responses', b'changed'))
+    config.write_bytes(original.replace(b'model small', b'model  small'))
     profile.expect_refusal('remove', '--yes')
     config.write_bytes(original)
     # One file of each pair is gone; its sibling still holds the key or default. One doctor run
@@ -729,6 +729,122 @@ def check_keep(profile):
     assert not profile.state.exists()
 
 
+def codex_writes(file):
+    """What Codex 0.179.0 does to its file when the user picks a model in /model and trusts a folder: new keys and
+    tables go before the comment that ends the last ones, so inside our blocks. See codex_writes in lib.sh."""
+    text = file.read_bytes().decode()
+    text = re.sub(r'(?m)^model = .*?(\r?)$', r'model = "gpt-6-sol"\1', text)
+    text = re.sub(r'(?m)^(# <<< tensorfactory 1)', 'model_reasoning_effort = "high"\\n\\1', text)
+    end = text.rindex('# <<<')
+    file.write_bytes((text[:end] + '\n[projects."/tmp/x"]\ntrust_level = "trusted"\n' + text[end:]).encode())
+
+
+def check_codex_used(profile):
+    """Settings the agent wrote into our blocks stay, and ours still come out."""
+    folder = '[projects."/tmp/x"]\ntrust_level = "trusted"\n'
+    for tool in ('codex', 'interpreter'):
+        file = profile.home / TARGETS[tool]
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b'approval_policy = "on-request"\n')
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        codex_writes(file)
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        assert file.read_text().count('model_provider = "tensorfactory"') == 1, ascii(file.read_text())
+        profile.run('uninstall', tool, '--yes')
+        want = 'model_reasoning_effort = "high"\napproval_policy = "on-request"\n\n' + folder
+        assert file.read_text() == want, ascii(file.read_text())
+        # Only /model was used, in a file that setup made: nothing is left to keep.
+        file.unlink()
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        file.write_bytes(file.read_bytes().replace(MODEL.encode(), b'gpt-6-sol'))
+        profile.run('uninstall', tool, '--yes')
+        assert not file.exists(), ascii(file.read_text())
+        # A comment of theirs in our block stays, above a table of theirs.
+        profile.run('setup', tool, '--yes', '--model', MODEL)
+        text = file.read_bytes().decode()
+        end = text.rindex('# <<<')
+        file.write_bytes((text[:end] + '# mine\n' + folder + text[end:]).encode())
+        profile.run('uninstall', tool, '--yes')
+        assert file.read_text() == '# mine\n' + folder, ascii(file.read_text())
+        file.unlink()
+        # The user's choice of provider stays with its model in any order, and so does a model once ours is gone.
+        for theirs in ('model_provider = "ollama" # was "tensorfactory"\nmodel = "theirs"\n', 'model = "theirs"\nmodel_provider = "ollama"\n',
+                       'model = "theirs"\n', ''):
+            profile.run('setup', tool, '--yes', '--model', MODEL)
+            text = re.sub(r'(?m)^(model_provider|model_context_window|harness) = .*\n', '', file.read_bytes().decode())
+            file.write_bytes(re.sub(r'(?m)^model = .*\n', lambda _: theirs, text).encode())
+            profile.run('uninstall', tool, '--yes')
+            left = file.read_text() if file.exists() else ''
+            assert left == theirs, ascii((theirs, left))
+            file.unlink(missing_ok=True)
+    # In doubt the file stays as it is: a text or list of several lines in our block, or a line of ours spelled another way.
+    file = profile.home / TARGETS['codex']
+    ours, table = 'model_provider = "tensorfactory"', '[model_providers.tensorfactory]'
+    for old, new in ((ours, ours + '\nnotes = """\nmodel = mine\n\n[not a table]\n"""'), (ours, ours + "\nnotes = '''\nharness = x\n'''"),
+                     (ours, '  ' + ours), (ours, '"model_provider" = "tensorfactory"'), (ours, 'notify = [\n  ["a"],\n]\n' + ours),
+                     ('\nmodel = ', '\nx = [\n  ["a"],\n]\nmodel = '), ('\nmodel = ', '\nx = [["a"],\n  ["b"]]\nmodel = '),
+                     ('\nmodel = ', '\n"model" = '), ('\nmodel = ', '\n  model = '), (table, '[model_providers."tensorfactory"]'),
+                     (table, '[ model_providers.tensorfactory ]'), (table, '["model_providers".tensorfactory]'),
+                     ('\nwire_api = ', '\nx = [ # mine\n  ["a"],\n]\nwire_api = ')):
+        profile.run('setup', 'codex', '--yes', '--model', MODEL)
+        good = file.read_bytes()
+        file.write_bytes(good.replace(old.encode(), new.encode(), 1))
+        changed = file.read_bytes()
+        assert changed != good, new
+        for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
+            assert "isn't intact" in profile.expect_refusal(*words), new
+            assert file.read_bytes() == changed, new
+        file.write_bytes(good)
+        profile.run('uninstall', 'codex', '--yes')
+    # What a person added to our own table goes with our lines, so a copy of the file is kept and named.
+    for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
+        profile.run('setup', 'codex', '--yes', '--model', MODEL)
+        file.write_bytes(file.read_bytes().replace(b'wire_api', b'http_headers = { mine = "1" }\nwire_api'))
+        changed = file.read_bytes()
+        copy = re.search(r'as it was at (.+?config\.toml)\.', profile.run(*words).replace('\n', ''))
+        assert copy and Path(copy.group(1)).read_bytes() == changed, words
+        assert not file.exists() or b'http_headers' not in file.read_bytes(), words
+    # A second setup that is refused wrote no copy, so it names none.
+    codex_writes(file)
+    file.write_bytes(b'profile = "mine"\n' + file.read_bytes())
+    changed = file.read_bytes()
+    assert ' at ' not in profile.expect_refusal('setup', 'codex', '--yes', '--model', MODEL) and file.read_bytes() == changed
+    # Keys and tables are case-sensitive: Model isn't ours. remove says that the copies stay.
+    file.write_bytes(changed.replace(b'profile = "mine"\n', b'').replace(b'\nmodel = ', b'\nModel = 1\nmodel = ', 1))
+    assert 'copies named above stay' in profile.run('remove', '--yes')
+    assert file.read_text().startswith('Model = 1\n'), ascii(file.read_text())
+    file.unlink()
+    # The copies are there before the file changes: the installer is killed at its first write after that.
+    for words in (('uninstall', 'codex', '--yes'), ('setup', 'codex', '--yes', '--model', MODEL)):
+        fresh = Profile(profile.home.parent / f'killed {words[0]}', profile.base)
+        used, kill = fresh.home / TARGETS['codex'], fresh.home / 'kill.ps1'
+        used.parent.mkdir()
+        used.write_bytes(b'approval_policy = "on-request"\n')
+        fresh.run('setup', 'codex', '--yes', '--model', MODEL)
+        used.write_bytes(used.read_bytes().replace(b'wire_api', b'http_headers = { mine = "1" }\nwire_api'))
+        changed = used.read_bytes()
+        kill.write_text('$global:testFile, $testScript, $testWords = $args; $global:testWas = [IO.File]::ReadAllText($testFile)\n'
+                        '[void](Set-PSBreakpoint -Command Write-PrivateFile -Action {\n'
+                        '    if ([IO.File]::ReadAllText($testFile) -cne $testWas) { [Diagnostics.Process]::GetCurrentProcess().Kill() } })\n'
+                        '& $testScript @testWords\n')
+        killed = subprocess.run([*SHELL, kill, used, ROOT / 'install.ps1', *words], cwd=fresh.home, stdin=subprocess.DEVNULL,
+                                env={**fresh.env, 'TENSORFACTORY_API_KEY': KEY}, capture_output=True, timeout=35)
+        # A second setup writes the file last, so there is nothing left to be killed at.
+        assert killed.returncode or words[0] == 'setup', ascii(killed.stdout + killed.stderr)
+        assert used.read_bytes() != changed, ascii(killed.stdout + killed.stderr)
+        copies = [p.read_bytes() for p in fresh.xdg.glob('tensorfactory-backup.*/**/*') if p.is_file()]
+        assert changed in copies, f'{words[0]}: killed after the file changed, and there was no copy yet'
+        assert words[0] == 'setup' or b'approval_policy = "on-request"\n' in copies, 'no copy of the original yet'
+    # Open Interpreter gets only harness = "" from us: another harness and a context size are theirs.
+    file, theirs = profile.home / TARGETS['interpreter'], 'harness = "mine"\nmodel_context_window = 65536\n'
+    profile.run('setup', 'interpreter', '--yes', '--model', MODEL)
+    file.write_bytes(re.sub(r'(?m)^harness = .*\n', lambda _: theirs, file.read_bytes().decode()).encode())
+    profile.run('uninstall', 'interpreter', '--yes')
+    assert file.read_text() == theirs, ascii(file.read_text())
+    file.unlink()
+    print('Codex and Open Interpreter: their own settings in our blocks stay')
+
+
 def check_login(profile):
     assert 'TEST-1' in profile.terminal('\n', 'login')
     assert (profile.state / 'api_key').read_text() == KEY
@@ -883,6 +999,10 @@ def check_packed(profile, root):
     tarball, = (ROOT / 'packages/npm/dist').glob('*.tgz')
     wheel, = (ROOT / 'packages/python/dist').glob('*.whl')
     check_artifacts(tarball, wheel)
+    # A new Windows PC blocks script files, and CI sets that policy for this suite. Without it the commands below prove less.
+    blocked = subprocess.run([*SOURCE, '--help'], env=profile.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=35)
+    assert blocked.returncode and b'UnauthorizedAccess' in blocked.stdout + blocked.stderr, (
+        'Scripts are allowed here. First run: Set-ExecutionPolicy Restricted -Scope CurrentUser')
     prefix, venv = root / 'npm package', root / 'python package'
     prefix.mkdir()
     profile.run('install', '--prefix', prefix, '--offline', '--no-audit', '--no-fund', '--ignore-scripts',
@@ -954,6 +1074,7 @@ with tempfile.TemporaryDirectory(prefix='tf windows ') as work, ThreadingHTTPSer
             check_keep(isolated)
             check_login(isolated)
             check_update(isolated, root, url.removesuffix('/v1'))
+            check_codex_used(Profile(root / 'used', url))
     finally:
         progress('Stopping loopback')
         server.shutdown()
