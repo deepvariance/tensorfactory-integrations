@@ -34,6 +34,7 @@ Verified: each of these has a recorded run.
 | [OpenCode](agents/opencode/) | one command |
 | [Pi](agents/pi/) | one command |
 | [Qwen Code](agents/qwen/) | one command |
+| [Touchdown](agents/touchdown/) | built in |
 
 <details>
 <summary>Untested coding agents</summary>
