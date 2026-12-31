@@ -198,6 +198,11 @@ sh -c 'exit 0' & gone=$!; wait "$gone"; echo "$gone.longago" > "$LOCK"
 tf setup aider
 check "a killed run's lock: taken over" grep -q '^openai-api-base: ' "$HOME/.aider.conf.yml"
 check "a killed run's lock: gone" no_lock
+# a file beside the lock that no run made is not ours to delete
+echo mine > "$LOCK.1"
+check "a file beside the lock: set up" tf setup aider
+check "a file beside the lock: stays" grep -qx mine "$LOCK.1"
+rm -f "$LOCK.1"
 # a lock left behind whose number means nothing any more: cut off before it was written, this very run's own (in a container
 # every run can be number 1), or another process's by now
 printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"

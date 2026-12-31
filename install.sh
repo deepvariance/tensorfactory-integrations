@@ -209,7 +209,7 @@ take() { (set -C; printf '%s\n' "$2" > "$1") 2>/dev/null; }
 # written, so it waits, 10 s at most. $LOCK has the name of the run that made it, "<pid>.<when it began>". When that run is
 # dead (killed, or the computer went off), the next one makes $LOCK.<that name> with its own name, and so on from there:
 # only one can come after a dead run, and no run takes away what another made.
-LOCK=$TF_DIR.lock LOCKED=''
+LOCK=$TF_DIR.lock LOCKED='' BEFORE=''   # BEFORE: the names of the dead runs that this one came after
 # last_run <name>: goes from the run of that name to the last one that came after. $who: its name, $ids: all on the way
 last_run() {
   who=$1 ids=${1:-none} hops=0
@@ -239,7 +239,7 @@ one_at_a_time() {
     last_run "$first"
     if gone "$who" && take "$LOCK.${who:-none}" "$mine"; then
       # a run that ends takes $LOCK away first: what was read above only counts while it is still there
-      if [ -e "$LOCK" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$first" ]; then LOCKED=$ids; return 0; fi
+      if [ -e "$LOCK" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$first" ]; then LOCKED=1 BEFORE=$ids; return 0; fi
       rm -f "$LOCK.${who:-none}"
     fi
     [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running. Wait until it is done, then run me again. If none is, delete $LOCK"
@@ -252,7 +252,7 @@ one_at_a_time() {
 unlock() {
   [ -n "$LOCKED" ] || return 0
   rm -f "$LOCK"
-  for id in $LOCKED; do rm -f "$LOCK.$id"; done
+  for id in $BEFORE; do rm -f "$LOCK.$id"; done
 }
 
 # Only after confirmation, before this particular folder is reused or deleted. Leave other tools' copies in place.
