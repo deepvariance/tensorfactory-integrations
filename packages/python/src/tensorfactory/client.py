@@ -50,7 +50,7 @@ _sleep = time.sleep
 RETRY_S = 20 * 60
 RETRY_5XX_S = 2 * 60
 RETRY_START_S = 60   # to start a run: nothing is charged yet, so the caller hears of a dead connection soon
-START_S = 120   # for the answer to one start. The API needs seconds for it, up to 30 for music
+START_S = 240   # for the answer to one start. For some models the API makes the image first, for up to 3 minutes
 # Where feedback goes, as `tf feedback` sends it: an issue on the integrations repo, or an email
 ISSUES_URL = "https://github.com/deepvariance/tensorfactory-integrations/issues/new"
 SUPPORT_EMAIL = "support@tensorfactory.ai"
@@ -86,6 +86,8 @@ class TensorFactoryError(Exception):
     that failed. `type`, `field` and `retry_after_s` come from the API's error (`type` is the failed job's error
     type, and "timeout" when no answer came within the client's timeout), `body` is the API's whole answer when it
     sent one. `id` is the run's id when the error came after `generate()` or `video()` had started one.
+    `idempotency_key` is the key `generate()` sent when starting the run failed: the run may be on its way all the same,
+    and the same call with this key answers it and does not pay twice.
     """
 
     def __init__(self, status: int, message: str, body: Any = None, *, type: str | None = None,
@@ -94,6 +96,7 @@ class TensorFactoryError(Exception):
         self.status, self.message, self.body = status, message, body
         self.type, self.field, self.retry_after_s = type, field, retry_after_s
         self.id: str | None = None
+        self.idempotency_key: str | None = None
         self._lost = False  # no whole answer came: the connection failed, broke off or timed out
         self._text: str | None = None  # the answer as it came, key hidden: the CLI's --json prints it
 
@@ -243,6 +246,19 @@ def _of_run(run: str) -> Iterator[None]:
     except TensorFactoryError as e:
         e.id, e.message = run, f"{e.message} (run {run})"
         e.args = (f"{e.status}: {e.message}" if e.status else e.message,)
+        raise
+
+
+@contextlib.contextmanager
+def _of_start(key: str) -> Iterator[None]:
+    """Puts the Idempotency-Key on every error raised inside, and in words when the run may have started all the same."""
+    try:
+        yield
+    except TensorFactoryError as e:
+        e.idempotency_key = key
+        if e._lost or e.status >= 500:
+            e.message = f"{e.message} (it may have started: ask again with idempotency_key={key!r})"
+            e.args = (f"{e.status}: {e.message}" if e.status else e.message,)
         raise
 
 
@@ -564,14 +580,16 @@ class TensorFactory:
         the files within 10 minutes; each link works once.
 
         Starting the run is tried again too, for up to a minute, and never pays twice: every try has the same key. One
-        with no answer for 2 minutes raises (type "timeout"). To call generate() again yourself for the same image, such
-        as in a queue that retries, give it the same `idempotency_key` each time (kept 24 hours).
+        with no answer for 4 minutes raises (type "timeout"). The error has the key in `idempotency_key`. To call
+        generate() again yourself for the same image, after such an error or in a queue that retries, give it the same
+        `idempotency_key` each time (kept 24 hours).
         """
         body = {"model": model, **{k: _data_url(v, k) if k in IMAGE_FIELDS else v for k, v in fields.items()}}
         # The same key answers the first run: right for a retry, and a new call is a new image, so a new key.
-        key = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
-        gen = self._again(lambda: self.request("POST", "/generations", body, headers=key,
-                                               timeout=min(self.timeout, START_S)), RETRY_START_S)
+        key = idempotency_key or str(uuid.uuid4())
+        with _of_start(key):
+            gen = self._again(lambda: self.request("POST", "/generations", body, headers={"Idempotency-Key": key},
+                                                   timeout=min(self.timeout, START_S)), RETRY_START_S)
         run = _seg(gen["id"], "generation")
         with _of_run(run):
             while gen["status"] in ("queued", "running"):

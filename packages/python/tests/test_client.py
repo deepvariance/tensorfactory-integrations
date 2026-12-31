@@ -364,9 +364,10 @@ class ClientTest(unittest.TestCase):
             self.api.seen.clear()
             pauses.clear()
             self.api.routes[("POST", "/v1/generations")] = steps(answer)
-            with self.assertRaises(TensorFactoryError):
+            with self.assertRaises(TensorFactoryError) as raised:
                 self.tf.generate("m", prompt="p", idempotency_key="job-7")
             self.assertEqual({p["headers"]["Idempotency-Key"] for p in self.api.seen}, {"job-7"})
+            self.assertEqual(raised.exception.idempotency_key, "job-7")
             self.assertTrue(tf_client.RETRY_START_S - 4 <= sum(pauses) <= tf_client.RETRY_START_S, sum(pauses))
         # no answer at all: heard of after START_S, not after the client's 30 minutes
         held = threading.Event()
@@ -375,14 +376,17 @@ class ClientTest(unittest.TestCase):
         with mock.patch.object(tf_client, "START_S", 0.2), mock.patch.object(tf_client, "RETRY_START_S", 0):
             with self.assertRaises(TensorFactoryError) as raised:
                 self.tf.generate("m", prompt="p")
-        self.assertEqual(raised.exception.type, "timeout")
         held.set()
+        # it may have started: the caller gets the key that finds it, also one we made
+        lost, sent = raised.exception, self.api.seen[-1]["headers"]["Idempotency-Key"]
+        self.assertEqual((lost.type, lost.idempotency_key), ("timeout", sent))
+        self.assertIn(f"idempotency_key={sent!r}", str(lost))
         # refused: said at once
         self.api.seen.clear()
         self.api.routes[("POST", "/v1/generations")] = ok({"error": {"type": "invalid_request", "message": "No."}}, 400)
-        with self.assertRaises(TensorFactoryError):
+        with self.assertRaises(TensorFactoryError) as raised:
             self.tf.generate("m", prompt="p")
-        self.assertEqual(len(self.api.seen), 1)
+        self.assertEqual((len(self.api.seen), str(raised.exception)), (1, "400: No."))
 
     def test_a_download_that_breaks_off_is_fetched_again(self):
         self.clock()

@@ -84,6 +84,9 @@ Once `generate` or `video` has started a run, a lost connection, a 429 or a 5xx 
 to 20 minutes, or 2 minutes when every answer is a 5xx. An error after the start has the run's id in `id`. Read an image with
 `tf.request("GET", f"/generations/{e.id}")` and a video with `tf.request("GET", f"/videos/{e.id}")`.
 
+When `generate` can't start a run, the error has the key it sent in `idempotency_key`. The run may have started all the same:
+the same call with that key answers it and never pays twice.
+
 ```python
 from tensorfactory import TensorFactoryError
 
