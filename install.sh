@@ -215,7 +215,7 @@ stale() {
 }
 # one_at_a_time: before anything is read that this run will change. A second run would read what the first has half
 # written, so it waits, 10 s at most. A stale lock is taken over where it is: only one run can make next/ in it, and that
-# one looks again, so two that wait never both go on.
+# one looks again, so two that wait never both go on. One older than a minute is left from a run killed in between.
 LOCK=$TF_DIR.lock LOCKED=''
 one_at_a_time() {
   [ -z "$LOCKED" ] || return 0
@@ -223,9 +223,12 @@ one_at_a_time() {
   mine="$$ $(began "$$")" tries=0
   until mkdir "$LOCK" 2>/dev/null; do
     [ -d "$LOCK" ] || die "Couldn't write to $CONF_HOME. Check its permissions."
-    if stale && mkdir "$LOCK/next" 2>/dev/null; then
-      if stale; then break; fi
-      rmdir "$LOCK/next" 2>/dev/null || :   # gone when that run has just ended
+    if stale; then
+      [ -z "$(find "$LOCK/next" -prune -mmin +1 2>/dev/null)" ] || rmdir "$LOCK/next" 2>/dev/null || :
+      if mkdir "$LOCK/next" 2>/dev/null; then
+        if stale; then break; fi
+        rmdir "$LOCK/next" 2>/dev/null || :   # gone when that run has just ended
+      fi
     fi
     [ "$tries" -lt 10 ] || die "Another TensorFactory setup is running. Wait until it is done, then run me again. If none is, delete $LOCK"
     [ "$tries" -gt 0 ] || say "Another TensorFactory setup is running. Waiting for it."

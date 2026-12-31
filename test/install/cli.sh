@@ -198,6 +198,12 @@ mkdir "$LOCK_DIR"
 check "a lock with our own number: taken over" sh -c 'echo "$$" > "$1/pid"; exec sh "$2" setup aider' sh "$LOCK_DIR" "$SCRIPT"
 mkdir "$LOCK_DIR"; echo "$$ longago" > "$LOCK_DIR/pid"
 check "a lock whose number is another process's now: taken over" tf setup aider
+# a run killed while it took a dead lock over leaves next/ in it: a new one may be another run's, an old one is nobody's
+mkdir -p "$LOCK_DIR/next"; echo "$gone" > "$LOCK_DIR/pid"
+check "a takeover going on: this run waits, then stops" fails setup aider
+check "a takeover going on: left alone" [ -d "$LOCK_DIR/next" ]
+touch -t 202601010000 "$LOCK_DIR/next"
+check "a takeover cut off: taken over" tf setup aider
 check "none of these locks is left" absent "$LOCK_DIR"
 # two find the same dead lock at once: one takes it over, the other waits for it
 rm "$HOME/bin/sleep"
