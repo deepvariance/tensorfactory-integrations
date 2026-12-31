@@ -34,17 +34,17 @@ With Node: `npx tensorfactory`.
 It finds your coding tools, signs you in, and sets each one up with a TensorFactory model. Every file it changes is
 backed up first. [All options](docs/install.md)
 
-It edits your tools' config files and saves a key file, so read it before you run it: [install.sh](install.sh). Or
-take a pinned copy from a [release](https://github.com/deepvariance/tensorfactory-integrations/releases), check it,
-read it, then run it:
+It edits your tools' config files and saves a key file, so read it before you run it:
 
 ```sh
-curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.1/install.sh
-curl -fsSLO https://github.com/deepvariance/tensorfactory-integrations/releases/download/v0.3.1/SHA256SUMS
-shasum -a 256 -c SHA256SUMS   # on Linux: sha256sum -c SHA256SUMS
+curl -fsSLo install.sh https://tensorfactory.ai/install.sh
 less install.sh
 sh install.sh
 ```
+
+The npm package runs the same script. npm shows the commit and the build
+[each version came from](https://www.npmjs.com/package/tensorfactory#provenance), and in a project that has the package,
+`npm audit signatures` checks both.
 
 ## Works with
 

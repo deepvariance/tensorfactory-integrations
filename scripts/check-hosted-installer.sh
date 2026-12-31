@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage: scripts/check-hosted-installer.sh. Compares the hosted installer (https://tensorfactory.ai/install.sh) with the
-# install.sh asset of the newest v* release of deepvariance/tensorfactory-integrations, and warns when they differ.
+# install.sh of the newest published CLI (its cli-v* release), and warns when they differ.
 # Never fails the build: drift and fetch errors are warnings (GitHub annotations under Actions), and it exits 0. Needs
 # curl and an authenticated gh (GH_TOKEN in CI).
 set -eu
@@ -21,10 +21,10 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/tf-hosted.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 tag=$(gh api "repos/$REPO/releases?per_page=100" \
-  --jq '[.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]"))][0].tag_name // empty') || tag=
-if [ -z "$tag" ]; then warn "Could not find a v* release of $REPO. Nothing compared."; exit 0; fi
+  --jq '[.[] | select(.draft | not) | select(.tag_name | test("^cli-v[0-9]"))][0].tag_name // empty') || tag=
+if [ -z "$tag" ]; then warn "Could not find a cli-v* release of $REPO. Nothing compared."; exit 0; fi
 
-asset=https://github.com/$REPO/releases/download/$tag/install.sh
+asset=https://raw.githubusercontent.com/$REPO/$tag/install.sh
 if ! curl -fsSL --retry 3 -o "$tmp/release.sh" "$asset"; then
   warn "Could not download $asset. Nothing compared."; exit 0
 fi
