@@ -314,7 +314,7 @@ def pump(ws: Socket, read: Callable[[int], bytes], more: Callable[[float], bool]
 
 class Session:
     """Reads one program's frames on a thread: output to `stdout` and `stderr`, `ready` and `done` events, and
-    `result`: ("exit", code), ("error", message), ("closed", None) when our output is closed (| head), or None when the
+    `result`: ("exit", code), ("error", message), ("closed", why) when our output is closed (| head), or None when the
     connection ended without any (lost)."""
 
     def __init__(self, ws: Socket, stdout: Any, stderr: Any, wake: Callable[[], None] = lambda: None):
@@ -375,8 +375,8 @@ class Session:
                     self._writing = True
                     try:
                         (self.out if kind == "stdout" else self.err)(raw)
-                    except (OSError, ValueError):
-                        self.result = ("closed", None)
+                    except (OSError, ValueError) as e:
+                        self.result = ("closed", e)
                         return
                     self._writing = False
                 elif kind == "taken" and isinstance(m.get("bytes"), int) and m["bytes"] > 0:

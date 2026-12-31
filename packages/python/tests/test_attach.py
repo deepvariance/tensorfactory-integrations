@@ -1102,12 +1102,12 @@ class AttachTest(unittest.TestCase):
 
     @staticmethod
     def tarball(*entries):
-        """A .tar.gz of (name, kind, text or link target) entries, for archives no honest tar makes."""
+        """A .tar.gz of (name, kind, text or link target[, mode]) entries, for archives no honest tar makes."""
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w:gz") as t:
-            for name, kind, text in entries:
+            for name, kind, text, *mode in entries:
                 info = tarfile.TarInfo(name)
-                info.type, info.mode = kind, 0o755
+                info.type, info.mode = kind, mode[0] if mode else 0o755
                 if kind == tarfile.SYMTYPE:
                     info.linkname = str(text)
                 data = text if kind == tarfile.REGTYPE else b""
@@ -1160,14 +1160,83 @@ class AttachTest(unittest.TestCase):
         self.assertEqual((cwd / "mine.sh").read_text(), "changed by me\n")
         self.assertEqual(sorted(os.listdir(cwd)), ["-my results", "mine.sh", "out"], "nothing else is left")
 
-    def test_cp_takes_a_stopped_sandbox_up_again_and_says_that_it_runs(self):
+    def test_cp_starts_a_stopped_sandbox_and_stops_it_again_also_when_the_copy_fails(self):
         self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
         self.api.routes[("POST", f"/v1/sandboxes/{SID}/resume")] = ok(BOX)
+        self.api.routes[("POST", f"/v1/sandboxes/{SID}/stop")] = ok({**BOX, "status": "stopped"})
         self.api.sockets[ATTACH] = self.sends(self.tarball(("a.txt", tarfile.REGTYPE, b"hi")))
         cwd = self.folder()
         code, out, err = self.cli("cp", f"{SID}:a.txt", cwd=cwd)
-        self.assertEqual((code, out.split(), err), (0, [b"Saved", b"a.txt"], f"Sandbox {SID} is stopped. Resuming it.\n{LEFT}"))
+        resumed = f"Sandbox {SID} is stopped. Resuming it.\n{STOPPED}"
+        self.assertEqual((code, out.split(), err), (0, [b"Saved", b"a.txt"], resumed))
         self.assertEqual((cwd / "a.txt").read_bytes(), b"hi")
+        self.assertEqual([c.split(SID)[1] for c in self.calls()], ["", "/resume", "/attach", "/stop"])
+        self.api.sockets[ATTACH] = self.sends(b"", 66)
+        self.assertEqual(self.cli("cp", f"{SID}:b.txt", cwd=cwd),
+                         (1, b"", f"{resumed}There is no /workspace/b.txt in sandbox {SID}.\n"))
+
+    @unittest.skipUnless(sys.platform == "linux", "elsewhere tar has a fixed place")
+    def test_cp_starts_nothing_that_costs_when_this_computer_has_no_tar(self):
+        self.api.routes[("GET", f"/v1/sandboxes/{SID}")] = ok({**BOX, "status": "stopped"})
+        none = str(self.folder())
+        with mock.patch.dict(os.environ, {"PATH": none}):
+            code, _, err = self.cli("cp", f"{SID}:a.txt", cwd=self.folder())
+        self.assertEqual((code, err, self.api.seen), (1, "cp needs the program tar on this computer.\n", []))
+
+    def test_a_sandboxs_words_during_cp_cannot_work_the_terminal(self):
+        def program(conn, start):
+            conn.send({"type": "ready"})
+            said = "tar: caf\u00e9: \x1b]52;c;ZXZpbA==\x07\x1b[2J\u009b2Jno\r such\tfile\nline two\n".encode()
+            conn.out(said[:9], "stderr")  # in the middle of a letter
+            conn.out(said[9:], "stderr")
+            conn.exit(2)
+        self.api.sockets[ATTACH] = program
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "utf-8"}):
+            err = self.cli("cp", f"{SID}:a.txt", cwd=self.folder())[2]
+        self.assertEqual(err, "tar: caf\u00e9: ]52;c;ZXZpbA==[2J2Jno suchfile\nline two\n"
+                              "Couldn't copy /workspace/a.txt (exit 2).\n")
+
+    @unittest.skipIf(os.name == "nt", "folder rights")
+    def test_cp_takes_read_only_and_closed_folders_with_their_rights_and_leaves_none_behind(self):
+        cwd, out = self.folder(), self.folder()
+        entries = [("r", tarfile.DIRTYPE, "", 0o555), ("r/closed", tarfile.DIRTYPE, "", 0o100),
+                   ("r/closed/a", tarfile.REGTYPE, b"x", 0o400)]
+        self.api.sockets[ATTACH] = self.sends(self.tarball(*entries))
+        self.assertEqual(self.cli("cp", f"{SID}:r", cwd=cwd), (0, b"Saved r\n", ""))
+        self.assertEqual([(cwd / d).stat().st_mode & 0o777 for d in ("r", "r/closed")], [0o555, 0o100])
+        self.assertEqual(os.listdir(cwd), ["r"])
+        (cwd / "r/closed").chmod(0o700)
+        self.assertEqual((cwd / "r/closed/a").read_bytes(), b"x")
+        (cwd / "r").chmod(0o700)
+        # a link out of it keeps its target's rights
+        cwd = self.folder()
+        out.chmod(0o500)
+        self.api.sockets[ATTACH] = self.sends(self.tarball(*entries, ("r/closed/out", tarfile.SYMTYPE, out),
+                                                           ("r/pipe", tarfile.FIFOTYPE, "")))
+        self.assertEqual(self.cli("cp", f"{SID}:r", cwd=cwd),
+                         (1, b"", "r/pipe is no file, folder or link. Nothing was saved.\n"))
+        self.assertEqual((os.listdir(cwd), out.stat().st_mode & 0o777), ([], 0o500))
+
+    def test_cp_loses_no_file_to_a_disk_that_takes_two_names_for_one(self):
+        cwd = self.folder()
+        (cwd / "Aa").write_text("")
+        same = (cwd / "aA").exists()
+        odd = [] if os.name == "nt" else [("r/new\nline", tarfile.REGTYPE, b"3")]
+        self.api.sockets[ATTACH] = self.sends(self.tarball(
+            ("r", tarfile.DIRTYPE, ""), ("r/Aa", tarfile.REGTYPE, b"1"), ("r/aA", tarfile.REGTYPE, b"2"), *odd))
+        code, _, err = self.cli("cp", f"{SID}:r", cwd=cwd)
+        if same:
+            self.assertRegex(err, r"^/workspace/r has names that this computer's disk can't tell apart, such as A and a\. "
+                                  r"Nothing was saved\.\n")
+            self.assertEqual((code, os.listdir(cwd)), (1, ["Aa"]))
+        else:
+            self.assertEqual((code, len(os.listdir(cwd / "r"))), (0, 2 + len(odd)), err)
+        # two that differ are two on every disk
+        self.api.sockets[ATTACH] = self.sends(self.tarball(
+            ("r", tarfile.DIRTYPE, ""), ("r/._b", tarfile.REGTYPE, b"1"), ("r/b", tarfile.REGTYPE, b"2")))
+        code, _, err = self.cli("cp", f"{SID}:r", "two", cwd=cwd)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(os.listdir(cwd / "two")), ["._b", "b"])
 
     def test_cp_says_what_went_wrong_and_leaves_nothing_behind(self):
         whole = self.tarball(("a.txt", tarfile.REGTYPE, os.urandom(200_000)))

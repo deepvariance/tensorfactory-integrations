@@ -109,6 +109,9 @@ tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
 tf sandbox rm sleepy-otter
 ```
 
+`tf sandbox cp` needs the program `tar` on your computer. macOS, Linux and Windows 10 or newer have it. It starts a stopped
+sandbox for the copy, which costs what the sandbox costs, and stops it again.
+
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. When you leave OpenCode, the sandbox
 stops. `tf sandbox run --in sleepy-otter` opens it again. `tf sandbox run --rm` deletes it instead. A stopped sandbox
 keeps its files until it is deleted, which can be 7 days after it was made. Choose your own defaults at

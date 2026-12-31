@@ -2,12 +2,12 @@
 
 All notable changes to the PyPI package `tensorfactory` (the Python client, and the commands `tensorfactory` and `tf`).
 
-## Unreleased
+## 0.9.0 (2026-12-31)
 
 - New: `tf sandbox cp sleepy-otter:results` copies a file or folder out of a sandbox to your computer. It never writes over
-  something you have.
+  something you have. A stopped sandbox is started for the copy and stopped again.
 - New: `generate()` tries again for up to a minute when the start of a run fails on the way, always under one key, so it
-  never pays twice. Give it your own `idempotency_key` when you call it again for the same image.
+  never pays twice. Without any answer it gives up after 2 minutes. Give it your own `idempotency_key` when you call it again for the same image.
 - Fixed: two setups at the same time could leave a tool that `tf uninstall` couldn't undo. The second one waits now.
 - Fixed: in a paste with more lines after `tf login`, the next line answered its question and replaced your key.
 - Changed: on macOS and Linux, `TENSORFACTORY_BASE_URL` takes plain `http` only for this computer, as on Windows.

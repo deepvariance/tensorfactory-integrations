@@ -13,6 +13,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { StringDecoder } = require('node:string_decoder');
 const { parseArgs } = require('node:util');
 const { commandName } = require('./name.js');
 const attach = require('./attach.js');
@@ -148,7 +149,8 @@ Commands:
                          Run one command, for scripts. For pipes or redirects: -- sh -c '<script>'
   cp <name>:<path> [<here>]
                          Copy a file or folder out of a sandbox to this computer, into the current folder unless you
-                         name a place. A path without a / at the start is in /workspace
+                         name a place. A path without a / at the start is in /workspace. A stopped sandbox is resumed
+                         for the copy and stopped again. This needs tar here: macOS, Linux and Windows have it
   create [options]       Make a sandbox and open it, as run does. In a script, or with --open none or --json,
                          it only prints it
   list, get <name>       Your sandboxes, or one of them
@@ -587,12 +589,68 @@ async function upload(ctx, s, file, remote) {
 }
 
 const taken = (target) => new Exit(1, `${clean(target)} is there already. Name another place, or move it away.`);
+const unwritten = (target, why) => new Exit(1, `Couldn't write ${clean(target)}: ${clean(why)}`);
+
+/**
+ * Runs this computer's own tar. Answers its exit code (null: there is none here), how many lines it printed and the first
+ * it said on stderr.
+ */
+function tar(args) {
+  const [command, ...always] = {
+    // Windows would take a tar.exe in the current folder first
+    win32: [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')],
+    // Apple's takes a file named ._x for a part of x without this option, which GNU tar doesn't know
+    darwin: ['/usr/bin/tar', '--options=!mac-ext'],
+  }[process.platform] ?? ['tar'];
+  return new Promise((resolve) => {
+    // TAR_OPTIONS could switch GNU tar's care off
+    const child = spawn(command, [...always, ...args], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TAR_OPTIONS: '' } });
+    let lines = 0;
+    let said = '';
+    child.stdout.on('data', (d) => {
+      for (const byte of d) if (byte === 10) lines += 1;
+    });
+    child.stderr.on('data', (d) => {
+      if (said.length < 1000) said += d;
+    });
+    child.on('error', () => resolve({ code: null }));
+    child.on('close', (code) => resolve({ code: code ?? -1, lines, said: said.trim().split('\n')[0] || 'tar was ended' }));
+  });
+}
+
+/**
+ * Goes through what cp unpacked, never through a link, with every folder open to its owner: one of a sandbox can be
+ * read-only or closed. Answers how many files, folders and links there are, the first that is something else (a pipe), and
+ * `close`, which gives the folders their rights back.
+ */
+function openUp(top) {
+  const todo = [top];
+  const opened = [];
+  let count = 0;
+  let odd = null;
+  while (todo.length) {
+    const file = todo.pop();
+    const st = fs.lstatSync(file);
+    count += 1;
+    if (st.isDirectory()) {
+      if ((st.mode & 0o700) !== 0o700) {
+        fs.chmodSync(file, (st.mode & 0o777) | 0o700);
+        opened.push([file, st.mode & 0o777]);
+      }
+      for (const name of fs.readdirSync(file)) todo.push(path.join(file, name));
+    } else if (!st.isFile() && !st.isSymbolicLink()) odd ??= file;
+  }
+  return { count, odd, close: () => opened.reverse().forEach(([file, mode]) => fs.chmodSync(file, mode)) };
+}
 
 /** Moves a file or folder to `target`, but never over what came there since cp looked: a rename would replace a file. */
-function place(from, target, isFile) {
-  if (!isFile) {
+function place(from, target) {
+  const st = fs.lstatSync(from);
+  if (st.isDirectory()) {
     if (fs.lstatSync(target, { throwIfNoEntry: false })) throw taken(target);
+    fs.chmodSync(from, 0o700); // a read-only folder can't be moved
     fs.renameSync(from, target);
+    fs.chmodSync(target, st.mode & 0o777);
     return;
   }
   try {
@@ -607,62 +665,88 @@ function place(from, target, isFile) {
   }
 }
 
+/** What can stop a copy on this computer, asked before a stopped sandbox is started for it. */
+async function canCopy(target) {
+  try {
+    fs.rmdirSync(fs.mkdtempSync(path.join(path.dirname(target), '.tf-cp-')));
+  } catch (err) {
+    throw unwritten(target, err.code);
+  }
+  if ((await tar(['--version'])).code === null) throw new Exit(1, 'cp needs the program tar on this computer.');
+}
+
+/** Our stderr for a sandbox's words: only text and line ends, so they can't work the terminal, its clipboard for one. */
+function plainStderr() {
+  const utf8 = new StringDecoder('utf8');
+  return {
+    write: (b) => process.stderr.write(utf8.write(b).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '')),
+    once: (event, f) => process.stderr.once(event, f),
+  };
+}
+
 /**
- * Copies `remote` out of the sandbox to `target`, which does not exist yet. The sandbox packs it and this computer's own
- * tar unpacks it into a new folder beside the target, so nothing you have is touched and a copy cut off leaves nothing.
- * What comes is not trusted: tar refuses names that lead out of that folder, and one file or folder is all that is taken.
+ * Copies `remote` out of the sandbox to `target`, which does not exist yet. The sandbox packs it, and this computer's tar
+ * unpacks it in a new folder beside the target, so nothing you have is touched and a copy cut off leaves nothing. What
+ * comes is not trusted: tar writes nothing outside that folder, and only one file or folder is taken, of files, folders
+ * and links, and only when each name in the archive is there: a disk can take A and a for one.
  */
 async function download(ctx, s, remote, target) {
-  const unwritten = (why) => new Exit(1, `Couldn't write ${clean(target)}: ${clean(why)}`);
   let dir = null;
   try {
-    dir = fs.mkdtempSync(path.join(path.dirname(target), '.tf-cp-'));
+    dir = fs.mkdtempSync(path.join(path.resolve(path.dirname(target)), '.tf-cp-'));
     const ws = await connectAttach(ctx, s.id);
     if (!ws) return ctx.halted;
-    // Windows would take a tar.exe in the current folder first
-    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-    const own = process.getuid && process.getuid() === 0 ? ['--no-same-owner', '--no-same-permissions'] : [];
-    const child = spawn(tar, ['-xzf', '-', ...own, '-C', dir], { stdio: ['pipe', 'ignore', 'pipe'] });
-    let said = ''; // tar's last words, for a copy that only failed here
-    child.stderr.on('data', (d) => (said = (said + d).slice(-1000)));
-    child.stdin.on('error', () => {}); // 'close' says why
-    const unpacked = new Promise((resolve) => {
-      const end = (code) => {
-        if (code !== 0) ws.close(1000);
-        resolve(code);
-      };
-      child.on('error', () => end('missing'));
-      child.on('close', end);
+    const archive = path.join(dir, 'archive');
+    const file = fs.createWriteStream(archive);
+    const written = new Promise((resolve) => {
+      file.on('close', () => resolve(null));
+      file.on('error', (err) => {
+        ws.close(1000);
+        resolve(err);
+      });
     });
     const r = await attach.session(ws, { type: 'start', command: 'sh', args: ['-c', PACK, remote], tty: false }, {
       ready: () => ws.send({ type: 'close_stdin' }),
-      stdout: child.stdin,
-      stderr: process.stderr,
+      stdout: file,
+      stderr: plainStderr(),
     });
-    if (r.code === undefined && child.exitCode === null) child.kill();
-    child.stdin.end();
-    const here = await unpacked;
+    file.end();
+    const failed = await written;
     if (ctx.halted) return ctx.halted;
-    if (here === 'missing') throw new Exit(1, 'cp needs the program tar on this computer.');
-    const failed = () => unwritten(said.trim().split('\n').at(-1) || 'tar was ended');
-    if (r.lost && here) throw failed();
+    if (failed) throw failed;
     const code = outcome(s, r);
     if (code === 66) throw new Exit(1, `There is no ${clean(remote)} in sandbox ${label(s)}.`);
     if (code === 67) throw new Exit(1, `${clean(remote)} is a link to the whole sandbox. cp needs a file or a folder.`);
     // 1: a file changed while tar read it
     if (code !== 0 && code !== 1) throw new Exit(1, `Couldn't copy ${clean(remote)} (exit ${code}).`);
-    if (here !== 0) throw failed();
-    const got = fs.readdirSync(dir);
-    const st = got.length === 1 ? fs.lstatSync(path.join(dir, got[0])) : null;
-    if (!st || !(st.isFile() || st.isDirectory())) throw new Exit(1, `The sandbox sent something else than ${clean(remote)}. Nothing was saved.`);
-    place(path.join(dir, got[0]), target, st.isFile());
+    const files = path.join(dir, 'files');
+    fs.mkdirSync(files);
+    const own = process.getuid && process.getuid() === 0 ? ['--no-same-owner', '--no-same-permissions'] : [];
+    const list = await tar(['-tzf', archive]);
+    const out = list.code === 0 ? await tar(['-xzf', archive, ...own, '-C', files]) : list;
+    if (ctx.halted) return ctx.halted;
+    if (out.code !== 0) throw unwritten(target, out.said);
+    const [name, ...more] = fs.readdirSync(files);
+    if (!name || more.length || fs.lstatSync(path.join(files, name)).isSymbolicLink()) {
+      throw new Exit(1, `The sandbox sent something else than ${clean(remote)}. Nothing was saved.`);
+    }
+    const got = openUp(path.join(files, name));
+    if (got.odd) throw new Exit(1, `${clean(path.relative(files, got.odd))} is no file, folder or link. Nothing was saved.`);
+    if (got.count !== list.lines) {
+      throw new Exit(1, `${clean(remote)} has names that this computer's disk can't tell apart, such as A and a. Nothing was saved.\nPack it in the sandbox and copy the archive.`);
+    }
+    got.close();
+    place(path.join(files, name), target);
     if (code === 1) process.stderr.write('Some files changed while they were copied. Copy again when nothing writes to them.\n');
     return 0;
   } catch (err) {
-    throw err.syscall ? unwritten(err.code) : err;
+    throw err.syscall ? unwritten(target, err.code) : err;
   } finally {
     try {
-      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+      if (dir) {
+        openUp(dir);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     } catch {
       process.stderr.write(`Couldn't delete ${clean(dir)}, a copy that is not whole.\n`);
     }
@@ -985,7 +1069,8 @@ const COMMANDS = {
     const { values, positionals } = parse(args, {});
     if (values.help) return help();
     if (values.json) throw usageError('cp takes no --json.');
-    const [from = '', to = '.'] = positionals;
+    const from = positionals[0] || '';
+    const to = positionals[1] || '.';
     const at = from.indexOf(':');
     if (positionals.length > 2 || at < 1 || at === from.length - 1) {
       throw usageError(`cp copies out of a sandbox to this computer.${steps(['For example', `${me()} sandbox cp <name>:results`])}\n`);
@@ -1003,12 +1088,17 @@ const COMMANDS = {
     if (look(target, fs.lstatSync)) throw taken(target);
     if (!look(path.dirname(target), fs.statSync)?.isDirectory()) throw new Exit(1, `There is no folder ${clean(path.dirname(target))}.`);
     Object.assign(ctx, connect());
+    await canCopy(target);
     const s = await running(ctx, from.slice(0, at));
     return guarded(ctx, '', async () => {
-      const code = await download(ctx, s, remote, target);
-      if (code === 0) process.stdout.write(`Saved ${clean(target)}\n`);
-      if (ctx.started) process.stderr.write(charged(ctx.started, 'runs'));
-      return code;
+      try {
+        const code = await download(ctx, s, remote, target);
+        if (code === 0) process.stdout.write(`Saved ${clean(target)}\n`);
+        return code;
+      } finally {
+        if (ctx.started) await stopSoon(ctx, s, `${me()} sandbox ssh ${label(s)}`);
+        ctx.started = null; // said there
+      }
     });
   },
   stop: (ctx, args) => change(ctx, args, 'stop', 'POST', '/stop'),

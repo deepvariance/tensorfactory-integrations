@@ -297,16 +297,22 @@ exit 2 with `run takes a file or a program.` and how to give OpenCode a task (`t
 before any request.
 
 `cp` takes a relative path from `/workspace`. `<here>` is the current folder by default: a folder that exists gets the copy
-inside it, any other word is the copy's own name. A place that is taken, or whose folder does not exist, is exit 1 before any
-request. It attaches with `tty: false` and one script (`PACK` in both packages, a test holds
-them equal) that sends the file or folder as `tar -cz`, a link as what it points to, and ends with 66 when there is none and 67 when it is `/` or a link to it. This
-computer's own `tar` (on Windows `%SystemRoot%\System32\tar.exe`) unpacks it into a new folder `.tf-cp-…` beside the target.
-Only when both ended well and it holds exactly one file or folder, no link, does that go to its place: a file as a hard link,
-or as an exclusive copy on a disk without them, since a rename would write over a file that came there meanwhile. A folder is
-renamed after one more look, and that rename fails over a file and over a folder with something in it. `.tf-cp-…` is deleted
-at the end, after Ctrl-C and a lost connection too. The archive is not trusted: without `-P` neither GNU tar nor
-bsdtar writes outside that folder, by a file's name or through a link. A link inside the copy stays the link it was, wherever it
-points. Exit 1 of the remote tar means a file changed while it was read: the copy is kept and stderr says so.
+inside it, any other word is the copy's own name. Before any request it ends with exit 1 when the place is taken, its folder
+does not exist or takes no files, or this computer has no `tar` (Linux: the one in `PATH`, macOS: `/usr/bin/tar`, Windows:
+`%SystemRoot%\System32\tar.exe`). A stopped sandbox is resumed, and stopped again after the copy, a failed one too.
+
+- **In the sandbox:** attach with `tty: false` and one script (`PACK` in both packages, a test holds them equal). It sends the
+  file or folder as `tar -cz`, a link as what it points to, and ends with 66 when there is none and 67 when it is `/` or a link
+  to it. Exit 1 of tar means a file changed while it was read: the copy is kept and stderr says so. Its stderr is shown without
+  control characters other than line ends.
+- **Here:** the archive goes into a new folder `.tf-cp-…` beside the target, `tar -t` counts its names and `tar -x` unpacks it
+  there. That folder is deleted at the end, after Ctrl-C and a lost connection too, read-only folders in it as well.
+- **What comes is not trusted.** Without `-P` neither GNU tar nor bsdtar writes outside the folder, by a file's name or through a
+  link. The copy is refused unless it is one file or folder, no link, with only files, folders and links in it, and as many of
+  them as the archive has names (a disk can take `A` and `a` for one). A link inside it stays the link it was, wherever it points.
+- **To its place:** a file as a hard link, or as an exclusive copy on a disk without them, since a rename would write over a file
+  that came there meanwhile. A folder is renamed after one more look, and that rename fails over a file and over a folder with
+  something in it. A read-only folder is opened for the move and gets its rights back.
 
 `--bg` sends one script through `exec` (`BACKGROUND` in both packages, a test holds them equal). It starts the program
 in tmux's session `bg`, in `/workspace`, each program in a window of its own that stays when the program ends, so its

@@ -123,6 +123,9 @@ tf sandbox stop sleepy-otter         # attach, ssh or resume starts it again
 tf sandbox rm sleepy-otter
 ```
 
+`tf sandbox cp` needs the program `tar` on your computer. macOS, Linux and Windows 10 or newer have it. It starts a stopped
+sandbox for the copy, which costs what the sandbox costs, and stops it again.
+
 A sandbox gets a random name like `sleepy-otter` unless you give one with `--name`. Every command takes the name or the id.
 
 | Command | What it does |
