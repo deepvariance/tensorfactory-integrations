@@ -218,7 +218,7 @@ function Test-McpName([string]$Tool, [string]$Text, [string]$Path) {
 function Test-TomlName([string]$Text, [string]$Table) {
     $at = ''
     foreach ($raw in $Text -split '\r?\n') {
-        $line = $raw -replace '[\s"'']', ''
+        $line = $raw -replace '["'']tensorfactory\.[^"'']*["'']', 'other' -replace '[\s"'']', ''   # "tensorfactory.x" is another name
         if ($line -cmatch "^\[$Table\.tensorfactory[\].]") { return $true }
         if ($line -match '^\[') { $at = $line -replace '#.*', '' }
         elseif (!$at -and $line -cmatch "^$Table(=|\.tensorfactory[.=])") { return $true }

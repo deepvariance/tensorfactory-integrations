@@ -916,6 +916,17 @@ def check_codex_used(profile):
         assert file.read_bytes() != good
         for words in (('mcp', '--uninstall', '--yes'), ('mcp', 'codex')):
             assert "isn't intact" in profile.expect_refusal(*words), (name, words)
+    # A server of theirs with a dot in its name isn't ours.
+    for name in (b'"tensorfactory.x"', b"'tensorfactory.x'"):
+        theirs = b'\n[mcp_servers.' + name + b']\ncommand = "echo"\n'
+        file.write_bytes(good + theirs)
+        assert 'Keeping a copy' not in profile.run('mcp', 'codex'), name
+        assert file.read_bytes().count(b'[mcp_servers.tensorfactory]') == 1, name
+        profile.run('mcp', '--uninstall', '--yes')
+        assert file.read_text().strip() == theirs.decode().strip(), ascii(file.read_text())
+        file.unlink()
+        profile.run('mcp', 'codex')
+        assert file.read_bytes() == good
     # A tool the user always allows: Codex saves it in a table under ours, wherever it is.
     allowed = b'\n[mcp_servers.mine]\ncommand = "echo"\n\n[mcp_servers.tensorfactory.tools.run_code]\napproval_mode = "approve"\n'
     file.write_bytes(good + allowed)

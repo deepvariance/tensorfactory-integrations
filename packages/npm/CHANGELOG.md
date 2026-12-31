@@ -2,6 +2,11 @@
 
 All notable changes to the npm package `tensorfactory` (commands `tensorfactory` and `tf`).
 
+## Unreleased
+
+- Fixed: `npx tensorfactory mcp codex` stopped when Codex has a server of yours with a name like `"tensorfactory.x"`.
+- Changed: when you connect Codex a second time, the message says what stays and what is only in the copy.
+
 ## 0.8.0 (2026-12-30)
 
 - New: `npx tensorfactory mcp` connects Claude Code, Codex CLI, Cursor or VS Code to the TensorFactory MCP server, so your

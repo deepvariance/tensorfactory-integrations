@@ -300,7 +300,7 @@ function Remove-Blocks($File, [string]$Text) {
     }
     # A table of ours outside our marks: Codex saves a tool the user always allows in one.
     $table = @{ codex = 'model_providers'; interpreter = 'model_providers'; 'mcp-codex' = 'mcp_servers' }[$Tool]
-    if ($table -and $rest -cmatch ('(?m)^\s*\[\s*["'']?' + $table + '["'']?\s*\.\s*["'']?tensorfactory["'']?\s*[\].]')) { $whole = $true }
+    if ($table -and $rest -cmatch ('(?m)^\s*\[\s*["'']?' + $table + '["'']?\s*\.\s*(tensorfactory|"tensorfactory"|''tensorfactory'')\s*[\].]')) { $whole = $true }
     if ($whole) { $script:cutBlock = $true; $inside = $Text }
     if (!$cutBlock) { return $rest }
     # When the rest still names our provider, we didn't find all of ours.
@@ -421,8 +421,8 @@ function Remove-Tool([string]$Tool, [switch]$Again) {
                     # Somebody wrote into our block: what goes with our lines can be theirs, so the file is kept as it is now.
                     $copy = Join-Path $archive ([IO.Path]::GetFileName($file.path))
                     Save-Copy $copy $edit.After
-                    $script:copyNotes += "Our lines in $($file.path) were changed after setup. Keeping a copy of the file as it was at $copy." +
-                        $(if ($Again -and $Tool -eq 'mcp-codex') { ' What was set for our server, such as a tool you always allow, is only in that copy.' })
+                    $script:copyNotes += "$($file.path) was changed after setup. Keeping a copy of the file as it was at $copy." +
+                        $(if ($Again -and $Tool -eq 'mcp-codex') { ' Anything set for our server itself, such as a tool you always allow, is only in that copy.' })
                 }
             }
             'own' {

@@ -1119,7 +1119,7 @@ install_pi() {
 # (`mcp_servers = { ... }`), which nothing can be added to. Codex doesn't start when we define it a second time.
 toml_names() {
   [ -e "$1" ] && no_bom "$1" | awk -v t="$2" '
-    { gsub(/[[:space:]"\047]/, "") }
+    { gsub(/["\047]tensorfactory\.[^"\047]*["\047]/, "other"); gsub(/[[:space:]"\047]/, "") }   # "tensorfactory.x" is another name
     /^\[/ { sub(/#.*/, ""); at = $0; if (index($0, "[" t ".tensorfactory]") == 1 || index($0, "[" t ".tensorfactory.") == 1) f = 1 }
     at == "" && (index($0, t "=") == 1 || index($0, t ".tensorfactory=") == 1 || index($0, t ".tensorfactory.") == 1) { f = 1 }
     at == "[" t "]" && (index($0, "tensorfactory=") == 1 || index($0, "tensorfactory.") == 1) { f = 1 }
@@ -1261,7 +1261,7 @@ toml_where() {
     *) own='^model_context_window[[:space:]]*=' ;;
   esac
   if [ "$(grep -cF "$BEGIN_MARK" "$1")" != "$want" ] ||
-    grep -qE "^$sp\\[$sp$quo$t$quo$sp\\.$sp${quo}tensorfactory$quo${sp}[].]" "$2"; then whole=1; fi
+    grep -qE "^$sp\\[$sp$quo$t$quo$sp\\.$sp(tensorfactory|\"tensorfactory\"|'tensorfactory')${sp}[].]" "$2"; then whole=1; fi
 }
 toml_rest() {
   awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v t="$t" -v all="$whole" -v own="$own" -v url="$MCP_URL" '
@@ -2167,7 +2167,7 @@ mcp_in() {
       cursor) next='Restart Cursor to use it' ;; vscode) next='To check it, run "MCP: List Servers" in VS Code' ;;
     esac
     # Only Codex has a file we cut in; it saves what the user picks for our server beside our lines
-    [ -z "$copies" ] || say "Our server in Codex was changed since. It is new again: what was set for it, such as a tool you always allow, is only in the copy:$copies" >&2
+    [ -z "$copies" ] || say "Codex's settings were changed since you connected it. Yours stay. Anything set for our server itself, such as a tool you always allow, is only in the copy:$copies" >&2
     say "$(name_of "$1") is connected to TensorFactory. $next"
     say "Undo: $ME mcp --uninstall $1"
   )
